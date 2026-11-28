@@ -30,10 +30,10 @@ export function openDatabase(directory: string, modules: Iterable<RegisteredModu
       const stored = collections.get(module)?.get(model);
       if (!stored) throw new Error('本模块未注册模型：' + model.name);
       return {
-        get(id) { checkActive(); return stored.get(id) as ReturnType<Collection<F>['get']>; },
-        save(value) { checkActive(); stored.save(value); },
-        find(options) { checkActive(); return stored.find(options) as ReturnType<Collection<F>['find']>; },
-        remove(id) { checkActive(); stored.remove(id); },
+        create(fields) { checkActive(); return stored.create(fields) as ReturnType<Collection<F>['create']>; },
+        get(where, options) { checkActive(); return stored.get(where, options) as ReturnType<Collection<F>['get']>; },
+        update(where, changes) { checkActive(); return stored.update(where, changes); },
+        remove(where) { checkActive(); return stored.remove(where); },
       };
     }
     db.exec('BEGIN');

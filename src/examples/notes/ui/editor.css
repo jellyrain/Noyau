@@ -3,6 +3,8 @@ body { margin: 0; background: #f8f6f0; color: #242c28; font: 1rem/1.6 "Source Sa
 main { max-width: 46rem; margin: clamp(2rem, 7vh, 5rem) auto; padding: 0 1.5rem; }
 header, footer { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
 header { border-bottom: 2px solid #32493b; }
+nav { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: 1rem; }
+nav select { flex: 1 1 12rem; min-width: 0; padding: .55rem; font: inherit; color: inherit; }
 h1 { margin: 0 0 .5rem; font: 500 2.4rem/1.4 "Noto Serif CJK SC", serif; }
 small, output { color: #526254; }
 fieldset { margin: 1.5rem 0 0; padding: 0; border: 0; min-width: 0; }

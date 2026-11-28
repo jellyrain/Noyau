@@ -52,30 +52,44 @@ export const tasks: ProductModule = {
   id: '@example/tasks',
   models: [Task],
   operations: {
-    complete(input, use) {
-      if (typeof input !== 'string') throw new InvalidDraft('需要待办标识')
-      const tasks = use(Task)
-      if (!tasks.get(input)) throw new InvalidDraft('找不到待办')
-      tasks.save({ id: input, done: true })
+    complete(title, use) {
+      if (typeof title !== 'string') throw new InvalidDraft('需要待办标题')
+      return use(Task).update({ title, done: false }, { done: true })
     },
     pending(_, use) {
-      return use(Task).find({ where: { done: false, labels: { contains: '工作' } } })
+      return use(Task).get({ done: false, labels: { contains: '工作' } })
     },
   },
 }
 ```
 
-`save({ id, ...字段 })` 按 ID 创建或修改业务对象。第一次保存时，省略的字段使用模型的默认值。再次保存时，只更新传入的字段。`get(id)` 读取一个对象，找不到时返回 `undefined`。`remove(id)` 删除对象。`find` 支持字段相等、文本列表包含某个值、排序和分页。模型目前支持文本、有限数值、布尔值和文本列表。文本列表保留顺序与重复项，产品可以按业务规则去重。
+一次操作中可以按业务字段创建、查询、修改或删除对象。例如，下面这段代码把所有带“工作”标签的未完成事项标记为完成。
 
-一个模块可注册多个模型。不同模块可以使用同一个模型名、字段名和对象 ID，各自只能访问当前模块注册的模型。一次操作成功后，它对多个模型的修改一起生效，抛错时一起回滚。框架负责资料目录中的持久化、关联和查询索引。[笔记模型与操作](src/examples/notes/note-module.ts)
+```ts
+const tasks = use(Task)
+tasks.create({ title: '周报', labels: ['工作'] })
+const where = { done: false, labels: { contains: '工作' } }
+const pending = tasks.get(where, { orderBy: { title: 'asc' }, limit: 20, offset: 0 })
+const completed = tasks.update(where, { done: true })
+const removed = tasks.remove({ done: true, title: '周报' })
+```
+
+`create(字段)` 每次新增一个对象，省略的字段取默认值，并返回创建的对象。`get(where)` 返回所有匹配对象组成的数组，无匹配时返回 `[]`。可选的第二个参数支持排序和分页。`update(where, 改动)` 只更新传入的字段，`remove(where)` 删除匹配对象，两者都返回命中数量，无匹配时返回 `0`。
+
+条件对象中的字段按“且”组合。文本、数值和布尔值按相等匹配。文本列表可以用 `{ contains: '工作' }` 判断是否包含某个值，也可以传整个列表精确匹配顺序和重复项。显式传 `{}` 匹配当前模型的所有对象。要精确选中页面上的某一条同名记录，也可以用 `objectRef(选中的对象)` 生成条件。
+
+一个模块可注册多个模型。不同模块可以使用同一个模型名、字段名和筛选条件，各自只能访问当前模块注册的模型。一次操作成功后，它对多个模型的修改一起生效，抛错时一起回滚。框架负责资料目录中的持久化、关联和查询索引。[笔记模型与操作](src/examples/notes/note-module.ts)
 
 Vue 和 React 页面都可以通过同一个浏览器接口调用操作。[笔记操作](src/examples/notes/note-module.ts) · [两个编辑器共用的调用逻辑](src/examples/notes/ui/editor.js)
 
 ```ts
 import { callOperation } from '@noyau/extension-contract/client'
 
-await callOperation('notes', 'save', { id: 'first', title: '首条笔记', body: '原文 A', tags: ['工作'] })
-const { data, version } = await callOperation('notes', 'read', 'first')
+await callOperation('notes', 'create', { title: '首条笔记', body: '原文 A', tags: ['工作'] })
+const { data: notes } = await callOperation('notes', 'get', { title: '首条笔记' })
+const { data: count } = await callOperation('notes', 'update', {
+  where: { title: '首条笔记', tags: { contains: '工作' } }, changes: { body: '修订稿' },
+})
 const page = await callOperation('notes', 'list', { tag: '工作', limit: 20, offset: 0 })
 const pending = await callOperation('@example/tasks', 'pending')
 ```
@@ -84,11 +98,11 @@ const pending = await callOperation('@example/tasks', 'pending')
 
 ## 一次笔记保存如何经过两端共用的代码
 
-Vue 和 React 编辑器点击“保存”时都会调用上面的 `callOperation('notes', 'save', ...)`。页面向当前站点发送 `POST /api/modules/notes/save`。桌面由 Electron 的 `noyau://product/` 协议处理器接收，独立 Server 由 Fastify 接收。两者都把请求交给 `@noyau/core` 的同一个 `session.handle`。[桌面入口](src/packages/desktop/index.ts) · [Server 入口](src/packages/server/index.ts)
+Vue 和 React 编辑器保存新笔记时调用 `notes.create`。编辑已有笔记时，编辑器把所选笔记的条件和修改过的字段传给 `notes.update`。页面向当前站点发送请求。桌面由 Electron 的 `noyau://product/` 协议处理器接收，独立 Server 由 Fastify 接收，两者都交给 `@noyau/core` 的 `session.handle`。[桌面入口](src/packages/desktop/index.ts) · [Server 入口](src/packages/server/index.ts)
 
-`notes.save` 把标题、正文和更新时间交给 `use(Note).save(...)`。传入 `tags` 时会同时更新这篇笔记的标签，省略时保留原有标签，传入 `[]` 则清空。一次保存提交后，页面收到成功回执。另一端打开同一资料目录后，`notes.read` 会读回正文和标签。[笔记模块](src/examples/notes/note-module.ts) · [保存事务](src/packages/core/database.ts)
+批量更新或删除与同一操作中的其他修改一起提交。事务提交后页面收到成功回执，另一端接管同一资料目录即可读回结果。示例可以新建、选择、修改和删除笔记，同名笔记可以分别编辑。[笔记模块](src/examples/notes/note-module.ts) · [保存事务](src/packages/core/database.ts)
 
-`notes.list` 在资料目录内按标签筛选、按 `updatedAt` 降序分页，返回笔记标识、标题和更新时间。同一毫秒内保存的笔记按标识升序排列。`limit` 默认 20，可取 1 到 100，`offset` 默认 0。示例的 Vue 和 React 编辑页都编辑 `first` 这条笔记。
+`notes.list` 按更新时间降序分页，返回笔记引用、标题和更新时间，支持传入 `tag` 筛选。每页默认 20 条，`limit` 可取 1 到 100，`offset` 默认 0。
 
 ## 验收
 

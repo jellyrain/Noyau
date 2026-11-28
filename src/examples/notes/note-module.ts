@@ -1,10 +1,29 @@
-import { defineModel, InvalidDraft, type ProductModule } from '@noyau/extension-contract';
+import { defineModel, InvalidDraft, objectRef, type ProductModule, type Where } from '@noyau/extension-contract';
 
 const Note = defineModel('note', { title: '', body: '', tags: [], updatedAt: 0 });
 
-function noteId(value: unknown) {
-  if (typeof value !== 'string' || !value.length) throw new InvalidDraft('缺少笔记标识');
-  return value;
+function noteWhere(input: unknown): Where<typeof Note.defaults> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new InvalidDraft('需要笔记筛选条件');
+  return input;
+}
+
+function noteFields(input: unknown) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new InvalidDraft('需要笔记字段');
+  const fields: { title?: string; body?: string; tags?: string[]; updatedAt: number } = { updatedAt: Date.now() };
+  for (const [name, value] of Object.entries(input)) {
+    if (name === 'title' || name === 'body') {
+      if (typeof value !== 'string') throw new InvalidDraft('标题和正文须为文本');
+      fields[name] = value;
+    } else if (name === 'tags') {
+      if (!Array.isArray(value) || !value.every(tag => typeof tag === 'string' && tag.trim().length)) {
+        throw new InvalidDraft('标签须为非空文本');
+      }
+      fields.tags = [...new Set<string>(value)];
+    } else {
+      throw new InvalidDraft('未知的笔记字段：' + name);
+    }
+  }
+  return fields;
 }
 
 function pageNumber(value: unknown, min: number, max = Number.MAX_SAFE_INTEGER) {
@@ -18,34 +37,33 @@ export const noteModule: ProductModule = {
   id: 'notes',
   models: [Note],
   operations: {
-    read(input, use) {
-      const { title, body, tags } = use(Note).get(noteId(input)) ?? Note.defaults;
-      return { title, body, tags };
+    create(input, use) {
+      return use(Note).create(noteFields(input));
     },
-    save(input, use) {
-      if (!input || typeof input !== 'object' || !('id' in input)) throw new InvalidDraft('缺少笔记标识');
-      const id = noteId(input.id);
-      if (!('title' in input) || typeof input.title !== 'string' ||
-          !('body' in input) || typeof input.body !== 'string') throw new InvalidDraft('标题和正文须为文本');
-      const note = { id, title: input.title, body: input.body, updatedAt: Date.now() };
-      if (!('tags' in input)) return use(Note).save(note);
-      if (!Array.isArray(input.tags) || !input.tags.every(tag => typeof tag === 'string' && tag.trim().length)) {
-        throw new InvalidDraft('标签须为非空文本');
+    get(input, use) {
+      return use(Note).get(noteWhere(input));
+    },
+    update(input, use) {
+      if (!input || typeof input !== 'object' || !('where' in input) || !('changes' in input)) {
+        throw new InvalidDraft('需要笔记筛选条件和修改的字段');
       }
-      use(Note).save({ ...note, tags: [...new Set<string>(input.tags)] });
+      return use(Note).update(noteWhere(input.where), noteFields(input.changes));
+    },
+    remove(input, use) {
+      return use(Note).remove(noteWhere(input));
     },
     list(input, use) {
       const filter = input ?? {};
       if (typeof filter !== 'object' || Array.isArray(filter)) throw new InvalidDraft('列表参数须为对象');
       const tag = 'tag' in filter ? filter.tag : undefined;
       if (tag !== undefined && (typeof tag !== 'string' || !tag.trim())) throw new InvalidDraft('标签须为非空文本');
-      const notes = use(Note).find({
-        where: tag === undefined ? {} : { tags: { contains: tag } },
+      const where = tag === undefined ? {} : { tags: { contains: tag } };
+      const notes = use(Note).get(where, {
         orderBy: { updatedAt: 'desc' },
         limit: 'limit' in filter ? pageNumber(filter.limit, 1, 100) : 20,
         offset: 'offset' in filter ? pageNumber(filter.offset, 0) : 0,
       });
-      return notes.map(({ id, title, updatedAt }) => ({ id, title, updatedAt }));
+      return notes.map(note => ({ ...objectRef(note), title: note.title, updatedAt: note.updatedAt }));
     },
   },
 };

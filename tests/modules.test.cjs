@@ -40,33 +40,37 @@ const Label = defineModel('item', { title: '' });
 
 function moduleFor(id, model) {
   return { id, models: [model], operations: {
-    save(draft, use) { use(model).save(draft); },
-    read(key, use) { return use(model).get(key); },
-    list(_, use) { return use(model).find(); },
-    async discard(_, use) {
-      const items = use(model);
-      items.remove('a');
-      await Promise.resolve();
-      items.save({ id: 'b', title: '部分写入' });
-      throw new InvalidDraft('草稿无效');
-    },
+    create(fields, use) { return use(model).create(fields); },
+    get(where, use) { return use(model).get(where); },
+    update({ where, changes }, use) { return use(model).update(where, changes); },
+    remove(where, use) { return use(model).remove(where); },
   } };
 }
 const notes = moduleFor('notes', Note);
 const labels = { ...moduleFor('@example/labels', Label), requires: ['notes'] };
 
-test('模块和扩展可以注册同名模型，异步操作失败后整次回滚', async t => {
+async function data(session, module, op, input) {
+  const response = await invoke(session, module, op, input);
+  assert.equal(response.status, 200);
+  return (await response.json()).data;
+}
+
+test('模块与扩展使用相同模型名和业务条件时各自读写自己的对象', async t => {
   const f = fixture(t);
   const options = { modules: [notes, labels] };
   let session = f.open(options);
-  for (const [module, id, title] of [['notes', 'a', '笔记 A'], ['notes', 'b', '笔记 B'], ['@example/labels', 'a', '标签 A']]) {
-    assert.equal((await invoke(session, module, 'save', { id, title })).status, 200);
-  }
-  assert.equal((await invoke(session, 'notes', 'discard')).status, 400);
+  const first = await data(session, 'notes', 'create', { title: '同名' });
+  const second = await data(session, 'notes', 'create', { title: '同名' });
+  const other = await data(session, '@example/labels', 'create', { title: '同名' });
+  assert.notEqual(first.$ref, second.$ref);
+  assert.equal(await data(session, 'notes', 'update', { where: { title: '同名' }, changes: { title: '修改' } }), 2);
   session = f.open(options);
-  assert.deepEqual((await (await invoke(session, 'notes', 'list')).json()).data,
-    [{ id: 'a', title: '笔记 A' }, { id: 'b', title: '笔记 B' }]);
-  assert.deepEqual((await (await invoke(session, '@example/labels', 'read', 'a')).json()).data, { id: 'a', title: '标签 A' });
+  assert.deepEqual(await data(session, 'notes', 'get', { title: '同名' }), []);
+  assert.deepEqual(await data(session, '@example/labels', 'get', { title: '同名' }), [other]);
+  assert.equal((await data(session, 'notes', 'get', { title: '修改' })).length, 2);
+  assert.deepEqual(await data(session, 'notes', 'get', { $ref: first.$ref, title: '同名' }), []);
+  assert.equal(await data(session, 'notes', 'remove', { title: '修改' }), 2);
+  assert.equal(await data(session, 'notes', 'remove', { title: '修改' }), 0);
   assert.equal((await invoke(session, 'notes', 'toString')).status, 404);
 });
 
@@ -75,7 +79,7 @@ test('缺少依赖、同名模型和非法字段在启动时报告，模型初�
   assert.throws(() => f.open({ modules: [notes, notes] }), /重复.*notes/);
   assert.throws(() => f.open({ modules: [labels] }), /依赖.*notes/);
   assert.throws(() => f.open({ modules: [{ ...notes, models: [Note, Label] }] }), /重复.*模型/);
-  assert.throws(() => f.open({ modules: [notes, moduleFor('bad', defineModel('item', { ID: '' }))] }), /重复.*字段/);
+  assert.throws(() => f.open({ modules: [notes, moduleFor('bad', defineModel('item', { title: '', Title: '' }))] }), /重复.*字段/);
   const db = new DatabaseSync(join(f.directory, 'noyau.sqlite'));
   try {
     assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE type = 'table'").get().n, 0);
@@ -83,51 +87,63 @@ test('缺少依赖、同名模型和非法字段在启动时报告，模型初�
   f.open({ modules: [notes] });
 });
 
-test('操作只能使用本模块的模型，对象字段和筛选值按声明校验', async t => {
-  const Project = defineModel('project', { active: false, score: 0, tags: ['默认'] });
+test('读改删共享条件语义，列表、布尔值和自定义 id 可以组合筛选', async t => {
+  const Project = defineModel('project', { id: 0, active: false, score: 0, tags: ['默认'] });
   const projects = moduleFor('projects', Project);
   const session = fixture(t).open({ modules: [notes, { ...projects, operations: {
     ...projects.operations,
-    foreign(_, use) { return use(Note).get('a'); },
-    find(options, use) { return use(Project).find(options); },
-    remove(id, use) { use(Project).remove(id); },
+    foreign(_, use) { return use(Note).get({}); },
   } }] });
-  const call = (op, value) => invoke(session, 'projects', op, value);
-  await assert.rejects(call('foreign'), /未注册模型/);
-  assert.equal((await call('save', { id: 'z', active: true })).status, 200);
-  assert.equal((await call('save', { id: 'z', score: 4.5 })).status, 200);
-  assert.equal((await call('save', { id: 'z', active: 'true' })).status, 400);
-  assert.equal((await call('save', { id: 'z', typo: 7 })).status, 400);
-  assert.equal((await call('find', { orderBy: { unknown: 'asc' } })).status, 400);
-  assert.equal((await call('find', { where: { tags: 7 } })).status, 400);
-  assert.deepEqual((await (await call('find', { where: { active: true, score: 4.5 } })).json()).data,
-    [{ id: 'z', active: true, score: 4.5, tags: ['默认'] }]);
-  assert.equal((await call('save', { id: 'a', tags: ['b', 'a', 'b'] })).status, 200);
-  assert.deepEqual((await (await call('read', 'a')).json()).data.tags, ['b', 'a', 'b']);
-  assert.equal((await call('remove', 'a')).status, 200);
-  assert.deepEqual((await (await call('find', { where: { tags: { contains: 'a' } } })).json()).data, []);
+  const call = (op, value) => data(session, 'projects', op, value);
+  await assert.rejects(invoke(session, 'projects', 'foreign'), /未注册模型/);
+  for (const tags of [['b', 'a', 'b'], ['b', 'a'], ['b', 'a', 'b']]) {
+    await call('create', { id: 42, active: true, tags });
+  }
+  await call('create', {});
+  const where = { id: 42, active: true, tags: ['b', 'a', 'b'] };
+  assert.equal((await call('get', where)).length, 2);
+  assert.deepEqual(await call('get', { tags: ['a', 'b', 'b'] }), []);
+  assert.equal(await call('update', { where, changes: { id: 5, active: false, score: 4.5, tags: [] } }), 2);
+  assert.deepEqual(await call('get', where), []);
+  assert.equal((await call('get', { tags: [], id: 5, score: 4.5 })).length, 2);
+  assert.equal(await call('remove', { tags: { contains: 'b' }, active: true }), 1);
+  assert.equal(await call('update', { where, changes: { score: 3 } }), 0);
+  assert.equal(await call('update', { where: {}, changes: { score: 0 } }), 3);
+  assert.equal(await call('update', { where: {}, changes: {} }), 3);
+  for (const bad of [null, [], 'id', { unknown: 'x' }, { tags: { contains: 'a', other: 4 } }, { active: 1 }]) {
+    assert.equal((await invoke(session, 'projects', 'get', bad)).status, 400);
+    assert.equal((await invoke(session, 'projects', 'update', { where: bad, changes: { score: 7 } })).status, 400);
+    assert.equal((await invoke(session, 'projects', 'remove', bad)).status, 400);
+  }
+  assert.equal((await call('get', { score: 0 })).length, 3);
+  assert.equal(await call('remove', {}), 3);
+  assert.deepEqual(await call('get', {}), []);
 });
 
-test('同一业务操作可以保存多个模型，失败时一起回滚', async t => {
+test('同一业务操作批量修改和删除多个模型，失败时一起回滚', async t => {
   const Task = defineModel('task', { title: '', labels: [] });
   const Project = defineModel('project', { title: '' });
   const module = { id: 'planning', models: [Project, Task], operations: {
-    rename(title, use) {
-      use(Project).save({ id: 'first', title });
-      use(Task).save({ id: 'first', title, labels: [title] });
-      if (!title) throw new InvalidDraft('需要标题');
+    seed(_, use) {
+      for (let i = 0; i < 2; i++) {
+        use(Project).create({ title: '计划' });
+        use(Task).create({ title: '任务', labels: ['工作'] });
+      }
     },
-    current(_, use) { return [use(Project).get('first'), use(Task).get('first')]; },
+    async discard(_, use) {
+      use(Project).remove({ title: '计划' });
+      await Promise.resolve();
+      use(Task).update({ labels: { contains: '工作' } }, { title: '改名', labels: [] });
+      throw new InvalidDraft('草稿无效');
+    },
+    counts(_, use) { return [use(Project).get({ title: '计划' }).length, use(Task).get({ labels: ['工作'] }).length]; },
   } };
   const f = fixture(t);
   const options = { modules: [module] };
   const session = f.open(options);
-  assert.equal((await invoke(session, 'planning', 'rename', '计划')).status, 200);
-  assert.equal((await invoke(session, 'planning', 'rename', '')).status, 400);
-  const read = await invoke(f.open(options), 'planning', 'current');
-  assert.deepEqual((await read.json()).data, [
-    { id: 'first', title: '计划' }, { id: 'first', title: '计划', labels: ['计划'] },
-  ]);
+  await data(session, 'planning', 'seed');
+  assert.equal((await invoke(session, 'planning', 'discard')).status, 400);
+  assert.deepEqual(await data(f.open(options), 'planning', 'counts'), [2, 2]);
 });
 
 test('并发操作依次读到前一次提交，关闭资料目录会等待已受理的操作', async t => {
@@ -141,15 +157,16 @@ test('并发操作依次读到前一次提交，关闭资料目录会等待已�
     operations: {
       async increment(wait, use) {
         const counts = use(Counter);
-        const current = counts.get('total')?.value ?? 0;
+        const [current] = counts.get({});
         if (wait) {
           started.resolve();
           await resume.promise;
         }
-        counts.save({ id: 'total', value: current + 1 });
+        if (current) counts.update({}, { value: current.value + 1 });
+        else counts.create({ value: 1 });
         finished = counts;
       },
-      read(_, use) { return use(Counter).get('total')?.value; },
+      read(_, use) { return use(Counter).get({})[0]?.value; },
     },
   };
   const session = f.open({ modules: [counters] });
@@ -161,40 +178,34 @@ test('并发操作依次读到前一次提交，关闭资料目录会等待已�
   assert.equal((await first).status, 200);
   assert.equal((await second).status, 200);
   await closing;
-  assert.throws(() => finished.get('total'), /已.*结束/);
-  const reopened = f.open({ modules: [counters] });
-  assert.equal((await (await invoke(reopened, 'counters', 'read')).json()).data, 2);
+  assert.throws(() => finished.get({}), /已.*结束/);
+  assert.equal(await data(f.open({ modules: [counters] }), 'counters', 'read'), 2);
 });
 
-test('笔记按标签和更新时间分页，重开后保留关联和独立表列', async t => {
+test('笔记通过业务条件增删改查，重开后按标签和更新时间分页', async t => {
   const f = fixture(t);
   const product = require('../src/examples/notes').createNotesProduct();
   let session = f.open(product);
-  const call = (op, input) => invoke(session, 'notes', op, input);
-  async function data(op, input) {
-    const response = await call(op, input);
-    assert.equal(response.status, 200);
-    return (await response.json()).data;
-  }
+  const call = (op, input) => data(session, 'notes', op, input);
   let now = 1000;
   t.mock.method(Date, 'now', () => now);
-  for (const [id, tags] of [['a', ['工作', '计划', '工作']], ['b', ['私人']], ['c', ['工作']], ['d', ['工作']]]) {
-    await data('save', { id, title: id, body: '正文', tags });
-    if (id !== 'c') now++;
+  for (const [title, tags] of [['a', ['工作', '计划', '工作']], ['b', ['私人']], ['c', ['工作']], ['d', ['工作']]]) {
+    await call('create', { title, body: '正文', tags });
+    now++;
   }
   session = f.open(product);
-  const list = async filter => (await data('list', filter)).map(note => note.id);
-  assert.deepEqual(await list({ tag: '工作', limit: 2 }), ['c', 'd']);
+  const list = async filter => (await call('list', filter)).map(note => note.title);
+  assert.deepEqual(await list({ tag: '工作', limit: 2 }), ['d', 'c']);
   assert.deepEqual(await list({ tag: '工作', limit: 2, offset: 2 }), ['a']);
-  assert.deepEqual(await list(null), ['c', 'd', 'b', 'a']);
-  await data('save', { id: 'a', title: '改标题', body: '正文' });
-  assert.deepEqual(await list({ tag: '工作', limit: 1 }), ['a']);
-  assert.deepEqual((await data('read', 'a')).tags, ['工作', '计划']);
-  assert.equal((await call('save', { id: 'a', title: '无效', body: '', tags: [7] })).status, 400);
-  assert.deepEqual(await data('read', 'a'), { title: '改标题', body: '正文', tags: ['工作', '计划'] });
-  await data('save', { id: 'a', title: '改标题', body: '', tags: [] });
-  assert.deepEqual(await list({ tag: '工作' }), ['c', 'd']);
-  assert.equal((await call('list', { limit: 0 })).status, 400);
+  assert.equal(await call('update', { where: { title: 'a' }, changes: { title: '改标题' } }), 1);
+  assert.deepEqual(await list({ tag: '工作', limit: 1 }), ['改标题']);
+  const [edited] = await call('get', { title: '改标题', body: '正文' });
+  assert.deepEqual(edited.tags, ['工作', '计划']);
+  assert.equal((await invoke(session, 'notes', 'update', { where: {}, changes: { body: '无效', tags: [7] } })).status, 400);
+  assert.deepEqual(await call('get', { body: '无效' }), []);
+  assert.equal(await call('remove', { tags: { contains: '工作' } }), 3);
+  assert.deepEqual(await list({}), ['b']);
+  assert.equal((await invoke(session, 'notes', 'list', { limit: 0 })).status, 400);
   await session.close();
   const db = new DatabaseSync(join(f.directory, 'noyau.sqlite'), { readOnly: true });
   try {

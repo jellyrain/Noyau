@@ -103,6 +103,23 @@ async function editAndReopen(runtime, ui, open, t, reopen = open) {
       const version = await reopened.page.getByLabel('框架版本').textContent();
       t.diagnostic(JSON.stringify({ platform: process.platform, arch: process.arch, ui, version, title, body }));
       assert.deepEqual({ title, body }, { title: '首条笔记', body: '原文 A' });
+
+      const page = reopened.page;
+      await page.getByRole('button', { name: '新建', exact: true }).click();
+      await page.getByLabel('标题', { exact: true }).fill('首条笔记');
+      await page.getByLabel('正文').fill('另一条同名笔记');
+      await page.getByRole('button', { name: '保存', exact: true }).click();
+      await page.getByText('已保存', { exact: true }).waitFor();
+      const selector = page.getByRole('combobox', { name: '选择笔记' });
+      assert.equal(await selector.getByRole('option', { name: '首条笔记', exact: true }).count(), 2);
+      await page.getByLabel('正文').fill('只改选中的笔记');
+      await page.getByRole('button', { name: '保存', exact: true }).click();
+      await page.getByText('已保存', { exact: true }).waitFor();
+      page.once('dialog', dialog => dialog.accept());
+      await page.getByRole('button', { name: '删除', exact: true }).click();
+      await page.getByText('已删除', { exact: true }).waitFor();
+      await selector.selectOption({ label: '首条笔记' });
+      await page.waitForFunction(() => document.querySelector('textarea')?.value === '原文 A');
     } finally {
       await reopened.close();
     }
