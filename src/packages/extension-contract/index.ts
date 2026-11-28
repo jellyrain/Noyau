@@ -44,7 +44,6 @@ export interface Collection<F extends ModelFields> {
 }
 
 export type UseModel = <F extends ModelFields>(model: Model<F>) => Collection<F>;
-/** 操作成功后统一提交，抛错或 Promise 被拒绝时整体回滚。 */
 export type Operation = (input: unknown, use: UseModel) => Json | void | Promise<Json | void>;
 
 export interface ProductModule {
@@ -57,7 +56,6 @@ export interface ProductModule {
 export interface ProductEntry {
   page: string;
   modules: readonly ProductModule[];
-  /** 单次提交的 JSON 请求体上限，按 UTF-8 字节计。 */
   maxDraftBytes?: number;
 }
 

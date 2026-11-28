@@ -6,7 +6,6 @@ export async function serve(product: ProductEntry, directory: string, port = 321
   const session = openProduct(product, directory);
   const server = Fastify({ bodyLimit: session.maxDraftBytes });
   server.addHook('onClose', async () => session.close());
-  // 保留 JSON 原文，让两端共用核心的草稿解析逻辑。
   server.removeContentTypeParser('application/json');
   server.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, text, done) => done(null, text));
   server.route<{ Body: string }>({

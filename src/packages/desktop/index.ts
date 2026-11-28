@@ -4,7 +4,6 @@ import type { ProductEntry } from '@noyau/extension-contract';
 
 const pageUrl = 'noyau://product/';
 
-/** 须在 Electron 主进程的 ready 事件前调用。 */
 export async function runDesktop(product: ProductEntry, directory: string) {
   protocol.registerSchemesAsPrivileged([{
     scheme: 'noyau',
