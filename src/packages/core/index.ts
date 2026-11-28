@@ -1,32 +1,10 @@
 import { mkdirSync } from 'node:fs';
-import { InvalidDraft, type Operation, type ProductEntry, type ProductModule } from '@noyau/extension-contract';
+import { InvalidDraft, type ProductEntry } from '@noyau/extension-contract';
+import { openDatabase } from './database';
+import { registerModules } from './modules';
 import { loadPages } from './pages';
-import { openRecords } from './records';
 
 const { version } = require('../package.json') as { version: string };
-const namePattern = /^[a-z0-9][a-z0-9._-]*$/i;
-
-function registerModules(modules: readonly ProductModule[]) {
-  const registry = new Map<string, Map<string, Operation>>();
-  for (const module of modules) {
-    const parts = module.id.startsWith('@') ? module.id.slice(1).split('/') : [module.id];
-    if ((module.id.startsWith('@') && parts.length !== 2) || !parts.every(part => namePattern.test(part))) {
-      throw new Error('无效的模块标识：' + module.id);
-    }
-    if (registry.has(module.id)) throw new Error('重复的模块标识：' + module.id);
-    const operations = new Map(Object.entries(module.operations));
-    for (const [name, operation] of operations) {
-      if (!namePattern.test(name) || typeof operation !== 'function') throw new Error('无效的模块操作：' + module.id + '/' + name);
-    }
-    registry.set(module.id, operations);
-  }
-  for (const module of modules) {
-    for (const id of module.requires ?? []) {
-      if (!registry.has(id)) throw new Error(module.id + ' 缺少依赖：' + id);
-    }
-  }
-  return registry;
-}
 
 export function openProduct(product: ProductEntry, directory: string) {
   const maxDraftBytes = product.maxDraftBytes ?? 1024 * 1024;
@@ -34,20 +12,21 @@ export function openProduct(product: ProductEntry, directory: string) {
   const registry = registerModules(product.modules);
   mkdirSync(directory, { recursive: true });
   const servePage = loadPages(product.page, directory);
-  const records = openRecords(directory);
+  const database = openDatabase(directory, registry.values());
 
   async function dispatch(request: Request, pathname: string): Promise<Response> {
     const match = /^\/api\/modules\/([^/]+)\/([^/]+)$/.exec(pathname);
     if (!match) return new Response(null, { status: 404 });
-    let module: string, name: string;
+    let id: string, name: string;
     try {
-      module = decodeURIComponent(match[1]);
+      id = decodeURIComponent(match[1]);
       name = decodeURIComponent(match[2]);
     } catch {
       return new Response(null, { status: 400 });
     }
-    const operation = registry.get(module)?.get(name);
-    if (!operation) return new Response(null, { status: 404 });
+    const module = registry.get(id);
+    const operation = module?.operations.get(name);
+    if (!module || !operation) return new Response(null, { status: 404 });
     if (request.method !== 'POST') return new Response(null, { status: 405 });
     if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
       return new Response(null, { status: 415 });
@@ -61,8 +40,8 @@ export function openProduct(product: ProductEntry, directory: string) {
       return new Response(null, { status: 400 });
     }
     try {
-      return await records.transaction(module, async store => {
-        const data = (await operation(input, store)) ?? null;
+      return await database.transaction(module, async use => {
+        const data = (await operation(input, use)) ?? null;
         return Response.json({ data, version }, { headers: { 'cache-control': 'no-store' } });
       });
     } catch (error) {
@@ -87,8 +66,8 @@ export function openProduct(product: ProductEntry, directory: string) {
   function close() {
     if (closed) return closing;
     closed = true;
-    if (pending) closing = tail.then(records.close);
-    else records.close();
+    if (pending) closing = tail.then(database.close);
+    else database.close();
     return closing;
   }
   return { handle, maxDraftBytes, close };
