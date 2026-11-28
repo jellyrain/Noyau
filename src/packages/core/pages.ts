@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
@@ -18,11 +18,10 @@ function inside(root: string, file: string) {
 }
 
 export function loadPages(page: string, directory: string) {
-  const source = realpathSync.native(page);
-  const root = statSync(source).isDirectory() ? source : undefined;
-  const entry = root ? realpathSync.native(join(root, 'index.html')) : source;
-  if (root && !inside(root, entry)) throw new Error('index.html 必须位于产品构建目录内');
-  if (root && inside(root, realpathSync.native(directory))) throw new Error('资料目录必须位于公开的前端构建目录以外');
+  const root = realpathSync.native(page);
+  const entry = realpathSync.native(join(root, 'index.html'));
+  if (!inside(root, entry)) throw new Error('index.html 必须位于产品构建目录内');
+  if (inside(root, realpathSync.native(directory))) throw new Error('资料目录必须位于公开的前端构建目录以外');
   const html = readFileSync(entry, 'utf8');
 
   async function serve(request: Request, pathname: string) {
@@ -30,7 +29,6 @@ export function loadPages(page: string, directory: string) {
     const head = request.method === 'HEAD';
     const index = () => new Response(head ? null : html, { headers: { 'content-type': mediaTypes['.html'] } });
     if (pathname === '/' || pathname === '/index.html') return index();
-    if (!root) return new Response(null, { status: 404 });
     let path: string;
     try {
       path = decodeURIComponent(pathname);

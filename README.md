@@ -25,15 +25,15 @@ pnpm build
 
 先用前端项目自己的构建命令生成静态文件，然后将产品入口的 `page` 指向含有 `index.html` 的构建目录。例如 Vite 的默认输出是 `dist/`。这个目录就是站点根目录，JS 分块、CSS、图片和字体都由当前运行端提供。前端使用根路径部署。浏览器打开或刷新 `/notes/first` 等无扩展名的页面地址时会返回入口 HTML。`/api/` 留给业务请求。用户资料目录放在公开构建目录之外。[Vue 编辑器](src/examples/notes/ui/vue/Editor.vue) · [React 编辑器](src/examples/notes/ui/react/main.jsx)
 
-两个运行端都接收同一份产品入口。把下面的 `product` 传给 `runDesktop(product, directory)` 或 `serve(product, directory, port)` 即可。[笔记产品入口](src/examples/notes/index.ts)
+产品入口声明页面构建目录和要加载的业务模块。桌面 App 调用 `runDesktop(product, directory)`，独立 Server 调用 `serve(product, directory, port)`。两端的 `directory` 都指向保存 SQLite 文件的资料目录。[笔记产品入口](src/examples/notes/index.ts)
 
 ```ts
 import { resolve } from 'node:path'
-import type { ModularProduct } from '@noyau/extension-contract'
+import type { ProductEntry } from '@noyau/extension-contract'
 import { noteModule } from './note-module'
 import { labels } from './labels'
 
-export const product: ModularProduct = {
+export const product: ProductEntry = {
   page: resolve('dist'),
   modules: [noteModule, labels],
 }
@@ -78,10 +78,12 @@ await callOperation('@example/labels', 'rename', { id: 'first', title: '工作' 
 
 接口通过 `POST /api/modules/<模块标识>/<操作名>` 提交 JSON，两段名称分别进行 URL 编码。成功回执包含 `{ data, version }`，无返回值的操作得到 `data: null`。产品抛出 `InvalidDraft` 时返回 HTTP 400。两端的请求体上限默认都是 1 MiB，产品可通过 `maxDraftBytes` 指定 UTF-8 字节上限。
 
-## 已有产品和资料
+## 一次笔记保存如何经过两端共用的代码
 
-旧入口的 `page` 仍可指向单个 HTML 文件，此时只公开该页面。旧的 `initial`、`prepareSave` 和 `GET/POST /api/data` 保持原有读写语义。将已有产品改为模块时，可在入口设置 `legacyRecord: { module: 'notes', key: 'first' }`，让这条记录继续读写原来的 SQLite 资料。保留这组映射，两版程序轮流打开目录时都能读到最新保存的值。
+Vue 和 React 编辑器点击“保存”时都会调用上面的 `callOperation('notes', 'save', ...)`。页面向当前站点发送 `POST /api/modules/notes/save`。桌面由 Electron 的 `noyau://product/` 协议处理器接收，独立 Server 由 Fastify 接收。两者都把请求交给 `@noyau/core` 的同一个 `session.handle`。[桌面入口](src/packages/desktop/index.ts) · [Server 入口](src/packages/server/index.ts)
+
+核心找到 `notes` 模块的 `save` 操作。操作校验笔记标识、标题和正文，调用 `store.set(id, { title, body })`。核心用模块标识和记录键定位 SQLite 中的一行，事务提交后才向页面返回成功。退出当前端，再用另一端打开同一资料目录，`notes.read` 就会读到这行记录。[请求分发](src/packages/core/index.ts) · [记录存储](src/packages/core/records.ts)
 
 ## 验收
 
-构建后在安装了 Google Chrome 的机器上运行 `pnpm test`，无显示器的 Ubuntu 使用 `xvfb-run -a pnpm test`。验收从 Electron 主窗口和 Fastify 的本机网页分别打开 Vue、React 生产构建，验证独立 CSS、页面导航、保存、退出和重开。测试还覆盖模块隔离、并发写入、失败回滚、扩展注册和旧资料读回。[GitHub Actions](.github/workflows/basic-read-write.yml)
+构建后在安装了 Google Chrome 的机器上运行 `pnpm test`，无显示器的 Ubuntu 使用 `xvfb-run -a pnpm test`。验收从 Electron 主窗口和 Fastify 的本机网页分别打开 Vue、React 生产构建，验证独立 CSS、页面导航、保存、退出和重开。测试还覆盖跨端接管同一资料目录、模块隔离、并发写入、失败回滚和扩展注册。[GitHub Actions](.github/workflows/basic-read-write.yml)

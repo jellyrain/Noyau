@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { InvalidDraft, type Json, type Operation, type ProductEntry, type ProductModule } from '@noyau/extension-contract';
+import { InvalidDraft, type Operation, type ProductEntry, type ProductModule } from '@noyau/extension-contract';
 import { loadPages } from './pages';
 import { openRecords } from './records';
 
@@ -28,26 +28,26 @@ function registerModules(modules: readonly ProductModule[]) {
   return registry;
 }
 
-function dataResponse(data: Json) {
-  return Response.json({ data, version }, { headers: { 'cache-control': 'no-store' } });
-}
-
 export function openProduct(product: ProductEntry, directory: string) {
   const maxDraftBytes = product.maxDraftBytes ?? 1024 * 1024;
   if (!Number.isSafeInteger(maxDraftBytes) || maxDraftBytes < 1) throw new RangeError('maxDraftBytes 须为正整数');
-  const registry = registerModules(product.modules ?? []);
-  if (product.legacyRecord && !registry.has(product.legacyRecord.module)) {
-    throw new Error('旧资料对应的模块未注册：' + product.legacyRecord.module);
-  }
-  const legacy = typeof product.prepareSave === 'function' ? product : undefined;
-  if (('initial' in product || 'prepareSave' in product) && (!legacy || legacy.initial === undefined)) {
-    throw new Error('单文档产品需同时提供 initial 和 prepareSave');
-  }
+  const registry = registerModules(product.modules);
   mkdirSync(directory, { recursive: true });
   const servePage = loadPages(product.page, directory);
-  const records = openRecords(directory, product.legacyRecord);
+  const records = openRecords(directory);
 
-  async function submit(request: Request, execute: (input: unknown) => Response | Promise<Response>) {
+  async function dispatch(request: Request, pathname: string): Promise<Response> {
+    const match = /^\/api\/modules\/([^/]+)\/([^/]+)$/.exec(pathname);
+    if (!match) return new Response(null, { status: 404 });
+    let module: string, name: string;
+    try {
+      module = decodeURIComponent(match[1]);
+      name = decodeURIComponent(match[2]);
+    } catch {
+      return new Response(null, { status: 400 });
+    }
+    const operation = registry.get(module)?.get(name);
+    if (!operation) return new Response(null, { status: 404 });
     if (request.method !== 'POST') return new Response(null, { status: 405 });
     if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
       return new Response(null, { status: 415 });
@@ -61,38 +61,16 @@ export function openProduct(product: ProductEntry, directory: string) {
       return new Response(null, { status: 400 });
     }
     try {
-      return await execute(input);
+      return await records.transaction(module, async store => {
+        const data = (await operation(input, store)) ?? null;
+        return Response.json({ data, version }, { headers: { 'cache-control': 'no-store' } });
+      });
     } catch (error) {
       if (error instanceof InvalidDraft) return new Response(error.message, { status: 400 });
       throw error;
     }
   }
 
-  async function dispatch(request: Request, pathname: string): Promise<Response> {
-    if (pathname === '/api/data' && legacy) {
-      if (request.method === 'GET') {
-        const stored = records.readLegacy();
-        return dataResponse(stored === undefined ? legacy.initial : stored);
-      }
-      return submit(request, input => {
-        records.writeLegacy(legacy.prepareSave(input));
-        return new Response(null, { status: 204 });
-      });
-    }
-    const match = /^\/api\/modules\/([^/]+)\/([^/]+)$/.exec(pathname);
-    if (!match) return new Response(null, { status: 404 });
-    let module: string, name: string;
-    try {
-      module = decodeURIComponent(match[1]);
-      name = decodeURIComponent(match[2]);
-    } catch {
-      return new Response(null, { status: 400 });
-    }
-    const operation = registry.get(module)?.get(name);
-    if (!operation) return new Response(null, { status: 404 });
-    return submit(request, input => records.transaction(module, async store =>
-      dataResponse((await operation(input, store)) ?? null)));
-  }
   let closed = false;
   let pending = 0;
   let tail = Promise.resolve();

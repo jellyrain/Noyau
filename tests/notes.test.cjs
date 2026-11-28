@@ -51,7 +51,33 @@ async function startServer(directory, ui) {
   }
 }
 
-async function editAndReopen(runtime, ui, open, t) {
+async function openServerPage(browser, directory, ui) {
+  const server = await startServer(directory, ui);
+  try {
+    const page = await browser.newPage();
+    await page.goto(server.url);
+    return { page, close: async () => { await page.close(); await server.close(); } };
+  } catch (error) {
+    await server.close();
+    throw error;
+  }
+}
+
+async function openDesktopPage(directory, ui) {
+  const app = await electron.launch({
+    args: [path.join(examples, 'desktop'), '--data-dir=' + directory, '--ui=' + ui],
+    executablePath: createRequire(path.join(examples, 'desktop/package.json'))('electron'),
+  });
+  try {
+    const page = await app.firstWindow();
+    return { page, close: () => app.close() };
+  } catch (error) {
+    await app.close();
+    throw error;
+  }
+}
+
+async function editAndReopen(runtime, ui, open, t, reopen = open) {
   const expectedVersion = checkFrameworkVersions(runtime, t);
   const directory = await mkdtemp(path.join(tmpdir(), 'noyau-notes-'));
   try {
@@ -66,7 +92,7 @@ async function editAndReopen(runtime, ui, open, t) {
     }
     assert.ok((await readdir(directory)).length, '已保存的内容应写入本次指定的资料目录');
 
-    const reopened = await open(directory);
+    const reopened = await reopen(directory);
     try {
       await reopened.page.getByText(`Noyau ${expectedVersion}`, { exact: true }).waitFor();
       await reopened.page.goto(new URL('/notes/first', reopened.page.url()).href);
@@ -89,35 +115,24 @@ for (const ui of ['vue', 'react']) {
   test(`独立 Server 在 ${ui} 本机产品页保存后退出，重开读回标题与正文`, { timeout: 90000 }, async t => {
     const browser = await chromium.launch({ channel: 'chrome' });
     try {
-      await editAndReopen('server', ui, async directory => {
-        const server = await startServer(directory, ui);
-        try {
-          const page = await browser.newPage();
-          await page.goto(server.url);
-          return { page, close: async () => { await page.close(); await server.close(); } };
-        } catch (error) {
-          await server.close();
-          throw error;
-        }
-      }, t);
+      await editAndReopen('server', ui, directory => openServerPage(browser, directory, ui), t);
     } finally {
       await browser.close();
     }
   });
 
   test(`桌面 App 在 ${ui} 主窗口保存后退出，重开读回标题与正文`, { timeout: 90000 }, async t => {
-    await editAndReopen('desktop', ui, async directory => {
-      const app = await electron.launch({
-        args: [path.join(examples, 'desktop'), '--data-dir=' + directory, '--ui=' + ui],
-        executablePath: createRequire(path.join(examples, 'desktop/package.json'))('electron'),
-      });
-      try {
-        const page = await app.firstWindow();
-        return { page, close: () => app.close() };
-      } catch (error) {
-        await app.close();
-        throw error;
-      }
-    }, t);
+    await editAndReopen('desktop', ui, directory => openDesktopPage(directory, ui), t);
   });
 }
+
+test('桌面 Vue 保存后，独立 Server 的 React 页面接管同一资料目录并读回笔记', { timeout: 90000 }, async t => {
+  const browser = await chromium.launch({ channel: 'chrome' });
+  try {
+    await editAndReopen('server', 'react',
+      directory => openDesktopPage(directory, 'vue'), t,
+      directory => openServerPage(browser, directory, 'react'));
+  } finally {
+    await browser.close();
+  }
+});

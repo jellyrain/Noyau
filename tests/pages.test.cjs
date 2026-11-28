@@ -34,19 +34,4 @@ test('构建目录提供静态资源和前端导航，业务地址独立分发',
     method: 'POST', headers: { 'content-type': 'application/json' }, body: 'null',
   });
   assert.equal((await response.json()).data, '扩展已加载');
-  await server.close();
-  server = undefined;
-  const single = openProduct({ page: join(page, 'index.html'), initial: null, prepareSave: x => x }, directory);
-  try {
-    assert.equal((await single.handle(new Request('http://product/编辑器.mjs'))).status, 404);
-    const read = () => single.handle(new Request('http://product/api/data'));
-    assert.equal((await (await read()).json()).data, null);
-    const saved = await single.handle(new Request('http://product/api/data', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"title":"原入口"}',
-    }));
-    assert.equal(saved.status, 204);
-    assert.deepEqual((await (await read()).json()).data, { title: '原入口' });
-  } finally {
-    await single.close();
-  }
 });
