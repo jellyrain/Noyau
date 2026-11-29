@@ -1,6 +1,12 @@
 {
-  "name": "@noyau/extension-contract",
+  "name": "@rain-noyau/extension-contract",
   "version": "0.1.0",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jellyrain/Noyau.git",
+    "directory": "src/packages/extension-contract"
+  },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {

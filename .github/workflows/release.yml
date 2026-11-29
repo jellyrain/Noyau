@@ -1,0 +1,128 @@
+name: 框架包发布
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, closed]
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    if: >-
+      github.event.action != 'closed' ||
+      (github.event.pull_request.merged &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       startsWith(github.event.pull_request.head.ref, 'codex/release-'))
+    runs-on: ubuntu-24.04
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.action == 'closed' && github.event.pull_request.merge_commit_sha || github.sha }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v5
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: node scripts/release/pack.mjs "$RUNNER_TEMP/tarballs"
+      - id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tarballs/
+          if-no-files-found: error
+
+  verify:
+    name: ${{ matrix.os }} x64 · npm 发布包读写
+    needs: pack
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.action == 'closed' && github.event.pull_request.merge_commit_sha || github.sha }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.pack.outputs.artifact }}
+          path: ${{ runner.temp }}/tarballs
+          merge-multiple: true
+      - run: node scripts/release/prepare-consumer.mjs "${{ runner.temp }}/tarballs" "${{ runner.temp }}/noyau-consumer"
+      - name: 安装发布包并构建笔记页面
+        working-directory: ${{ runner.temp }}/noyau-consumer
+        shell: bash
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund
+          npm exec --offline -- install-electron
+          npm exec --offline -- tsc -p src/examples/notes/tsconfig.json
+          node src/examples/notes/build.mjs
+      - if: runner.os == 'Windows'
+        working-directory: ${{ runner.temp }}/noyau-consumer
+        run: node --test tests/notes.test.cjs
+      - if: runner.os == 'Linux'
+        working-directory: ${{ runner.temp }}/noyau-consumer
+        run: xvfb-run -a node --test tests/notes.test.cjs
+
+  submit:
+    if: github.event.action == 'closed' && github.event.pull_request.merged
+    needs: [pack, verify]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.pack.outputs.artifact }}
+          path: ${{ runner.temp }}/tarballs
+          merge-multiple: true
+      - run: npm install --global npm@11.21.3
+      - run: node scripts/release/registry.mjs submit "$RUNNER_TEMP/tarballs"
+        env:
+          NPM_STAGE_TOKEN: ${{ secrets.NPM_STAGE_TOKEN }}
+
+  release:
+    needs: [pack, submit]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.pack.outputs.artifact }}
+          path: ${{ runner.temp }}/tarballs
+          merge-multiple: true
+      - run: node scripts/release/registry.mjs verify "$RUNNER_TEMP/tarballs"
+      - name: 公开 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/release/github.mjs "$RUNNER_TEMP/tarballs/manifest.json"

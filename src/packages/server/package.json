@@ -1,14 +1,20 @@
 {
-  "name": "@noyau/server",
+  "name": "@rain-noyau/server",
   "version": "0.1.0",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jellyrain/Noyau.git",
+    "directory": "src/packages/server"
+  },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "files": [
     "dist"
   ],
   "dependencies": {
-    "@noyau/core": "workspace:0.1.0",
-    "@noyau/extension-contract": "workspace:0.1.0",
+    "@rain-noyau/core": "workspace:0.1.0",
+    "@rain-noyau/extension-contract": "workspace:0.1.0",
     "fastify": "5.12.8"
   }
 }

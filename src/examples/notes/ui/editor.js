@@ -1,5 +1,5 @@
-import { callOperation, OperationError } from '@noyau/extension-contract/client';
-import { objectRef } from '@noyau/extension-contract';
+import { callOperation, OperationError } from '@rain-noyau/extension-contract/client';
+import { objectRef } from '@rain-noyau/extension-contract';
 
 const pageSize = 20;
 const blank = { title: '', body: '' };

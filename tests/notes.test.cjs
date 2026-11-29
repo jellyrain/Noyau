@@ -28,16 +28,16 @@ async function killAndWait(child, pid = child.pid) {
 
 function checkFrameworkVersions(runtime, t) {
   const fromProduct = createRequire(path.join(examples, runtime, 'package.json'));
-  const host = '@noyau/' + runtime;
+  const host = '@rain-noyau/' + runtime;
   const expected = fromProduct('./package.json').dependencies[host].replace(/^workspace:/, '');
   const fromHost = createRequire(fromProduct.resolve(host));
-  const fromCore = createRequire(fromHost.resolve('@noyau/core'));
+  const fromCore = createRequire(fromHost.resolve('@rain-noyau/core'));
   const fromNotes = createRequire(fromProduct.resolve('@noyau-example/notes'));
   const versions = {
     [host]: fromProduct(host + '/package.json').version,
-    core: fromHost('@noyau/core/package.json').version,
-    coreContract: fromCore('@noyau/extension-contract/package.json').version,
-    productContract: fromNotes('@noyau/extension-contract/package.json').version,
+    core: fromHost('@rain-noyau/core/package.json').version,
+    coreContract: fromCore('@rain-noyau/extension-contract/package.json').version,
+    productContract: fromNotes('@rain-noyau/extension-contract/package.json').version,
   };
   t.diagnostic(JSON.stringify({ runtime, expected, versions }));
   assert.match(expected, /^\d+\.\d+\.\d+$/);

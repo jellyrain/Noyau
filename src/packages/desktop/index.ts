@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, protocol } from 'electron';
-import { DataDirectoryInUseError, openProduct } from '@noyau/core';
-import type { ProductEntry } from '@noyau/extension-contract';
+import { DataDirectoryInUseError, openProduct } from '@rain-noyau/core';
+import type { ProductEntry } from '@rain-noyau/extension-contract';
 
 const pageUrl = 'noyau://product/';
 

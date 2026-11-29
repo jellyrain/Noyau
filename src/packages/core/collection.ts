@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { type DatabaseSync, type SQLInputValue, type SQLOutputValue } from 'node:sqlite';
-import { InvalidDraft, type Json, type Model, type ObjectRef } from '@noyau/extension-contract';
+import { InvalidDraft, type Json, type Model, type ObjectRef } from '@rain-noyau/extension-contract';
 
 type Row = Record<string, SQLOutputValue>;
 type Item = ObjectRef & Record<string, Json>;

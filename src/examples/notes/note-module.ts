@@ -1,4 +1,4 @@
-import { defineModel, InvalidDraft, objectRef, type ProductModule, type Where } from '@noyau/extension-contract';
+import { defineModel, InvalidDraft, objectRef, type ProductModule, type Where } from '@rain-noyau/extension-contract';
 
 const Note = defineModel('note', { title: '', body: '', tags: [], updatedAt: 0 });
 

@@ -38,7 +38,7 @@ importers:
       '@noyau-example/notes':
         specifier: workspace:0.1.0
         version: link:../notes
-      '@noyau/desktop':
+      '@rain-noyau/desktop':
         specifier: workspace:0.1.0
         version: link:../../packages/desktop
       electron:
@@ -47,7 +47,7 @@ importers:
 
   src/examples/notes:
     dependencies:
-      '@noyau/extension-contract':
+      '@rain-noyau/extension-contract':
         specifier: workspace:0.1.0
         version: link:../../packages/extension-contract
 
@@ -56,22 +56,22 @@ importers:
       '@noyau-example/notes':
         specifier: workspace:0.1.0
         version: link:../notes
-      '@noyau/server':
+      '@rain-noyau/server':
         specifier: workspace:0.1.0
         version: link:../../packages/server
 
   src/packages/core:
     dependencies:
-      '@noyau/extension-contract':
+      '@rain-noyau/extension-contract':
         specifier: workspace:0.1.0
         version: link:../extension-contract
 
   src/packages/desktop:
     dependencies:
-      '@noyau/core':
+      '@rain-noyau/core':
         specifier: workspace:0.1.0
         version: link:../core
-      '@noyau/extension-contract':
+      '@rain-noyau/extension-contract':
         specifier: workspace:0.1.0
         version: link:../extension-contract
       electron:
@@ -82,10 +82,10 @@ importers:
 
   src/packages/server:
     dependencies:
-      '@noyau/core':
+      '@rain-noyau/core':
         specifier: workspace:0.1.0
         version: link:../core
-      '@noyau/extension-contract':
+      '@rain-noyau/extension-contract':
         specifier: workspace:0.1.0
         version: link:../extension-contract
       fastify:

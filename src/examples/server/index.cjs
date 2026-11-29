@@ -1,6 +1,6 @@
 const { parseArgs } = require('node:util');
 const { defaultDirectory, createNotesProduct } = require('@noyau-example/notes');
-const { serve } = require('@noyau/server');
+const { serve } = require('@rain-noyau/server');
 
 const { positionals, values } = parseArgs({ allowPositionals: true, options: { ui: { type: 'string' } } });
 const [directory = defaultDirectory, port = '3210'] = positionals;

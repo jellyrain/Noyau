@@ -1,5 +1,5 @@
 import { mkdirSync, realpathSync } from 'node:fs';
-import { InvalidDraft, type ProductEntry } from '@noyau/extension-contract';
+import { InvalidDraft, type ProductEntry } from '@rain-noyau/extension-contract';
 import { openDatabase } from './database';
 import { lockDirectory } from './directory-lock';
 import { registerModules } from './modules';

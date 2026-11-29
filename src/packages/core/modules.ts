@@ -1,4 +1,4 @@
-import type { Model, Operation, ProductModule } from '@noyau/extension-contract';
+import type { Model, Operation, ProductModule } from '@rain-noyau/extension-contract';
 
 const moduleId = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 

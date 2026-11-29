@@ -2,7 +2,8 @@ const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const { app } = require('electron');
 const { createNotesProduct } = require('../../src/examples/notes');
-const { runDesktop } = require('../../src/packages/desktop');
+const fromDesktop = require('node:module').createRequire(require.resolve('../../src/examples/desktop/package.json'));
+const { runDesktop } = fromDesktop('@rain-noyau/desktop');
 
 const product = createNotesProduct();
 const [notes] = product.modules;

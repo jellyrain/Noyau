@@ -1,6 +1,6 @@
 import Fastify from 'fastify';
-import { openProduct } from '@noyau/core';
-import type { ProductEntry } from '@noyau/extension-contract';
+import { openProduct } from '@rain-noyau/core';
+import type { ProductEntry } from '@rain-noyau/extension-contract';
 
 export async function serve(product: ProductEntry, directory: string, port = 3210) {
   const session = openProduct(product, directory);

@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Collection, Model, ModelFields, UseModel } from '@noyau/extension-contract';
+import type { Collection, Model, ModelFields, UseModel } from '@rain-noyau/extension-contract';
 import { createCollection, type StoredModel } from './collection';
 import type { RegisteredModule } from './modules';
 

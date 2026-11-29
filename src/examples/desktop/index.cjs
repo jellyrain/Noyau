@@ -1,6 +1,6 @@
 const { app } = require('electron');
 const { defaultDirectory, createNotesProduct } = require('@noyau-example/notes');
-const { runDesktop } = require('@noyau/desktop');
+const { runDesktop } = require('@rain-noyau/desktop');
 
 const directory = app.commandLine.getSwitchValue('data-dir') || defaultDirectory;
 const product = createNotesProduct(app.commandLine.getSwitchValue('ui') || 'vue');

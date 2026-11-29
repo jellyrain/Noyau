@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import type { ProductEntry } from '@noyau/extension-contract';
+import type { ProductEntry } from '@rain-noyau/extension-contract';
 import { noteModule } from './note-module';
 
 export const defaultDirectory = join(homedir(), '.noyau', 'notes');
