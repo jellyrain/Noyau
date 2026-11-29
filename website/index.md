@@ -1,9 +1,10 @@
 ---
 layout: home
+title: Noyau 文档
 hero:
   name: Noyau
-  text: 双端应用框架
-  tagline: 用 Node.js 和 TypeScript 开发桌面 App 与独立 Server，两端共用页面和业务逻辑。
+  text: 渐进式应用框架
+  tagline: 桌面 App 和独立 Server 共用同一份产品入口，支持按需扩展。
   image:
     src: /noyau.png
     alt: 两片叶子间，金色的果核正在翻书
@@ -11,9 +12,6 @@ hero:
     - theme: brand
       text: 快速上手
       link: /guide/quick-start
-    - theme: alt
-      text: 阅读指南
-      link: /guide/introduction
 
 features:
   - title: 在桌面和浏览器中运行

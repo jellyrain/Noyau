@@ -1,3 +1,7 @@
+---
+aside: false
+---
+
 # 独立 Server
 
 ## serve() {#serve}
@@ -15,4 +19,4 @@ function serve(product: ProductEntry, directory: string, port?: number): Promise
 - `port` 默认是 `3210`。传入 `0` 让系统分配可用端口。
 - 启动后，从 `url` 读取实际的 `127.0.0.1` 访问地址。调用并等待 `close()` 后，其他实例就可以接管资料目录。
 
-启动时使用本机访问。产品可在运行中通过内置模块或 HTTP API 开启局域网访问。[局域网访问](./system-access.md)
+启动时使用本机访问。产品可在运行中开启局域网访问。[system 模块操作](./system-access.md) · [局域网 HTTP 端点](./http/server-access.md)
