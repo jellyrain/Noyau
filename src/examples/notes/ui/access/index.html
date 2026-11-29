@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>笔记 · 局域网访问</title>
+</head>
+<body><main>
+  <header><h1>局域网访问</h1><a href="/">返回笔记</a></header>
+  <form id="access"><fieldset disabled>
+    <label><input type="checkbox" name="lan"> 开放局域网访问</label>
+    <label><input type="checkbox" name="requireKey"> 需要临时 key</label>
+    <button>应用设置</button>
+    <button type="button" id="issue" hidden>生成临时 key</button>
+  </fieldset></form>
+  <p><output aria-label="本次临时 key" id="key"></output></p>
+  <ul id="urls" aria-label="可分享的地址"></ul>
+  <p role="status" id="status"></p>
+</main><script type="module" src="./main.js"></script></body>
+</html>

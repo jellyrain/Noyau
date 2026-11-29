@@ -19,7 +19,7 @@ onUnmounted(unsubscribe);
       <button v-if="state.more" :disabled="state.busy" @click="loadMore">加载更多</button>
       <button :disabled="!state.ready || state.busy" @click="newNote">新建</button>
       <button :disabled="!state.selected || !state.ready || state.busy" @click="removeNote">删除</button>
-      <a v-if="localServer" href="/_noyau/access" target="_blank" rel="noopener">局域网访问</a>
+      <a v-if="localServer" href="/access/index.html" target="_blank" rel="noopener">局域网访问</a>
     </nav>
     <form @submit.prevent="save">
       <fieldset :disabled="!state.ready">

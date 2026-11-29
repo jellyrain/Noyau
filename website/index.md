@@ -25,7 +25,7 @@ features:
     link: /guide/product-entry
     linkText: 接入自己的产品
   - title: 在页面里调用业务操作
-    details: 用同一个客户端读写数据。查阅模块调用、资料目录和启动端口的参数与返回值。
-    link: /api/framework
-    linkText: 查阅 API
+    details: 用同一个客户端调用产品模块和当前端提供的内置模块。
+    link: /api/client
+    linkText: 查阅模块调用 API
 ---

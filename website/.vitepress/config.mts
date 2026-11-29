@@ -17,6 +17,18 @@ export default defineConfig({
       { text: '官方示例', link: '/examples/notes', activeMatch: '^/examples/' },
     ],
     sidebar: {
+      '/api/': [
+        { text: 'API 参考', items: [{ text: '总览', link: '/api/framework' }] },
+        { text: '产品开发', items: [
+          { text: '产品声明', link: '/api/product-entry' },
+          { text: '前端模块调用', link: '/api/client' },
+        ] },
+        { text: '启动宿主', items: [
+          { text: '桌面 App', link: '/api/desktop' },
+          { text: '独立 Server', link: '/api/server' },
+        ] },
+        { text: '内置模块', items: [{ text: '局域网访问', link: '/api/system-access' }] },
+      ],
       '/examples/': [
         {
           text: '官方示例',
@@ -37,7 +49,7 @@ export default defineConfig({
         },
         {
           text: 'API 参考',
-          items: [{ text: '产品入口与双端 API', link: '/api/framework' }],
+          items: [{ text: '总览', link: '/api/framework' }],
         },
       ],
     },
