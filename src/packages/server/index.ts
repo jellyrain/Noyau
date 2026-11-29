@@ -5,6 +5,10 @@ import type { ProductEntry } from '@rain-noyau/extension-contract';
 export async function serve(product: ProductEntry, directory: string, port = 3210) {
   const session = openProduct(product, directory);
   const server = Fastify({ bodyLimit: session.maxDraftBytes });
+  server.addHook('onResponse', async () => {
+    // 停止监听时仍在发送回执的连接，响应结束后才成为空闲连接。
+    if (!server.server.listening) server.server.closeIdleConnections();
+  });
   server.addHook('onClose', async () => session.close());
   server.removeContentTypeParser('application/json');
   server.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, text, done) => done(null, text));
