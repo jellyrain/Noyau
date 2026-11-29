@@ -1,3 +1,4 @@
+const { createRequire } = require('node:module');
 const { createNotesProduct } = require('../../src/examples/notes');
 
 const directory = process.argv.find(arg => arg.startsWith('--data-dir=')).slice('--data-dir='.length);
@@ -15,11 +16,13 @@ const request = { method: 'POST', headers: { 'content-type': 'application/json' 
 
 async function start() {
   if (process.versions.electron) {
-    const { runDesktop } = require('../../src/packages/desktop');
+    const fromDesktop = createRequire(require.resolve('../../src/examples/desktop/package.json'));
+    const { runDesktop } = fromDesktop('@rain-noyau/desktop');
     const window = await runDesktop(entry, directory);
     await window.webContents.executeJavaScript(`fetch(${JSON.stringify(endpoint)}, ${JSON.stringify(request)})`);
   } else {
-    const { serve } = require('../../src/packages/server');
+    const fromServer = createRequire(require.resolve('../../src/examples/server/package.json'));
+    const { serve } = fromServer('@rain-noyau/server');
     const server = await serve(entry, directory, 0);
     await fetch(server.url + endpoint, request);
   }
