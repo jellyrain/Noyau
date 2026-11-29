@@ -1,0 +1,273 @@
+const assert = require('node:assert/strict');
+const { fork } = require('node:child_process');
+const { once } = require('node:events');
+const { cpSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+const test = require('node:test');
+const { DataDirectoryInUseError, openProduct } = require('../src/packages/core');
+const { defineModel, InvalidDraft } = require('../src/packages/extension-contract');
+
+function fixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'noyau-modules-'));
+  const directory = join(root, 'data');
+  const page = join(root, 'public');
+  mkdirSync(page);
+  writeFileSync(join(page, 'index.html'), '<!doctype html>');
+  let session;
+  t.after(() => {
+    session?.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  });
+  return {
+    directory,
+    page,
+    open(options) {
+      session?.close();
+      session = undefined;
+      session = openProduct({ page, ...options }, directory);
+      return session;
+    },
+  };
+}
+
+function invoke(session, module, operation, input = null) {
+  return session.handle(new Request('http://product/api/modules/' + encodeURIComponent(module) + '/' + operation, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
+  }));
+}
+
+const Note = defineModel('item', { title: '' });
+const Label = defineModel('item', { title: '' });
+
+function moduleFor(id, model) {
+  return { id, models: [model], operations: {
+    create(fields, use) { return use(model).create(fields); },
+    get(where, use) { return use(model).get(where); },
+    update({ where, changes }, use) { return use(model).update(where, changes); },
+    remove(where, use) { return use(model).remove(where); },
+  } };
+}
+const notes = moduleFor('notes', Note);
+const labels = { ...moduleFor('@example/labels', Label), requires: ['notes'] };
+
+async function data(session, module, op, input) {
+  const response = await invoke(session, module, op, input);
+  assert.equal(response.status, 200);
+  return (await response.json()).data;
+}
+
+test('原路径与符号链接竞争同一资料目录，真实副本独立打开', async t => {
+  const f = fixture(t);
+  const product = { page: f.page, modules: [notes] };
+  const seed = f.open(product);
+  const saved = await data(seed, 'notes', 'create', { title: '复制前' });
+  await seed.close();
+  const copy = f.directory + '-copy';
+  cpSync(f.directory, copy, { recursive: true });
+  const alias = f.directory + '-alias';
+  symlinkSync(f.directory, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const original = f.open(product);
+  assert.throws(() => openProduct(product, alias), DataDirectoryInUseError);
+  assert.throws(() => openProduct({ ...product, page: join(f.page, '缺失') }, alias), DataDirectoryInUseError);
+  const duplicate = openProduct(product, copy);
+  try {
+    assert.deepEqual(await data(duplicate, 'notes', 'get', {}), [saved]);
+    await data(duplicate, 'notes', 'remove', {});
+    assert.deepEqual(await data(original, 'notes', 'get', {}), [saved]);
+  } finally {
+    await duplicate.close();
+  }
+});
+
+test('两个进程同时打开原路径和别名时恰有一个成功，持有方卡住仍占用目录', async t => {
+  const f = fixture(t);
+  mkdirSync(f.directory);
+  const alias = f.directory + '-alias';
+  symlinkSync(f.directory, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const children = [f.directory, alias].map(directory =>
+    fork(join(__dirname, 'fixtures/directory-owner.cjs'), [directory, f.page]));
+  const exits = children.map(child => once(child, 'exit'));
+  const messages = () => Promise.all(children.map(async child => {
+    const [message] = await once(child, 'message', { signal: AbortSignal.timeout(10000) });
+    return message;
+  }));
+  try {
+    assert.deepEqual(await messages(), ['就绪', '就绪']);
+    const opened = messages();
+    for (const child of children) child.send('打开');
+    assert.deepEqual((await opened).sort(), ['已占用', '已打开']);
+    assert.throws(() => f.open({ modules: [] }), DataDirectoryInUseError);
+  } finally {
+    for (const child of children) child.kill('SIGKILL');
+    await Promise.all(exits);
+  }
+  f.open({ modules: [] });
+});
+
+test('模块与扩展使用相同模型名和业务条件时各自读写自己的对象', async t => {
+  const f = fixture(t);
+  const options = { modules: [notes, labels] };
+  let session = f.open(options);
+  const first = await data(session, 'notes', 'create', { title: '同名' });
+  const second = await data(session, 'notes', 'create', { title: '同名' });
+  const other = await data(session, '@example/labels', 'create', { title: '同名' });
+  assert.notEqual(first.$ref, second.$ref);
+  assert.equal(await data(session, 'notes', 'update', { where: { title: '同名' }, changes: { title: '修改' } }), 2);
+  session = f.open(options);
+  assert.deepEqual(await data(session, 'notes', 'get', { title: '同名' }), []);
+  assert.deepEqual(await data(session, '@example/labels', 'get', { title: '同名' }), [other]);
+  assert.equal((await data(session, 'notes', 'get', { title: '修改' })).length, 2);
+  assert.deepEqual(await data(session, 'notes', 'get', { $ref: first.$ref, title: '同名' }), []);
+  assert.equal(await data(session, 'notes', 'remove', { title: '修改' }), 2);
+  assert.equal(await data(session, 'notes', 'remove', { title: '修改' }), 0);
+  assert.equal((await invoke(session, 'notes', 'toString')).status, 404);
+});
+
+test('缺少依赖、同名模型和非法字段在启动时报告，模型初始化失败整体回滚', t => {
+  const f = fixture(t);
+  assert.throws(() => f.open({ modules: [notes, notes] }), /重复.*notes/);
+  assert.throws(() => f.open({ modules: [labels] }), /依赖.*notes/);
+  assert.throws(() => f.open({ modules: [{ ...notes, models: [Note, Label] }] }), /重复.*模型/);
+  assert.throws(() => f.open({ modules: [notes, moduleFor('bad', defineModel('item', { title: '', Title: '' }))] }), /重复.*字段/);
+  const db = new DatabaseSync(join(f.directory, 'noyau.sqlite'));
+  try {
+    assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE type = 'table'").get().n, 0);
+  } finally { db.close(); }
+  f.open({ modules: [notes] });
+});
+
+test('读改删共享条件语义，列表、布尔值和自定义 id 可以组合筛选', async t => {
+  const Project = defineModel('project', { id: 0, active: false, score: 0, tags: ['默认'] });
+  const projects = moduleFor('projects', Project);
+  const session = fixture(t).open({ modules: [notes, { ...projects, operations: {
+    ...projects.operations,
+    foreign(_, use) { return use(Note).get({}); },
+  } }] });
+  const call = (op, value) => data(session, 'projects', op, value);
+  await assert.rejects(invoke(session, 'projects', 'foreign'), /未注册模型/);
+  for (const tags of [['b', 'a', 'b'], ['b', 'a'], ['b', 'a', 'b']]) {
+    await call('create', { id: 42, active: true, tags });
+  }
+  await call('create', {});
+  const where = { id: 42, active: true, tags: ['b', 'a', 'b'] };
+  assert.equal((await call('get', where)).length, 2);
+  assert.deepEqual(await call('get', { tags: ['a', 'b', 'b'] }), []);
+  assert.equal(await call('update', { where, changes: { id: 5, active: false, score: 4.5, tags: [] } }), 2);
+  assert.deepEqual(await call('get', where), []);
+  assert.equal((await call('get', { tags: [], id: 5, score: 4.5 })).length, 2);
+  assert.equal(await call('remove', { tags: { contains: 'b' }, active: true }), 1);
+  assert.equal(await call('update', { where, changes: { score: 3 } }), 0);
+  assert.equal(await call('update', { where: {}, changes: { score: 0 } }), 3);
+  assert.equal(await call('update', { where: {}, changes: {} }), 3);
+  for (const bad of [null, [], 'id', { unknown: 'x' }, { tags: { contains: 'a', other: 4 } }, { active: 1 }]) {
+    assert.equal((await invoke(session, 'projects', 'get', bad)).status, 400);
+    assert.equal((await invoke(session, 'projects', 'update', { where: bad, changes: { score: 7 } })).status, 400);
+    assert.equal((await invoke(session, 'projects', 'remove', bad)).status, 400);
+  }
+  assert.equal((await call('get', { score: 0 })).length, 3);
+  assert.equal(await call('remove', {}), 3);
+  assert.deepEqual(await call('get', {}), []);
+});
+
+test('同一业务操作批量修改和删除多个模型，失败时一起回滚', async t => {
+  const Task = defineModel('task', { title: '', labels: [] });
+  const Project = defineModel('project', { title: '' });
+  const module = { id: 'planning', models: [Project, Task], operations: {
+    seed(_, use) {
+      for (let i = 0; i < 2; i++) {
+        use(Project).create({ title: '计划' });
+        use(Task).create({ title: '任务', labels: ['工作'] });
+      }
+    },
+    async discard(_, use) {
+      use(Project).remove({ title: '计划' });
+      await Promise.resolve();
+      use(Task).update({ labels: { contains: '工作' } }, { title: '改名', labels: [] });
+      throw new InvalidDraft('草稿无效');
+    },
+    counts(_, use) { return [use(Project).get({ title: '计划' }).length, use(Task).get({ labels: ['工作'] }).length]; },
+  } };
+  const f = fixture(t);
+  const options = { modules: [module] };
+  const session = f.open(options);
+  await data(session, 'planning', 'seed');
+  assert.equal((await invoke(session, 'planning', 'discard')).status, 400);
+  assert.deepEqual(await data(f.open(options), 'planning', 'counts'), [2, 2]);
+});
+
+test('并发操作依次读到前一次提交，关闭资料目录会等待已受理的操作', async t => {
+  const f = fixture(t);
+  const started = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  let finished;
+  const Counter = defineModel('counter', { value: 0 });
+  const counters = {
+    id: 'counters', models: [Counter],
+    operations: {
+      async increment(wait, use) {
+        const counts = use(Counter);
+        const [current] = counts.get({});
+        if (wait) {
+          started.resolve();
+          await resume.promise;
+        }
+        if (current) counts.update({}, { value: current.value + 1 });
+        else counts.create({ value: 1 });
+        finished = counts;
+      },
+      read(_, use) { return use(Counter).get({})[0]?.value; },
+    },
+  };
+  const session = f.open({ modules: [counters] });
+  const first = invoke(session, 'counters', 'increment', true);
+  await started.promise;
+  const second = invoke(session, 'counters', 'increment', false);
+  const closing = session.close();
+  try {
+    assert.equal((await invoke(session, 'counters', 'increment', false)).status, 503);
+    assert.throws(() => openProduct({ page: f.page, modules: [counters] }, f.directory), DataDirectoryInUseError);
+  } finally {
+    resume.resolve();
+  }
+  assert.equal((await first).status, 200);
+  assert.equal((await second).status, 200);
+  await closing;
+  assert.throws(() => finished.get({}), /已.*结束/);
+  assert.equal(await data(f.open({ modules: [counters] }), 'counters', 'read'), 2);
+});
+
+test('笔记通过业务条件增删改查，重开后按标签和更新时间分页', async t => {
+  const f = fixture(t);
+  const product = require('../src/examples/notes').createNotesProduct();
+  let session = f.open(product);
+  const call = (op, input) => data(session, 'notes', op, input);
+  let now = 1000;
+  t.mock.method(Date, 'now', () => now);
+  for (const [title, tags] of [['a', ['工作', '计划', '工作']], ['b', ['私人']], ['c', ['工作']], ['d', ['工作']]]) {
+    await call('create', { title, body: '正文', tags });
+    now++;
+  }
+  session = f.open(product);
+  const list = async filter => (await call('list', filter)).map(note => note.title);
+  assert.deepEqual(await list({ tag: '工作', limit: 2 }), ['d', 'c']);
+  assert.deepEqual(await list({ tag: '工作', limit: 2, offset: 2 }), ['a']);
+  assert.equal(await call('update', { where: { title: 'a' }, changes: { title: '改标题' } }), 1);
+  assert.deepEqual(await list({ tag: '工作', limit: 1 }), ['改标题']);
+  const [edited] = await call('get', { title: '改标题', body: '正文' });
+  assert.deepEqual(edited.tags, ['工作', '计划']);
+  assert.equal((await invoke(session, 'notes', 'update', { where: {}, changes: { body: '无效', tags: [7] } })).status, 400);
+  assert.deepEqual(await call('get', { body: '无效' }), []);
+  assert.equal(await call('remove', { tags: { contains: '工作' } }), 3);
+  assert.deepEqual(await list({}), ['b']);
+  assert.equal((await invoke(session, 'notes', 'list', { limit: 0 })).status, 400);
+  await session.close();
+  const db = new DatabaseSync(join(f.directory, 'noyau.sqlite'), { readOnly: true });
+  try {
+    const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all();
+    assert.deepEqual(tables.map(t => t.name), ['notes:note', 'notes:note:tags:links', 'notes:note:tags:values']);
+    const columns = db.prepare("SELECT name FROM pragma_table_info('notes:note')").all();
+    assert.deepEqual(columns.map(column => column.name), ['id', 'title', 'body', 'updatedAt']);
+  } finally { db.close(); }
+});
