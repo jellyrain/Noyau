@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { execFile, spawn } = require('node:child_process');
 const { once } = require('node:events');
-const { copyFile, mkdir, mkdtemp, readdir, rm, symlink, writeFile } = require('node:fs/promises');
+const { copyFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { createRequire } = require('node:module');
 const path = require('node:path');
@@ -514,6 +514,67 @@ test('两端报告占用，持有方强制终止后立即换端读回已保存�
   } finally {
     await reopened.close();
   }
+});
+
+test('只接入核心清理可重建缓存，两端读回同一份原图、设置与任务并重建缩略图', { timeout: 60000 }, async t => {
+  const { galleryProduct } = require('./fixtures/gallery-product.cjs');
+  const { serve } = fromServer('@rain-noyau/server');
+  const root = await mkdtemp(path.join(tmpdir(), 'noyau-gallery-'));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
+  const directory = path.join(root, 'data');
+  const product = galleryProduct(directory);
+  await mkdir(product.page);
+  await writeFile(path.join(product.page, 'index.html'), '<!doctype html><title>相册</title>');
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  function call(page, operation, input = null) {
+    return page.evaluate(async ([operation, input]) => {
+      const response = await fetch('/api/modules/gallery/' + operation, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
+      });
+      if (!response.ok) throw new Error(await response.text());
+      return (await response.json()).data;
+    }, [operation, input]);
+  }
+  const original = Buffer.concat([Buffer.from('P5\n2 2\n255\n'), Buffer.from([0, 64, 128, 255])]);
+  const thumbnail = Buffer.concat([Buffer.from('P5\n1 1\n255\n'), Buffer.from([112])]).toString('base64');
+  const unclassified = path.join(directory, 'old-thumbnail.bin');
+  const server = await serve(product, directory, 0);
+  let retained;
+  try {
+    await writeFile(unclassified, Buffer.from([0, 255]));
+    await page.goto(server.url);
+    await call(page, 'save', original.toString('base64'));
+    retained = await call(page, 'read');
+    assert.deepEqual(Buffer.from(retained.photo.bytes, 'base64'), original);
+    assert.equal(retained.photo.title, '灰阶样本');
+    assert.deepEqual(retained.settings.map(row => row.theme), ['深色']);
+    assert.deepEqual(retained.tasks.map(({ key, status }) => [key, status]), [['print-1', '待执行']]);
+    await call(page, 'rebuild');
+    assert.deepEqual((await call(page, 'read')).thumbnails, [thumbnail]);
+    assert.equal(await call(page, 'clear'), 1);
+  } finally { await server.close(); }
+
+  const app = await electron.launch({
+    executablePath: electronExecutable,
+    args: [path.join(__dirname, 'fixtures/gallery-product.cjs'), '--data-dir=' + directory],
+  });
+  try {
+    const desktop = await app.firstWindow();
+    await desktop.waitForURL('noyau://product/');
+    assert.deepEqual(await call(desktop, 'read'), retained);
+    await call(desktop, 'rebuild');
+    assert.deepEqual((await call(desktop, 'read')).thumbnails, [thumbnail]);
+    assert.equal(await call(desktop, 'clear'), 1);
+  } finally { await app.close(); }
+
+  const reopened = await serve(product, directory, 0);
+  try {
+    await page.goto(reopened.url);
+    assert.deepEqual(await call(page, 'read'), retained);
+    assert.deepEqual(await readFile(unclassified), Buffer.from([0, 255]));
+  } finally { await reopened.close(); }
 });
 
 test('桌面连续请求退出仍会完成在途保存，Server 接管后能读回', async t => {

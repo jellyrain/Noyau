@@ -22,6 +22,58 @@ interface ProductEntry {
 
 [接入页面与业务模块](../guide/product-entry.md)
 
+## createCacheCleanup() {#create-cache-cleanup}
+
+从 `@rain-noyau/core` 导入。为产品模块创建一个清理操作，并在创建时指定哪些模型的全部记录都可以从保留的资料重建。
+
+```ts
+function createCacheCleanup(models: readonly Model[]): Operation
+```
+
+- `models` 是本模块已注册的缓存模型列表。请将唯一原图和可重建的缩略图存入不同的模型，只传入缩略图模型。
+- 返回值是可注册到 `operations` 的操作。页面调用这个操作时无需传参，成功时 `data` 为删除的记录总数。列表为空或缓存已清空时返回 `0`。
+- 一次清理在同一个事务中完成。如果某个模型没有注册到本模块，操作失败，此次删除全部回滚。清理范围由产品入口固定，资料目录中的其他文件也会保留。
+
+例如，笔记列表可以缓存正文的前 40 个字符。下面的模块在第一次读取摘要时生成缓存，清理后再次读取会从保存的正文生成相同的摘要。产品使用这项功能只需接入核心和模型契约。
+
+```js [notes.cjs]
+const { createCacheCleanup } = require('@rain-noyau/core')
+const { defineModel } = require('@rain-noyau/extension-contract')
+
+const Note = defineModel('note', { body: '' })
+const Preview = defineModel('preview', { note: '', text: '' })
+
+module.exports = {
+  id: 'notes',
+  models: [Note, Preview],
+  operations: {
+    create(body, use) {
+      return use(Note).create({ body }).$ref
+    },
+    preview(ref, use) {
+      const previews = use(Preview)
+      const [cached] = previews.get({ note: ref })
+      if (cached) return cached.text
+      const [note] = use(Note).get({ $ref: ref })
+      if (!note) return null
+      return previews.create({ note: ref, text: note.body.slice(0, 40) }).text
+    },
+    clearCache: createCacheCleanup([Preview]),
+  },
+}
+```
+
+将这个模块加入产品入口的 `modules`，在桌面或 Server 页面的前端代码中调用：
+
+```js
+import { callOperation } from '@rain-noyau/extension-contract/client'
+
+const { data: ref } = await callOperation('notes', 'create', '今天拍了一张照片。')
+console.log((await callOperation('notes', 'preview', ref)).data) // 今天拍了一张照片。
+console.log((await callOperation('notes', 'clearCache')).data)   // 新资料目录返回 1
+console.log((await callOperation('notes', 'preview', ref)).data) // 今天拍了一张照片。
+```
+
 ## 为模块声明快照模型 {#snapshot-models}
 
 业务操作通过 `use(model)` 读写本模块注册的模型。需要跨模块复制资料的扩展可以在 `ProductModule.snapshotModels` 中显式列出 `模块标识:模型名称`。这些模型必须已注册到同一个产品入口。
