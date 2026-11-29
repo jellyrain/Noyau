@@ -1,20 +1,49 @@
 :root {
-  --vp-c-brand-1: #247653;
-  --vp-c-brand-2: #29845e;
-  --vp-c-brand-3: #23734f;
-  --vp-c-brand-soft: rgba(66, 184, 131, 0.14);
+  --vp-c-brand-1: #292827;
+  --vp-c-brand-2: #454341;
+  --vp-c-brand-3: #302f2e;
+  --vp-c-brand-soft: rgb(65 61 58 / 8%);
+  --vp-c-bg: #fdfcfb;
+  --vp-c-bg-alt: #f6f5f3;
+  --vp-c-bg-soft: #f2f1ef;
+  --vp-c-divider: #dedcd9;
+  --vp-c-text-1: #252423;
+  --vp-c-text-2: #605d5a;
+  --vp-sidebar-width: 254px;
 }
 
 .dark {
-  --vp-c-brand-1: #70d4a5;
-  --vp-c-brand-2: #54be8e;
-  --vp-c-brand-3: #287954;
+  --vp-c-brand-1: #f0eeeb;
+  --vp-c-brand-2: #f8f7f5;
+  --vp-c-brand-3: #dcd9d5;
+  --vp-c-brand-soft: rgb(232 228 222 / 9%);
+  --vp-c-bg: #1b1b1c;
+  --vp-c-bg-alt: #171718;
+  --vp-c-bg-soft: #252526;
+  --vp-c-divider: #3c3b3c;
+  --vp-c-text-1: #eeedeb;
+  --vp-c-text-2: #bab7b4;
+  --vp-button-brand-text: var(--vp-c-bg);
+  --vp-button-brand-hover-text: var(--vp-c-bg);
+  --vp-button-brand-active-text: var(--vp-c-bg);
 }
 
 .VPHome .VPHero {
   --vp-home-hero-name-color: transparent;
-  --vp-home-hero-name-background: linear-gradient(115deg, var(--vp-c-brand-1) 18%, #4da381 65%, #729b75);
+  --vp-home-hero-name-background: linear-gradient(110deg, #146544, #408657);
+  --vp-button-brand-bg: #276e4c;
+  --vp-button-brand-hover-bg: #205e40;
+  --vp-button-brand-active-bg: #184e34;
+  --vp-button-brand-text: #fff;
+  --vp-button-brand-hover-text: #fff;
+  --vp-button-brand-active-text: #fff;
   padding-block: calc(var(--vp-nav-height) + clamp(32px, 5vw, 72px)) clamp(48px, 6vw, 88px);
+}
+
+.dark .VPHome .VPHero {
+  --vp-home-hero-name-background: linear-gradient(110deg, #84d9a5, #579970);
+  --vp-button-brand-bg: #35774f;
+  --vp-button-brand-hover-bg: #3b7e55;
 }
 
 .VPHome .VPHero.has-image .container {
@@ -76,8 +105,37 @@
   justify-content: center;
 }
 
+.VPHome .VPFeatures {
+  --vp-c-brand-1: #247653;
+  --vp-c-bg-soft: #f6f6f7;
+}
+
+.dark .VPHome .VPFeatures {
+  --vp-c-brand-1: #70d4a5;
+  --vp-c-bg-soft: #202127;
+  --vp-c-divider: #2e2e32;
+  --vp-c-text-2: #98989f;
+  color: #dfdfd6;
+}
+
 .VPHome .VPFeatures .container {
   max-width: 1080px;
   border-top: 1px solid var(--vp-c-divider);
   padding-top: 24px;
+}
+
+.VPDoc .vp-doc h1 {
+  text-wrap: balance;
+}
+
+.VPDoc:not(.has-aside) .content-container {
+  max-width: 720px;
+}
+
+.VPDoc .vp-doc :is(h1, h2, h3) code {
+  overflow-wrap: anywhere;
+}
+
+.VPDoc .vp-doc h1 + p {
+  color: var(--vp-c-text-2);
 }

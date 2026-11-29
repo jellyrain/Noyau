@@ -98,6 +98,6 @@ interface ModelSnapshot {
 
 当前操作成功时，核心发布整份新资料，同时移除旧资料目录中的其他内容。任一记录无效而导致操作抛错时，核心丢弃暂存资料。运行端在完成切换前强制退出时，下次打开目录会先恢复，再受理操作。
 
-接入手动导出时，`createTransferModule()` 会从产品提供的字段规则生成这份模型声明。[手动导出与导入](./transfer.md)
+接入手动导出时，`createTransferModule()` 会从产品提供的字段规则生成这份模型声明。[Transfer 方法与模块操作](../extensions/transfer/api.md)
 
-[局域网访问与验证前端](./system-access.md)
+[局域网访问与验证前端](../guide/lan-access.md)

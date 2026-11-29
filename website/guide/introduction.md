@@ -1,6 +1,10 @@
+---
+aside: false
+---
+
 # 什么是 Noyau？
 
-Noyau 是一个基于 Node.js 和 TypeScript 的双端应用框架。你可以把页面和业务逻辑写在同一份**产品入口**里，再选择用桌面 App 或独立 Server 打开产品。
+Noyau 是一个支持按需扩展的渐进式应用框架。你可以从一个 HTML 页面开始，用 Node.js 和 TypeScript 接入业务逻辑，再通过同一份**产品入口**运行桌面 App 或独立 Server。
 
 ## 两端如何共用一个产品？
 
@@ -14,4 +18,4 @@ Noyau 是一个基于 Node.js 和 TypeScript 的双端应用框架。你可以�
 
 - 想亲自试一次？跟着[快速上手](./quick-start.md)，在浏览器和桌面窗口打开自己的第一个页面。
 - 准备接入自己的产品？阅读[接入产品](./product-entry.md)，把构建好的页面和业务模块交给两个入口。
-- 已经在写代码？可以按开发任务查阅参数、默认值和返回值。[API 参考](../api/framework.md)
+- 已经在写代码？可以分别查阅方法签名和 HTTP 请求格式。[核心 API](../api/framework.md)
