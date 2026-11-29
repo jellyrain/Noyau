@@ -17,7 +17,7 @@ function Editor() {
         {state.more && <button disabled={state.busy} onClick={loadMore}>加载更多</button>}
         <button disabled={!state.ready || state.busy} onClick={newNote}>新建</button>
         <button disabled={!state.selected || !state.ready || state.busy} onClick={removeNote}>删除</button>
-        {localServer && <a href="/_noyau/access" target="_blank" rel="noopener">局域网访问</a>}
+        {localServer && <a href="/access/index.html" target="_blank" rel="noopener">局域网访问</a>}
       </nav>
       <form onSubmit={event => { event.preventDefault(); void save(); }}>
         <fieldset disabled={!state.ready}>

@@ -15,3 +15,5 @@ textarea { min-height: 14rem; resize: vertical; }
 footer { margin-top: 1rem; }
 button { background: #304d3a; color: white; border: 0; border-radius: .3rem; padding: .55rem 1.5rem; font: inherit; cursor: pointer; }
 button:disabled { opacity: .6; cursor: default; }
+input[type="checkbox"] { display: inline-block; width: auto; }
+output, li { overflow-wrap: anywhere; }
