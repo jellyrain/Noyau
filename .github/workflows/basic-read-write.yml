@@ -10,6 +10,17 @@ permissions:
   contents: read
 
 jobs:
+  dev-history:
+    name: dev 包含 main 的最新提交
+    if: github.ref == 'refs/heads/dev' || github.base_ref == 'dev'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: 核对 dev 或 PR 试合并后的提交历史
+        run: git merge-base --is-ancestor origin/main HEAD
+
   notes:
     name: ${{ matrix.os }} x64 · 最小笔记
     runs-on: ${{ matrix.os }}

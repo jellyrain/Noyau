@@ -2,24 +2,28 @@
 
 ## 准备发布清单
 
-收到用户指令 `dev -> main 提 pr` 时，先给用户一份包含以下内容的清单，供用户修改或确认。
+框架发版和正式文档站上线都从已合入 `dev` 且验收通过的提交开始。先运行 `git fetch origin dev main`，再用 `git merge-base --is-ancestor origin/main origin/dev` 检查提交历史。退出码为 1 时先按「把正式版历史接回 dev」处理上一次发布。向用户提供以下清单，供用户修改或确认。
 
 - 选定的 `dev` 提交、最近一次成功发布的 GitHub Release 标签，以及本次面向使用者的变更。首次发布时标明首发。
 - 以上个正式版本为基准建议本次版本号，说明理由和使用者需要做的调整。
-- 本次发布的所有 `@rain-noyau/*` 框架包及其统一版本。按当前工作区发现可发布包，标出新增包。最小笔记只用于验收。
+- 发布框架包时，列出本次发布的所有 `@rain-noyau/*` 包及其统一版本。按当前工作区发现可发布包，标出新增包。仅更新文档站时，列出对应的正式版本和页面。最小笔记只用于验收。
 - 将进入 `main` 的改动及默认排除的根目录路径 `docs/`、`GLOSSARY.md`、`AGENTS.md`。仅对发布 PR 应用此规则。若 `main` 已跟踪这些路径，在清单中列出删除项。
 - 面向使用者的手册位于 `website/`，随对应的框架改动合入 `main`。首次发布文档前，在仓库 Settings → Pages → Build and deployment 将 Source 设为 **GitHub Actions**。合入后由「项目文档」工作流部署。
 - Windows 和 Ubuntu 验收项目、预期的 npm 包版本及 GitHub Release 标签 `vX.Y.Z`。
 
 ## 确认后提 PR
 
-用户修改清单时更新清单。用户确认后，按选定的 `dev` 提交准备仓库内的临时分支 `codex/release-<版本>`，应用排除规则，统一框架包版本及包间依赖，再向 `main` 开 PR 并返回链接。PR 正文用 `<!-- release-notes -->` 与 `<!-- /release-notes -->` 包住确认的变更说明。两项平台验收均通过后，由用户合并。
+用户修改清单时更新清单。确认后，从清单中的 `dev` 提交切临时发布分支。仅在该分支移除清单中排除的已跟踪文件。`dev` 继续跟踪这些文件。开 PR 前用 `git merge-base --is-ancestor <选定的-dev-提交> HEAD` 核对来源，并用 `git ls-tree -r --name-only HEAD -- docs AGENTS.md GLOSSARY.md` 核对默认排除项，默认情况下输出应为空。
+
+发布框架包时使用 `codex/release-<版本>`，统一框架包版本及包间依赖。仅更新文档站时，在清单中注明沿用的正式版本，使用 `codex/docs-<主题>`，核对与 `origin/main` 的差异只涉及确认的文档，并保留正式版安装示例的版本号。
+
+向 `main` 开 PR，正文记录选定的完整 `dev` 提交号，将链接交给用户。框架发版 PR 用 `<!-- release-notes -->` 与 `<!-- /release-notes -->` 包住确认的变更说明。两项平台验收均通过后，由用户合并。
 
 发布包验收在独立的 npm 项目中运行。测试和夹具从对应示例的 `package.json` 解析 `@rain-noyau/*` 依赖。两个平台均运行笔记读写和导入导出测试，核对磁盘写满、保存或导出中断、空目录导入后的笔记和附件。
 
 ## 合并后发布与重试
 
-该发布 PR 合并后，CI 应按以下顺序发布。
+框架包发布 PR 合并后，CI 应按以下顺序发布。
 
 1. 从实际合入 `main` 的提交为每个待发布包生成 `.tgz`，记录包名、版本和校验值。在 Windows 和 Ubuntu 上分别用这批文件安装最小笔记的框架依赖，验证桌面 App 和独立 Server 均可读写。
 2. 两个平台都通过后，将验收过的原文件发布到 npm。中断后，用同批文件重试，按包名、版本和校验值核对 npm 上已有的包。一致则跳过，缺失则补发。校验值不同则停止并报告包名和版本。
@@ -28,3 +32,12 @@
 新包首发使用仓库 Secret `NPM_STAGE_TOKEN` 上传到 npm 待审区。维护者在 npm 的 Staged Packages 批准后，CI 下载公开的包并核对校验值。等待审批超时或作业中断时，在原运行中选择 **Re-run failed jobs** 以复用已验收的文件。
 
 后续版本在各包设置中将 GitHub 仓库 `jellyrain/Noyau` 的 `release.yml` 配置为 Trusted Publisher，并允许 `npm publish`。CI 用 OIDC 直接发布这些包。
+
+## 把正式版历史接回 dev
+
+发布 PR 合入 `main` 后立即处理此步。GitHub 会分别更新两个分支，回同步完成才算发布收尾。即使选定的开发改动已经全部上线，也要把 `main` **实际合入的提交**接回 `dev`。
+
+1. 运行 `git fetch origin dev main`。如果 `git merge-base --is-ancestor origin/main origin/dev` 退出码为 0，直接做最后一步核验。
+2. 从最新 `origin/dev` 切临时同步分支。逐项核对正式版相对选定开发提交的改动，以及发布期间进入两端的修复。合并 `origin/main` 时保留开发分支的内部文档、开发版本号和这期间的新工作。即使 Git 自动完成合并，也要检查文件树，避免把发布分支上的删除带回开发分支。若已逐项证实正式版的全部有效改动都在 `dev` 中，可用 `git merge --no-ff -s ours origin/main` 记录父提交，并验证该合并提交的文件树与合并前相同。
+3. 将同步分支提 PR 到 `dev`。验收通过后使用 GitHub 的 **Create a merge commit** 合并，以保留 `main` 的祖先关系。压缩或变基合并会丢失这条父提交关系。
+4. 再次获取远端两分支。运行 `git rev-list --left-right --count origin/dev...origin/main`，结果应为 `N 0`。左侧是开发分支独有的提交数，右侧是正式分支独有的提交数。
