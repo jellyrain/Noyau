@@ -8,6 +8,7 @@ import { loadPages } from './pages';
 const { version } = require('../package.json') as { version: string };
 
 export { DataDirectoryInUseError } from './directory-lock';
+export { loadPages } from './pages';
 
 function rejectedOperation(status: number, message: string) {
   return new Response(message, { status, headers: { [operationOutcomeHeader]: 'rejected' } });

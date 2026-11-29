@@ -7,6 +7,6 @@
   "dependencies": {
     "electron": "45.5.0",
     "@noyau-example/notes": "workspace:0.1.0",
-    "@rain-noyau/desktop": "workspace:0.2.0"
+    "@rain-noyau/desktop": "workspace:0.3.0"
   }
 }

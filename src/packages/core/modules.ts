@@ -12,6 +12,7 @@ export function registerModules(modules: readonly ProductModule[]) {
   const registry = new Map<string, RegisteredModule>();
   for (const module of modules) {
     if (!moduleId.test(module.id)) throw new Error('无效的模块标识：' + module.id);
+    if (module.id === 'system') throw new Error('system 是内置模块的保留标识');
     if (registry.has(module.id)) throw new Error('重复的模块标识：' + module.id);
     const operations = new Map(Object.entries(module.operations));
     for (const [name, operation] of operations) {

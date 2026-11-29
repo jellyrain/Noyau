@@ -5,6 +5,6 @@
   "main": "index.cjs",
   "dependencies": {
     "@noyau-example/notes": "workspace:0.1.0",
-    "@rain-noyau/server": "workspace:0.2.0"
+    "@rain-noyau/server": "workspace:0.3.0"
   }
 }
