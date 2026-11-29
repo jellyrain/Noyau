@@ -8,6 +8,7 @@
 - 以上个正式版本为基准建议本次版本号，说明理由和使用者需要做的调整。
 - 本次发布的所有 `@rain-noyau/*` 框架包及其统一版本。按当前工作区发现可发布包，标出新增包。最小笔记只用于验收。
 - 将进入 `main` 的改动及默认排除的根目录路径 `docs/`、`GLOSSARY.md`、`AGENTS.md`。仅对发布 PR 应用此规则。若 `main` 已跟踪这些路径，在清单中列出删除项。
+- 面向使用者的手册位于 `website/`，随对应的框架改动合入 `main`。首次发布文档前，在仓库 Settings → Pages → Build and deployment 将 Source 设为 **GitHub Actions**。合入后由「项目文档」工作流部署。
 - Windows 和 Ubuntu 验收项目、预期的 npm 包版本及 GitHub Release 标签 `vX.Y.Z`。
 
 ## 确认后提 PR
