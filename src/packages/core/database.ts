@@ -8,7 +8,7 @@ export function openDatabase(directory: string, modules: Iterable<RegisteredModu
   const db = new DatabaseSync(join(directory, 'noyau.sqlite'), { enableForeignKeyConstraints: true });
   const collections = new Map<RegisteredModule, Map<Model, StoredModel>>();
   try {
-    db.exec('PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE');
+    db.exec('PRAGMA synchronous = FULL; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE');
     for (const module of modules) {
       const registered = new Map<Model, StoredModel>();
       for (const model of module.models) registered.set(model, createCollection(db, module.id, model));

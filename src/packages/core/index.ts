@@ -1,5 +1,5 @@
 import { mkdirSync, realpathSync } from 'node:fs';
-import { InvalidDraft, type ProductEntry } from '@rain-noyau/extension-contract';
+import { InvalidDraft, operationOutcomeHeader, type ProductEntry } from '@rain-noyau/extension-contract';
 import { openDatabase } from './database';
 import { lockDirectory } from './directory-lock';
 import { registerModules } from './modules';
@@ -8,6 +8,10 @@ import { loadPages } from './pages';
 const { version } = require('../package.json') as { version: string };
 
 export { DataDirectoryInUseError } from './directory-lock';
+
+function rejectedOperation(status: number, message: string) {
+  return new Response(message, { status, headers: { [operationOutcomeHeader]: 'rejected' } });
+}
 
 export function openProduct(product: ProductEntry, directory: string) {
   mkdirSync(directory, { recursive: true });
@@ -59,7 +63,10 @@ function openSession(product: ProductEntry, directory: string, releaseDirectory:
         return Response.json({ data, version }, { headers: { 'cache-control': 'no-store' } });
       });
     } catch (error) {
-      if (error instanceof InvalidDraft) return new Response(error.message, { status: 400 });
+      if (error instanceof InvalidDraft) return rejectedOperation(400, error.message);
+      if (error instanceof Error && 'errcode' in error && error.errcode === 13 /* SQLITE_FULL */) {
+        return rejectedOperation(507, '资料目录空间不足');
+      }
       throw error;
     }
   }
@@ -68,7 +75,7 @@ function openSession(product: ProductEntry, directory: string, releaseDirectory:
   const pending = new Set<Promise<Response>>();
   let tail = Promise.resolve();
   function handle(request: Request): Promise<Response> {
-    if (closed) return Promise.resolve(new Response(null, { status: 503 }));
+    if (closed) return Promise.resolve(rejectedOperation(503, '资料目录已停止受理操作'));
     const { pathname } = new URL(request.url);
     let result: Promise<Response>;
     if (pathname === '/api' || pathname.startsWith('/api/')) {

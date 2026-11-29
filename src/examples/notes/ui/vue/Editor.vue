@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, onUnmounted, shallowRef } from 'vue';
-import { edit, load, loadMore, newNote, removeNote, save, selectNote, snapshot, subscribe } from '../editor.js';
+import { edit, load, loadMore, newNote, recover, removeNote, save, selectNote, snapshot, subscribe } from '../editor.js';
 
 const state = shallowRef(snapshot());
 const unsubscribe = subscribe(() => { state.value = snapshot(); });
@@ -29,7 +29,8 @@ onUnmounted(unsubscribe);
       </fieldset>
       <footer>
         <output aria-live="polite">{{ state.status }}</output>
-        <button type="submit" :disabled="!state.ready || state.busy">保存</button>
+        <button v-if="state.needsCheck" type="button" :disabled="state.busy" @click="recover">重新读取</button>
+        <button type="submit" :disabled="!state.canSave">保存</button>
       </footer>
     </form>
   </main>

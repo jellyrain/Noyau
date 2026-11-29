@@ -37,6 +37,16 @@ export const noteModule: ProductModule = {
   id: 'notes',
   models: [Note],
   operations: {
+    save(input, use) {
+      if (!input || typeof input !== 'object' || !('target' in input) || !('changes' in input)) {
+        throw new InvalidDraft('需要保存目标和笔记字段');
+      }
+      const notes = use(Note);
+      const changes = noteFields(input.changes);
+      if (input.target === null) return notes.create(changes);
+      const target = objectRef(input.target);
+      return notes.update(target, changes) ? notes.get(target)[0] : null;
+    },
     create(input, use) {
       return use(Note).create(noteFields(input));
     },
