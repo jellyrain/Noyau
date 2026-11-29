@@ -1,0 +1,16 @@
+{
+  "name": "@rain-noyau/transfer",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jellyrain/Noyau.git",
+    "directory": "src/packages/transfer"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist"],
+  "dependencies": {
+    "@rain-noyau/extension-contract": "workspace:0.1.0"
+  }
+}

@@ -5,6 +5,7 @@ const moduleId = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 export interface RegisteredModule {
   operations: Map<string, Operation>;
   models: Set<Model>;
+  snapshotModels: Set<string>;
   id: string;
 }
 
@@ -29,7 +30,7 @@ export function registerModules(modules: readonly ProductModule[]) {
       names.add(model.name.toLowerCase());
       models.add(model);
     }
-    registry.set(module.id, { id: module.id, operations, models });
+    registry.set(module.id, { id: module.id, operations, models, snapshotModels: new Set(module.snapshotModels) });
   }
   for (const module of modules) {
     for (const id of module.requires ?? []) {

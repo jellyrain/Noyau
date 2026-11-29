@@ -55,6 +55,27 @@ pnpm serve
 
 重启示例 Server 后，只有本机入口能打开笔记。再次开放并启用校验后，访客需要新的 key。单独运行桌面 App 时，笔记仅在桌面窗口中打开。[局域网访问 API](../api/system-access.md)
 
+## 导出笔记并在另一端读回 {#transfer}
+
+从仓库根目录用一个新的资料目录启动示例。
+
+```sh
+pnpm serve ./notes-source 3210
+```
+
+1. 在本机产品页新建一条笔记，输入标题和正文，通过「选择附件」选一个小文件，点击「保存」。标题、正文和本次选择的附件在同一次保存中生效；整次请求默认最多 1 MiB，附件以 Base64 编码计入请求大小。
+2. 在「手动导出与导入」中保留默认勾选的「笔记」和「设置」，点击「导出到文件」。仓库根目录会出现 `notes-source.noyau-export.jsonl`。其中包含笔记、附件，以及已保存的渠道地址和渠道 key。已排队的发送和任务进度默认留在源机器。页面列出了各项标记的含义。
+3. 在仓库根目录打开另一个终端。运行下面两行命令，把包复制到目标资料目录旁边，再用桌面 App 打开空目录。在另一台机器上读回时，也按目标资料目录名称放置包。
+
+```sh
+node -e "require('node:fs').copyFileSync('notes-source.noyau-export.jsonl', 'notes-target.noyau-export.jsonl')"
+pnpm --filter @noyau-example/desktop exec electron . --data-dir="$PWD/notes-target"
+```
+
+在桌面主窗口点击「从文件导入」，打开导入的笔记。标题和正文应与保存时相同，点击「附件 1」可下载并核对文件内容。
+
+也可以用 `pnpm serve ./notes-target 3211` 打开空目录，从本机产品页执行同样的导入。每次复验使用一个新的目标目录。手动导出可以直接运行，无需配置调度或推送。[导出与导入 API](../api/transfer.md)
+
 ## 换一种界面
 
 示例默认使用 Vue。关闭桌面 App 后，加上 `--ui=react` 就可以用 React 界面打开刚才的资料。

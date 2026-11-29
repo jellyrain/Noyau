@@ -59,8 +59,8 @@ function openSession(product: ProductEntry, directory: string, releaseDirectory:
       return new Response(null, { status: 400 });
     }
     try {
-      return await database.transaction(module, async use => {
-        const data = (await operation(input, use)) ?? null;
+      return await database.transaction(module, async (use, snapshot) => {
+        const data = (await operation(input, use, snapshot)) ?? null;
         return Response.json({ data, version }, { headers: { 'cache-control': 'no-store' } });
       });
     } catch (error) {

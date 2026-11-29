@@ -35,4 +35,5 @@ const tsconfig = join(consumer, 'src/examples/notes/tsconfig.json');
 const { references, ...notesConfig } = read(tsconfig);
 write(tsconfig, notesConfig);
 cpSync('tests/notes.test.cjs', join(consumer, 'tests/notes.test.cjs'));
+cpSync('tests/transfer.test.cjs', join(consumer, 'tests/transfer.test.cjs'));
 cpSync('tests/fixtures', join(consumer, 'tests/fixtures'), { recursive: true });
