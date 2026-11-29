@@ -8,6 +8,7 @@ const { DatabaseSync } = require('node:sqlite');
 const test = require('node:test');
 const { DataDirectoryInUseError, openProduct } = require('../src/packages/core');
 const { defineModel, InvalidDraft } = require('../src/packages/extension-contract');
+const { limitDatabasePages } = require('./fixtures/limited-storage.cjs');
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'noyau-modules-'));
@@ -236,6 +237,44 @@ test('并发操作依次读到前一次提交，关闭资料目录会等待已�
   await closing;
   assert.throws(() => finished.get({}), /已.*结束/);
   assert.equal(await data(f.open({ modules: [counters] }), 'counters', 'read'), 2);
+});
+
+test('页面保存后后台提交遇到磁盘写满，明确拒绝且重开保留前一版标题和正文', async t => {
+  const f = fixture(t);
+  const Memo = defineModel('memo', { title: '', body: '' });
+  const module = moduleFor('memos', Memo);
+  module.operations.save = async (draft, use) => {
+    const memos = use(Memo);
+    memos.update({}, { title: draft.title });
+    await Promise.resolve();
+    memos.update({}, { body: draft.body });
+  };
+  const options = { modules: [module] };
+  const limit = limitDatabasePages(t, 32);
+  let session = f.open(options);
+  limit.restore();
+  const seed = await data(session, 'memos', 'create', { title: '旧', body: '原文' });
+  const first = invoke(session, 'memos', 'save', { title: '甲', body: '甲的正文' });
+  const next = invoke(session, 'memos', 'save', { title: '乙', body: 'x'.repeat(256 * 1024) });
+  assert.equal((await first).status, 200);
+  const rejected = await next;
+  assert.equal(rejected.status, 507);
+  assert.match(await rejected.text(), /空间不足/);
+  session = f.open(options);
+  assert.deepEqual(await data(session, 'memos', 'get', {}), [{ ...seed, title: '甲', body: '甲的正文' }]);
+});
+
+test('后台调用能区分会话明确拒绝受理与服务中断', async t => {
+  const fromNotes = require('node:module').createRequire(require.resolve('../src/examples/notes'));
+  const { callOperation, OperationError } = fromNotes('@rain-noyau/extension-contract/client');
+  const session = fixture(t).open({ modules: [notes] });
+  await session.close();
+  const transport = t.mock.method(globalThis, 'fetch', (url, init) =>
+    session.handle(new Request(new URL(url, 'http://product'), init)));
+  const save = () => callOperation('notes', 'create', { title: '后台草稿' });
+  await assert.rejects(save(), error => error instanceof OperationError && error.status === 503 && error.rejected);
+  transport.mock.mockImplementation(() => new Response(null, { status: 503 }));
+  await assert.rejects(save(), error => error instanceof OperationError && error.status === 503 && !error.rejected);
 });
 
 test('笔记通过业务条件增删改查，重开后按标签和更新时间分页', async t => {

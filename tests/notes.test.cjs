@@ -9,6 +9,7 @@ const { createInterface } = require('node:readline');
 const test = require('node:test');
 const { promisify } = require('node:util');
 const { chromium, _electron: electron } = require('playwright-core');
+const { limitDatabasePages } = require('./fixtures/limited-storage.cjs');
 
 const examples = path.resolve(__dirname, '../src/examples');
 const electronExecutable = createRequire(path.join(examples, 'desktop/package.json'))('electron');
@@ -101,6 +102,224 @@ async function save(page, title, body) {
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await page.getByText('已保存', { exact: true }).waitFor();
 }
+
+async function interceptSaveReceipts(page, receive) {
+  await page.exposeFunction('receiveSaveReceipt', receive);
+  await page.evaluate(() => {
+    const send = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await send(...args);
+      const operation = String(args[0]).split('/').pop();
+      if (operation === 'save') {
+        await window.receiveSaveReceipt(JSON.parse(args[1].body).target, response.status);
+      }
+      return response;
+    };
+  });
+}
+
+test('甲的创建回执只确认甲，等待期间提交的乙更新同一条笔记', { timeout: 30000 }, async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'noyau-revisions-'));
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const received = Promise.withResolvers();
+  let browser, editor;
+  t.after(async () => {
+    first.resolve();
+    second.resolve();
+    await editor?.close();
+    await browser?.close();
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  browser = await chromium.launch({ channel: 'chrome' });
+  editor = await openServerPage(browser, directory, 'react');
+  const { page } = editor;
+  await interceptSaveReceipts(page, async target => {
+    if (target === null) return first.promise;
+    received.resolve();
+    return second.promise;
+  });
+  const title = page.getByLabel('标题', { exact: true });
+  const body = page.getByLabel('正文');
+  const submit = page.getByRole('button', { name: '保存', exact: true });
+  await title.fill('甲');
+  await body.fill('甲的正文');
+  await submit.click();
+  await title.fill('乙');
+  await body.fill('乙的正文');
+  await page.getByText('有未保存的修改', { exact: true }).waitFor();
+  assert.equal(await submit.isEnabled(), true);
+  await submit.click();
+  await page.getByText('正在保存…', { exact: true }).waitFor();
+  first.resolve();
+  await received.promise;
+  assert.equal(await page.locator('output').textContent(), '正在保存…');
+  second.resolve();
+  await page.getByText('已保存', { exact: true }).waitFor();
+  await page.reload();
+  await page.getByText(/^Noyau \d/).waitFor();
+  assert.equal(await title.inputValue(), '乙');
+  assert.equal(await body.inputValue(), '乙的正文');
+  assert.equal(await page.locator('select option').count(), 2);
+});
+
+test('桌面创建成功但回执丢失，恢复后重读同一条笔记', { timeout: 30000 }, async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'noyau-lost-receipt-'));
+  let editor;
+  t.after(async () => {
+    await editor?.close();
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  editor = await openDesktopPage(directory, 'vue');
+  const { page } = editor;
+  let writes = 0;
+  const lost = Promise.withResolvers();
+  await interceptSaveReceipts(page, async (_op, status) => {
+    assert.equal(status, 200);
+    writes++;
+    await lost.promise;
+    throw new Error('回执丢失');
+  });
+  await page.getByLabel('标题', { exact: true }).fill('仅一次');
+  await page.getByLabel('正文').fill('完整正文');
+  const submit = page.getByRole('button', { name: '保存', exact: true });
+  await submit.click();
+  await page.getByLabel('正文').fill('后来编辑的草稿');
+  lost.resolve();
+  await page.getByText(/^保存结果待确认/).waitFor();
+  assert.equal(await submit.isDisabled(), true);
+  await page.getByRole('button', { name: '重新读取' }).click({ timeout: 2000 });
+  const selector = page.getByRole('combobox', { name: '选择笔记' });
+  const matches = selector.getByRole('option', { name: '仅一次', exact: true });
+  await matches.waitFor({ state: 'attached' });
+  assert.equal(await matches.count(), 1);
+  await selector.selectOption({ label: '仅一次' });
+  await page.getByText('有未保存的修改', { exact: true }).waitFor({ timeout: 2000 });
+  assert.equal(await page.getByLabel('正文').inputValue(), '后来编辑的草稿');
+  assert.equal(await submit.isEnabled(), true);
+  await page.reload();
+  await page.getByText(/^Noyau \d/).waitFor();
+  assert.equal(await page.getByLabel('正文').inputValue(), '完整正文');
+  assert.equal(writes, 1);
+});
+
+test('两页分别改标题和正文，后保存的页面读到两项已提交的修改', { timeout: 30000 }, async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'noyau-two-editors-'));
+  let browser, editor;
+  t.after(async () => {
+    await editor?.close();
+    await browser?.close();
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  browser = await chromium.launch({ channel: 'chrome' });
+  editor = await openServerPage(browser, directory, 'react');
+  const first = editor.page;
+  await save(first, '原标题', '原文');
+  const second = await browser.newPage();
+  await second.goto(first.url());
+  await second.getByText(/^Noyau \d/).waitFor();
+  await first.getByLabel('标题', { exact: true }).fill('甲的标题');
+  await first.getByRole('button', { name: '保存', exact: true }).click();
+  await first.getByText('已保存', { exact: true }).waitFor();
+  await second.getByLabel('正文').fill('乙的正文');
+  await second.getByRole('button', { name: '保存', exact: true }).click();
+  await second.getByText('已保存', { exact: true }).waitFor();
+  assert.equal(await second.getByLabel('标题', { exact: true }).inputValue(), '甲的标题');
+  await second.reload();
+  await second.getByText(/^Noyau \d/).waitFor();
+  assert.equal(await second.getByLabel('标题', { exact: true }).inputValue(), '甲的标题');
+  assert.equal(await second.getByLabel('正文').inputValue(), '乙的正文');
+  await first.getByLabel('标题', { exact: true }).fill('再改标题');
+  await first.getByRole('button', { name: '保存', exact: true }).click();
+  await first.getByText('已保存', { exact: true }).waitFor();
+  let loseNextReceipt = true;
+  await interceptSaveReceipts(second, () => {
+    if (loseNextReceipt) {
+      loseNextReceipt = false;
+      throw new Error('回执丢失');
+    }
+  });
+  await second.getByLabel('正文').fill('再改正文');
+  await second.getByRole('button', { name: '保存', exact: true }).click();
+  await second.getByText(/^保存结果待确认/).waitFor();
+  await second.getByRole('button', { name: '重新读取' }).click();
+  await second.waitForFunction(() => !document.querySelector('select').disabled);
+  assert.equal(await second.getByLabel('标题', { exact: true }).inputValue(), '再改标题');
+  assert.equal(await second.getByLabel('正文').inputValue(), '再改正文');
+});
+
+test('迟到的回执与重连后的重读都保留后来编辑的草稿', { timeout: 30000 }, async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'noyau-later-draft-'));
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  let editor;
+  t.after(async () => {
+    first.resolve();
+    second.resolve();
+    await editor?.close();
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  editor = await openDesktopPage(directory, 'vue');
+  const { page } = editor;
+  await save(page, '原笔记', '原文');
+  let writes = 0;
+  await interceptSaveReceipts(page, async () => {
+    if (++writes === 1) return first.promise;
+    await second.promise;
+    throw new Error('回执丢失');
+  });
+  const title = page.getByLabel('标题', { exact: true });
+  const submit = page.getByRole('button', { name: '保存', exact: true });
+  await title.fill('甲');
+  await submit.click();
+  await title.fill('乙');
+  await title.fill('甲');
+  first.resolve();
+  await page.waitForFunction(() => !document.querySelector('select').disabled);
+  assert.equal(await page.locator('output').textContent(), '有未保存的修改');
+  await title.fill('乙');
+  await submit.click();
+  await title.fill('丙');
+  second.resolve();
+  await page.getByText(/^保存结果待确认/).waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.getByText('有未保存的修改', { exact: true }).waitFor();
+  assert.equal(await title.inputValue(), '丙');
+  await page.reload();
+  await page.getByText(/^Noyau \d/).waitFor();
+  assert.equal(await title.inputValue(), '乙');
+  assert.equal(writes, 2);
+});
+
+test('页面遇到磁盘写满显示明确失败，重开仍是旧标题和旧正文', { timeout: 30000 }, async t => {
+  const fromServer = createRequire(path.join(examples, 'server/package.json'));
+  const { serve } = fromServer('@rain-noyau/server');
+  const { createNotesProduct } = require('../src/examples/notes');
+  const directory = await mkdtemp(path.join(tmpdir(), 'noyau-storage-full-'));
+  let browser, server;
+  t.after(async () => {
+    await browser?.close();
+    await server?.close();
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const limit = limitDatabasePages(t, 32);
+  server = await serve(createNotesProduct('react'), directory, 0);
+  limit.restore();
+  browser = await chromium.launch({ channel: 'chrome' });
+  const page = await browser.newPage();
+  await page.goto(server.url);
+  await save(page, '旧标题', '旧正文');
+  await page.getByLabel('标题', { exact: true }).fill('新标题');
+  await page.getByLabel('正文').fill('x'.repeat(256 * 1024));
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await page.getByText('保存被拒绝：资料目录空间不足', { exact: true }).waitFor();
+  await server.close();
+  server = await serve(createNotesProduct('react'), directory, 0);
+  await page.goto(server.url);
+  await page.getByText(/^Noyau \d/).waitFor();
+  assert.equal(await page.getByLabel('标题', { exact: true }).inputValue(), '旧标题');
+  assert.equal(await page.getByLabel('正文').inputValue(), '旧正文');
+});
 
 async function editAndReopen(runtime, ui, open, t, reopen = open) {
   const expectedVersion = checkFrameworkVersions(runtime, t);
@@ -229,5 +448,38 @@ test('桌面连续请求退出仍会完成在途保存，Server 接管后能读�
     assert.deepEqual(data.map(({ title, body }) => [title, body]), [['退出中的笔记', '完整正文']]);
   } finally {
     await server.close();
+  }
+});
+
+test('提交途中强退，原端与接管端都读回完整的一版', { timeout: 60000 }, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'noyau-interrupted-save-'));
+  const browser = await chromium.launch({ channel: 'chrome' });
+  try {
+    const seed = await openServerPage(browser, directory, 'react');
+    try {
+      await save(seed.page, '旧标题', '旧正文');
+    } finally {
+      await seed.close();
+    }
+    const fixture = 'interrupted-save.cjs';
+    for (const host of ['server', 'desktop']) {
+      const crash = host === 'desktop' ? runDesktopFixture(fixture, directory) :
+        run(process.execPath, [path.join(__dirname, 'fixtures', fixture), '--data-dir=' + directory], { timeout: 15000 });
+      await assert.rejects(crash, error => !error.killed && error.stdout.split(/\r?\n/).includes('已修改标题，尚未提交'));
+      for (const reader of ['server', 'desktop']) {
+        const editor = reader === 'desktop' ? await openDesktopPage(directory, 'vue') :
+          await openServerPage(browser, directory, 'react');
+        try {
+          await editor.page.getByText(/^Noyau \d/).waitFor();
+          assert.equal(await editor.page.getByLabel('标题', { exact: true }).inputValue(), '旧标题');
+          assert.equal(await editor.page.getByLabel('正文').inputValue(), '旧正文');
+        } finally {
+          await editor.close();
+        }
+      }
+    }
+  } finally {
+    await browser.close();
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
   }
 });
