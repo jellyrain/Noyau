@@ -292,7 +292,8 @@ test('迟到的回执与重连后的重读都保留后来编辑的草稿', { tim
 });
 
 test('页面遇到磁盘写满显示明确失败，重开仍是旧标题和旧正文', { timeout: 30000 }, async t => {
-  const { serve } = require('../src/packages/server');
+  const fromServer = createRequire(path.join(examples, 'server/package.json'));
+  const { serve } = fromServer('@rain-noyau/server');
   const { createNotesProduct } = require('../src/examples/notes');
   const directory = await mkdtemp(path.join(tmpdir(), 'noyau-storage-full-'));
   let browser, server;
