@@ -6,4 +6,4 @@
 
 Noyau 是一个基于 Node.js 和 TypeScript 的双端应用框架。桌面 App 和独立 Server 通过同一份产品入口，共用页面和业务逻辑。
 
-仓库里的最小笔记示例提供 Vue 和 React 两种编辑界面。在桌面 App 保存笔记并退出后，用独立 Server 打开同一资料目录，就能在浏览器里接着编辑。[查看最小笔记示例](src/examples/notes/)
+[阅读文档](https://jellyrain.github.io/Noyau/) · [快速上手](website/guide/quick-start.md) · [官方示例](website/examples/notes.md)

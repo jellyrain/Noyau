@@ -1,0 +1,62 @@
+# 最小笔记
+
+最小笔记是 Noyau 的官方示例。它用同一个笔记模块驱动 Vue 和 React 两种编辑器。你将在桌面 App 写下一条笔记，在浏览器修改它，再回到桌面确认修改已经保存。
+
+## 准备示例
+
+准备好 Git、Node.js 24.15.0 或更高版本，以及 pnpm 11.25.0。在有图形桌面的计算机上打开终端，运行以下命令获取源码。
+
+```sh
+git clone https://github.com/jellyrain/Noyau.git
+cd Noyau
+```
+
+如果你已经有仓库副本，直接进入仓库根目录。从这里安装依赖、下载示例使用的 Electron 运行时，并构建产品页面。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm --filter @noyau-example/desktop exec install-electron
+pnpm build
+```
+
+## 在桌面写一条笔记
+
+```sh
+pnpm desktop
+```
+
+在打开的笔记窗口里点击「新建」，将标题填为「换端试写」，正文填为「写于桌面」。点击「保存」，看到「已保存」后关闭窗口，等终端回到命令提示符。
+
+::: tip 为什么要退出？
+同一时刻，一个资料目录由一个运行实例独占。退出桌面 App 后，独立 Server 就能接管这份资料。示例的两端默认都使用当前用户主目录下的 `.noyau/notes`。
+:::
+
+## 在浏览器接着编辑
+
+在同一个终端运行 `pnpm serve` 启动独立 Server。
+
+```sh
+pnpm serve
+```
+
+打开终端打印的本机地址，默认是 `http://127.0.0.1:3210`。选择「换端试写」，你应该能看到「写于桌面」。在正文末尾加上「，续于浏览器」，点击「保存」。
+
+看到「已保存」后，回到终端按 `Ctrl+C` 停止 Server。再次运行 `pnpm desktop`，打开同一条笔记，正文应为「写于桌面，续于浏览器」。
+
+## 换一种界面
+
+示例默认使用 Vue。关闭桌面 App 后，加上 `--ui=react` 就可以用 React 界面打开刚才的资料。
+
+```sh
+pnpm serve --ui=react
+```
+
+在新界面中打开「换端试写」，仍然可以看到刚才保存的正文。
+
+## 对照源码
+
+下面是示例实际使用的产品入口。`page` 随所选编辑器切换，`modules` 始终注册同一个笔记模块。
+
+<<< ../../src/examples/notes/index.ts
+
+[笔记模块](https://github.com/jellyrain/Noyau/blob/main/src/examples/notes/note-module.ts) · [桌面 App 入口](https://github.com/jellyrain/Noyau/blob/main/src/examples/desktop/index.cjs) · [独立 Server 入口](https://github.com/jellyrain/Noyau/blob/main/src/examples/server/index.cjs)
