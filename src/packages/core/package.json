@@ -1,6 +1,6 @@
 {
   "name": "@rain-noyau/core",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -13,6 +13,6 @@
     "dist"
   ],
   "dependencies": {
-    "@rain-noyau/extension-contract": "workspace:0.1.1"
+    "@rain-noyau/extension-contract": "workspace:0.2.0"
   }
 }

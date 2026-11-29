@@ -2,6 +2,7 @@ import { callOperation, OperationError } from '@rain-noyau/extension-contract/cl
 import { objectRef } from '@rain-noyau/extension-contract';
 
 const pageSize = 20;
+export const localServer = location.protocol === 'http:' && location.hostname === '127.0.0.1';
 const blank = { title: '', body: '' };
 let state = { ...blank, selected: null, notes: [], more: false, version: '', ready: false, busy: false, canSave: false, needsCheck: null, status: '正在读取…' };
 let original = blank;

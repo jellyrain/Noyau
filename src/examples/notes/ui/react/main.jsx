@@ -1,6 +1,6 @@
 import React, { useEffect, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { edit, load, loadMore, newNote, recover, removeNote, save, selectNote, snapshot, subscribe } from '../editor.js';
+import { edit, load, loadMore, localServer, newNote, recover, removeNote, save, selectNote, snapshot, subscribe } from '../editor.js';
 import '../editor.css';
 
 function Editor() {
@@ -17,6 +17,7 @@ function Editor() {
         {state.more && <button disabled={state.busy} onClick={loadMore}>加载更多</button>}
         <button disabled={!state.ready || state.busy} onClick={newNote}>新建</button>
         <button disabled={!state.selected || !state.ready || state.busy} onClick={removeNote}>删除</button>
+        {localServer && <a href="/_noyau/access" target="_blank" rel="noopener">局域网访问</a>}
       </nav>
       <form onSubmit={event => { event.preventDefault(); void save(); }}>
         <fieldset disabled={!state.ready}>
