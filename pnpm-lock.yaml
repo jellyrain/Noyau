@@ -53,6 +53,9 @@ importers:
       '@rain-noyau/extension-contract':
         specifier: workspace:0.1.0
         version: link:../../packages/extension-contract
+      '@rain-noyau/transfer':
+        specifier: workspace:0.1.0
+        version: link:../../packages/transfer
 
   src/examples/server:
     dependencies:
@@ -94,6 +97,12 @@ importers:
       fastify:
         specifier: 5.12.8
         version: 5.12.8
+
+  src/packages/transfer:
+    dependencies:
+      '@rain-noyau/extension-contract':
+        specifier: workspace:0.1.0
+        version: link:../extension-contract
 
 packages:
 

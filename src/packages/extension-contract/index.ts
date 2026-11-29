@@ -46,12 +46,24 @@ export interface Collection<F extends ModelFields> {
 }
 
 export type UseModel = <F extends ModelFields>(model: Model<F>) => Collection<F>;
-export type Operation = (input: unknown, use: UseModel) => Json | void | Promise<Json | void>;
+export interface SnapshotRecord {
+  model: string;
+  ref: string;
+  fields: Record<string, Json>;
+}
+
+export interface ModelSnapshot {
+  read(model: string): Iterable<SnapshotRecord>;
+  restoreIntoEmpty(): (record: SnapshotRecord) => void;
+}
+
+export type Operation = (input: unknown, use: UseModel, snapshot?: ModelSnapshot) => Json | void | Promise<Json | void>;
 
 export interface ProductModule {
   id: string;
   requires?: readonly string[];
   models?: readonly Model[];
+  snapshotModels?: readonly string[];
   operations: Readonly<Record<string, Operation>>;
 }
 

@@ -1,6 +1,6 @@
 import React, { useEffect, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { edit, load, loadMore, localServer, newNote, recover, removeNote, save, selectNote, snapshot, subscribe } from '../editor.js';
+import { edit, load, loadMore, localServer, newNote, recover, removeNote, save, selectAttachments, selectNote, snapshot, subscribe, toggleExportTag, transfer } from '../editor.js';
 import '../editor.css';
 
 function Editor() {
@@ -25,6 +25,10 @@ function Editor() {
           <input id="title" value={state.title} onChange={event => edit('title', event.target.value)} />
           <label htmlFor="body">正文</label>
           <textarea id="body" value={state.body} onChange={event => edit('body', event.target.value)} />
+          <label htmlFor="attachments">选择附件</label>
+          <input id="attachments" type="file" multiple disabled={state.busy} onChange={event => selectAttachments(event.target)} />
+          {state.attachments.map((bytes, i) => <a key={i} download={'附件-' + (i + 1) + '.bin'}
+            href={'data:application/octet-stream;base64,' + bytes}>附件 {i + 1}</a>)}
         </fieldset>
         <footer>
           <output aria-live="polite">{state.status}</output>
@@ -32,6 +36,16 @@ function Editor() {
           <button type="submit" disabled={!state.canSave}>保存</button>
         </footer>
       </form>
+      {state.choices.length > 0 && <fieldset disabled={!state.ready || state.busy || !!state.needsCheck}>
+        <legend>手动导出与导入</legend>
+        <p>文件位于资料目录旁，名为 <code>{state.fileName}</code>。</p>
+        {state.choices.map(({ tag, description }) => <div key={tag}><label><input type="checkbox"
+          aria-describedby={'option-' + tag} checked={state.exportTags.includes(tag)} onChange={event => toggleExportTag(tag, event.target.checked)} /> {tag}</label>
+          <small id={'option-' + tag}>{description}</small></div>)}
+        <button onClick={() => transfer('export')}>导出到文件</button>
+        <button onClick={() => transfer('import')}>从文件导入</button>
+      </fieldset>}
+      {state.transferStatus && <p role="status">{state.transferStatus}</p>}
     </main>
   );
 }

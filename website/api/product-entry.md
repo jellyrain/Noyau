@@ -22,4 +22,25 @@ interface ProductEntry {
 
 [接入页面与业务模块](../guide/product-entry.md)
 
+## 为模块声明快照模型 {#snapshot-models}
+
+业务操作通过 `use(model)` 读写本模块注册的模型。需要跨模块复制资料的扩展可以在 `ProductModule.snapshotModels` 中显式列出 `模块标识:模型名称`。这些模型必须已注册到同一个产品入口。
+
+```ts
+interface SnapshotRecord {
+  model: string
+  ref: string
+  fields: Record<string, Json>
+}
+
+interface ModelSnapshot {
+  read(model: string): Iterable<SnapshotRecord>
+  restoreIntoEmpty(): (record: SnapshotRecord) => void
+}
+```
+
+核心调用模块操作时，通过第三个参数提供当前事务的 `ModelSnapshot`。`read()` 按批次迭代所声明模型的记录，每条包含字段及原始引用。`restoreIntoEmpty()` 检查资料目录为空，返回一个逐条写入的函数。写入时保留原始引用，使用模型默认值补齐省略的字段。模块操作成功后一起提交，操作抛错时一起回滚。操作结束后，快照接口随事务失效。
+
+接入手动导出时，`createTransferModule()` 会从产品提供的字段规则生成这份模型声明。[手动导出与导入](./transfer.md)
+
 [局域网访问与验证前端](./system-access.md)

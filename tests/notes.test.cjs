@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { execFile, spawn } = require('node:child_process');
 const { once } = require('node:events');
-const { mkdir, mkdtemp, readdir, rm, symlink } = require('node:fs/promises');
+const { copyFile, mkdir, mkdtemp, readdir, rm, symlink } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { createRequire } = require('node:module');
 const path = require('node:path');
@@ -47,6 +47,7 @@ function checkFrameworkVersions(runtime, t) {
     core: fromHost('@rain-noyau/core/package.json').version,
     coreContract: fromCore('@rain-noyau/extension-contract/package.json').version,
     productContract: fromNotes('@rain-noyau/extension-contract/package.json').version,
+    transfer: fromNotes('@rain-noyau/transfer/package.json').version,
   };
   t.diagnostic(JSON.stringify({ runtime, expected, versions }));
   assert.match(expected, /^\d+\.\d+\.\d+$/);
@@ -372,6 +373,36 @@ async function editAndReopen(runtime, ui, open, t, reopen = open) {
     await rm(directory, { recursive: true, force: true, maxRetries: 3 });
   }
 }
+
+test('桌面主窗口和本机产品页各自从空目录导入，读回同一条笔记及附件字节', { timeout: 90000 }, async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'noyau-note-transfer-'));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const source = path.join(root, '原始资料');
+  const editor = await openServerPage(browser, source, 'vue');
+  const bytes = Buffer.from([0, 128, 255, 10]);
+  try {
+    await editor.page.getByLabel('选择附件').setInputFiles({ name: '附件.bin', mimeType: 'application/octet-stream', buffer: bytes });
+    await save(editor.page, '跨端笔记', '保留正文');
+    await editor.page.getByRole('button', { name: '导出到文件' }).click();
+    await editor.page.getByText('已导出 1 条记录').waitFor();
+  } finally { await editor.close(); }
+  for (const host of ['desktop', 'server']) {
+    const target = path.join(root, host);
+    await copyFile(source + '.noyau-export.jsonl', target + '.noyau-export.jsonl');
+    const reader = host === 'desktop' ? await openDesktopPage(target, 'vue') : await openServerPage(browser, target, 'react');
+    try {
+      const { page } = reader;
+      await page.getByRole('button', { name: '从文件导入' }).click();
+      await page.getByRole('combobox', { name: '选择笔记' }).selectOption({ label: '跨端笔记' });
+      await page.waitForFunction(() => document.querySelector('textarea')?.value === '保留正文');
+      assert.equal(await page.getByLabel('标题', { exact: true }).inputValue(), '跨端笔记');
+      const href = await page.getByRole('link', { name: '附件 1' }).getAttribute('href');
+      assert.deepEqual(Buffer.from(href.split(',')[1], 'base64'), bytes);
+    } finally { await reader.close(); }
+  }
+});
 
 for (const ui of ['vue', 'react']) {
   test(`独立 Server 在 ${ui} 本机产品页保存后退出，重开读回标题与正文`, { timeout: 90000 }, async t => {

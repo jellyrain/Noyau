@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, onUnmounted, shallowRef } from 'vue';
-import { edit, load, loadMore, localServer, newNote, recover, removeNote, save, selectNote, snapshot, subscribe } from '../editor.js';
+import { edit, load, loadMore, localServer, newNote, recover, removeNote, save, selectAttachments, selectNote, snapshot, subscribe, toggleExportTag, transfer } from '../editor.js';
 
 const state = shallowRef(snapshot());
 const unsubscribe = subscribe(() => { state.value = snapshot(); });
@@ -27,6 +27,10 @@ onUnmounted(unsubscribe);
         <input id="title" :value="state.title" @input="edit('title', $event.target.value)">
         <label for="body">正文</label>
         <textarea id="body" :value="state.body" @input="edit('body', $event.target.value)"></textarea>
+        <label for="attachments">选择附件</label>
+        <input id="attachments" type="file" multiple :disabled="state.busy" @change="selectAttachments($event.target)">
+        <a v-for="(bytes, i) in state.attachments" :key="i" :download="'附件-' + (i + 1) + '.bin'"
+          :href="'data:application/octet-stream;base64,' + bytes">附件 {{ i + 1 }}</a>
       </fieldset>
       <footer>
         <output aria-live="polite">{{ state.status }}</output>
@@ -34,5 +38,17 @@ onUnmounted(unsubscribe);
         <button type="submit" :disabled="!state.canSave">保存</button>
       </footer>
     </form>
+    <fieldset v-if="state.choices.length" :disabled="!state.ready || state.busy || !!state.needsCheck">
+      <legend>手动导出与导入</legend>
+      <p>文件位于资料目录旁，名为 <code>{{ state.fileName }}</code>。</p>
+      <div v-for="{ tag, description } in state.choices" :key="tag">
+        <label><input type="checkbox" :aria-describedby="'option-' + tag"
+          :checked="state.exportTags.includes(tag)" @change="toggleExportTag(tag, $event.target.checked)"> {{ tag }}</label>
+        <small :id="'option-' + tag">{{ description }}</small>
+      </div>
+      <button @click="transfer('export')">导出到文件</button>
+      <button @click="transfer('import')">从文件导入</button>
+    </fieldset>
+    <p v-if="state.transferStatus" role="status">{{ state.transferStatus }}</p>
   </main>
 </template>

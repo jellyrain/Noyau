@@ -195,16 +195,42 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
       .all(...params, limit === undefined ? -1 : paging(limit), paging(offset)));
   }
 
+  function insert(id: string, input: Record<string, unknown>) {
+    const { fields, params, changedLists } = parseFields(input, true);
+    const columns = ['id', ...fields.map(column)].map(field => `"${field}"`);
+    db.prepare(`INSERT INTO ${main} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`).run(id, ...params);
+    writeLists([id], changedLists);
+  }
+
   return {
     create(input: Record<string, unknown>) {
-      const { fields, params, changedLists } = parseFields(input, true);
       const id = randomUUID();
-      const columns = ['id', ...fields.map(column)].map(field => `"${field}"`);
-      db.prepare(`INSERT INTO ${main} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`).run(id, ...params);
-      writeLists([id], changedLists);
+      insert(id, input);
       return read(id)!;
     },
+    restore(ref: string, fields: Record<string, unknown>) {
+      const scope = prefix + '/';
+      if (!ref.startsWith(scope) || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(ref.slice(scope.length))) {
+        throw new InvalidDraft('无效的快照对象引用');
+      }
+      try {
+        insert(ref.slice(scope.length), fields);
+      } catch (error) {
+        if (error instanceof Error && 'errcode' in error && error.errcode === 1555) throw new InvalidDraft('重复的快照对象引用');
+        throw error;
+      }
+    },
     get,
+    *scan() {
+      const page = db.prepare(`SELECT * FROM ${main} WHERE id > ? ORDER BY id LIMIT 16`);
+      let after = '';
+      while (true) {
+        const rows = page.all(after);
+        if (!rows.length) return;
+        yield* hydrate(rows);
+        after = rows[rows.length - 1].id as string;
+      }
+    },
     update(where: object, changes: Record<string, unknown>) {
       const { sql, params } = filter(where);
       const { fields, params: values, changedLists } = parseFields(changes, false);

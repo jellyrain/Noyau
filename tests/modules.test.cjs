@@ -305,7 +305,11 @@ test('笔记通过业务条件增删改查，重开后按标签和更新时间�
   const db = new DatabaseSync(join(f.directory, 'noyau.sqlite'), { readOnly: true });
   try {
     const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all();
-    assert.deepEqual(tables.map(t => t.name), ['notes:note', 'notes:note:tags:links', 'notes:note:tags:values']);
+    assert.deepEqual(tables.map(t => t.name), [
+      'delivery:state', 'delivery:state:queued:links', 'delivery:state:queued:values',
+      'notes:note', 'notes:note:attachments:links', 'notes:note:attachments:values',
+      'notes:note:tags:links', 'notes:note:tags:values',
+    ]);
     const columns = db.prepare("SELECT name FROM pragma_table_info('notes:note')").all();
     assert.deepEqual(columns.map(column => column.name), ['id', 'title', 'body', 'updatedAt']);
   } finally { db.close(); }
