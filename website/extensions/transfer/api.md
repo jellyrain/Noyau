@@ -1,0 +1,105 @@
+# Transfer 方法与模块操作
+
+从 `@rain-noyau/transfer` 导入 `createTransferModule()`，把返回的模块注册到产品入口即可调用。桌面 App 和独立 Server 共用这份声明。
+
+## createTransferModule() {#create-transfer-module}
+
+```ts
+import type { ProductModule, SnapshotRecord } from '@rain-noyau/extension-contract'
+
+type FieldTags = readonly string[] | ((record: SnapshotRecord) => readonly string[])
+
+function createTransferModule(options: {
+  product: string
+  file: string
+  defaultTags: readonly string[]
+  dataVersion?: number
+  requireEncryption?: (tags: readonly string[]) => boolean
+  fields: Readonly<Record<string, Readonly<Record<string, FieldTags>>>>
+}): ProductModule
+```
+
+| 参数 | 用途 |
+| --- | --- |
+| `product` | 写入包的产品标识。同一产品的两个运行端使用相同值。 |
+| `file` | 宿主机器上供导出和导入使用的文件路径。选择资料目录外的专用文件，父目录须已存在。 |
+| `defaultTags` | 未传标记时使用的默认选择。 |
+| `dataVersion` | 产品资料版本，须为正的安全整数，默认为 `1`。导入时与包中的资料版本核对。 |
+| `requireEncryption` | 接收本次选择的标记，返回 `true` 时必须提供非空口令。省略时由调用方选择是否加密。 |
+| `fields` | 按 `模块标识:模型名称` 列出字段及其导出标记。每个字段可使用固定标记，也可根据当前快照记录的 `model`、`ref`、`fields` 返回标记。 |
+
+下面的模块把笔记和渠道地址列入默认导出。同时勾选「设置」和「凭据」时，每条渠道记录的 `key` 只收一次。产品可以根据业务条件跳过某些记录，例如仅给已归档笔记的正文字段打标。
+
+```ts
+import { join } from 'node:path'
+import { createTransferModule } from '@rain-noyau/transfer'
+
+const transfer = createTransferModule({
+  product: 'my-notes',
+  file: join(process.cwd(), 'my-notes.export.jsonl'),
+  defaultTags: ['笔记', '设置'],
+  requireEncryption: tags => tags.includes('设置') || tags.includes('凭据'),
+  fields: {
+    'notes:note': {
+      title: ['笔记'],
+      body: record => record.fields.archived ? ['笔记'] : [],
+    },
+    'reminders:channel': {
+      address: ['设置'],
+      key: ['设置', '凭据'],
+    },
+  },
+})
+```
+
+将 `transfer` 与声明了上述模型的业务模块一起放入 `modules`。返回的模块标识为 `transfer`，提供以下两个操作。
+
+## export {#export}
+
+```ts
+import { callOperation } from '@rain-noyau/extension-contract/client'
+
+async function exportSettings(passphrase: string) {
+  const { data: count } = await callOperation<number>('transfer', 'export', {
+    tags: ['设置', '凭据'],
+    passphrase,
+  })
+  return count
+}
+```
+
+第三个参数接受 `{ tags?: string[], passphrase?: string }` 或标记数组。省略标记或传 `null` 使用默认选择，传 `[]` 生成零条记录的包。字段命中任一所选标记即收录一次。未声明标记的字段会跳过。一条记录的所有字段均未命中时，整条记录跳过。返回值 `data` 是包内对象的数量。
+
+产品页面负责收集口令。传入非空口令时，框架用 scrypt 派生密钥，再用 AES-256-GCM 加密整包。每次导出使用新的随机盐和 IV。口令只用于本次操作。忘记口令时，可以打开原资料，用新口令重新导出。省略口令且产品允许明文时，生成带 SHA-256 校验值的 JSON Lines 文件。
+
+导出的字段来自同一个已提交版本。完整写入临时文件后，模块才替换指定路径上的旧包。
+
+## import {#import}
+
+```ts
+import { callOperation, OperationError } from '@rain-noyau/extension-contract/client'
+
+async function importFile(passphrase?: string) {
+  const options: { passphrase?: string } = {}
+  if (passphrase) options.passphrase = passphrase
+  try {
+    return (await callOperation<number>('transfer', 'import', options)).data
+  } catch (error) {
+    if (!(error instanceof OperationError) || error.status !== 409) throw error
+    if (!window.confirm('整份替换资料目录？旧设置、附件和未完成任务都将移除。')) return
+    return (await callOperation<number>('transfer', 'import', { ...options, replace: true })).data
+  }
+}
+```
+
+第三个参数接受 `{ passphrase?: string, replace?: boolean }`。导入明文包时可以省略口令，加密包需要导出时的口令。模块从目标端配置的 `file` 读取包，检查完整性、产品标识、资料版本、对象引用和字段。旧格式 1 的明文包按资料版本 1 读取，沿用该格式的结构与记录数校验。返回值 `data` 是已导入的对象数量。对象沿用原来的 `$ref`，未导出的字段使用目标模型的默认值。
+
+新格式包导入非空目标时默认返回 HTTP 409。产品应说明未完成任务和旧资料的去向，在用户确认后传入 `replace: true`。即使只导入「笔记」，旧目录中的设置、附件、任务状态及其他文件也随之移除。系统凭据库等目录外内容保持原样。
+
+整份替换需要使用专用资料目录。请将产品页面和验证页面的构建文件放在该目录外，让两端在替换后仍能加载页面。
+
+旧格式包没有整包校验值，仅可导入空资料目录。要用旧包替换已有资料，先将它导入空目录，核对读回的内容，再从该目录重新导出新格式包。
+
+口令错误、包损坏、产品不符或资料版本不受支持时，原资料仍可使用。替换期间强制退出后，用任一端重新打开同一资料目录，核心会先完成恢复，产品只会读到完整的旧资料或新资料。
+
+[在笔记示例中导出并读回附件](../../examples/notes.md#transfer)
