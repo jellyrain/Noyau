@@ -7,18 +7,26 @@ const { createRequire } = require('node:module');
 const path = require('node:path');
 const { createInterface } = require('node:readline');
 const test = require('node:test');
+const { setTimeout: delay } = require('node:timers/promises');
 const { promisify } = require('node:util');
 const { chromium, _electron: electron } = require('playwright-core');
 const { limitDatabasePages } = require('./fixtures/limited-storage.cjs');
 
 const examples = path.resolve(__dirname, '../src/examples');
+const fromServer = createRequire(path.join(examples, 'server/package.json'));
 const electronExecutable = createRequire(path.join(examples, 'desktop/package.json'))('electron');
 const run = promisify(execFile);
+const directoryBusy = '资料目录正在使用，请关闭占用它的实例后重试';
 
 function runDesktopFixture(name, directory) {
   const args = [path.join(__dirname, 'fixtures', name), '--data-dir=' + directory];
   if (process.platform === 'linux') args.unshift('--no-sandbox');
   return run(electronExecutable, args, { timeout: 15000 });
+}
+
+function expectDesktopBusy(directory) {
+  return assert.rejects(runDesktopFixture('desktop-dialog.cjs', directory),
+    error => error.code === 1 && error.stdout.split(/\r?\n/).includes(directoryBusy));
 }
 
 async function killAndWait(child, pid = child.pid) {
@@ -292,7 +300,6 @@ test('迟到的回执与重连后的重读都保留后来编辑的草稿', { tim
 });
 
 test('页面遇到磁盘写满显示明确失败，重开仍是旧标题和旧正文', { timeout: 30000 }, async t => {
-  const fromServer = createRequire(path.join(examples, 'server/package.json'));
   const { serve } = fromServer('@rain-noyau/server');
   const { createNotesProduct } = require('../src/examples/notes');
   const directory = await mkdtemp(path.join(tmpdir(), 'noyau-storage-full-'));
@@ -401,7 +408,6 @@ test('两端报告占用，持有方强制终止后立即换端读回已保存�
   await symlink(directory, alias, process.platform === 'win32' ? 'junction' : 'dir');
   const browser = await chromium.launch({ channel: 'chrome' });
   t.after(() => browser.close());
-  const busy = '资料目录正在使用，请关闭占用它的实例后重试';
 
   async function read(page) {
     await page.getByText(/^Noyau \d/).waitFor();
@@ -411,8 +417,7 @@ test('两端报告占用，持有方强制终止后立即换端读回已保存�
   const server = await openServerPage(browser, directory, 'react');
   try {
     await save(server.page, 'Server 保存', '交接测试 A');
-    await assert.rejects(runDesktopFixture('desktop-dialog.cjs', alias),
-      error => error.code === 1 && error.stdout.split(/\r?\n/).includes(busy));
+    await expectDesktopBusy(alias);
   } finally {
     await server.crash();
   }
@@ -422,7 +427,7 @@ test('两端报告占用，持有方强制终止后立即换端读回已保存�
     assert.deepEqual(await read(desktop.page), ['Server 保存', '交接测试 A']);
     await save(desktop.page, 'App 保存', '交接测试 B');
     await assert.rejects(run(process.execPath, [path.join(examples, 'server'), directory, '0'],
-      { timeout: 15000 }), error => error.code === 1 && error.stderr.includes(busy));
+      { timeout: 15000 }), error => error.code === 1 && error.stderr.includes(directoryBusy));
   } finally {
     await desktop.crash();
   }
@@ -449,6 +454,51 @@ test('桌面连续请求退出仍会完成在途保存，Server 接管后能读�
   } finally {
     await server.close();
   }
+});
+
+test('Server 停服时桌面仍提示占用，完成在途保存后桌面立即接管', { timeout: 60000 }, async t => {
+  const { serve } = fromServer('@rain-noyau/server');
+  const product = fromServer('@noyau-example/notes').createNotesProduct();
+  const [notes] = product.modules;
+  const started = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const operations = { ...notes.operations, async save(input, use) {
+    const note = notes.operations.save(input, use);
+    started.resolve();
+    await resume.promise;
+    return note;
+  } };
+  const directory = await mkdtemp(path.join(tmpdir(), 'noyau-server-drain-'));
+  let server, closing, browser, desktop;
+  t.after(async () => {
+    resume.resolve();
+    await browser?.close();
+    await (closing ?? server?.close());
+    await desktop?.close();
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  server = await serve({ ...product, modules: [{ ...notes, operations }] }, directory, 0);
+  browser = await chromium.launch({ channel: 'chrome' });
+  const page = await browser.newPage();
+  await page.goto(server.url);
+  await page.getByText(/^Noyau \d/).waitFor();
+  const saving = save(page, '在途笔记', '停服前的正文');
+  await Promise.race([started.promise, saving]);
+  closing = server.close();
+  await expectDesktopBusy(directory);
+  const result = await fetch(server.url + '/api/modules/notes/create', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ title: '停服后的笔记' }), signal: t.signal,
+  }).then(response => response.status, error => error.cause?.code);
+  assert.ok(result === 'ECONNREFUSED' || result === 503, `停服后的写入返回了 ${result}`);
+  resume.resolve();
+  await saving;
+  const closed = await Promise.race([closing.then(() => true), delay(5000, false, { ref: false })]);
+  assert.ok(closed, '保存已完成，停服仍在等待浏览器关闭连接');
+  desktop = await openDesktopPage(directory, 'vue');
+  await desktop.page.getByText(/^Noyau \d/).waitFor();
+  assert.equal(await desktop.page.getByLabel('标题', { exact: true }).inputValue(), '在途笔记');
+  assert.equal(await desktop.page.getByLabel('正文').inputValue(), '停服前的正文');
 });
 
 test('提交途中强退，原端与接管端都读回完整的一版', { timeout: 60000 }, async () => {

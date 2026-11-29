@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, onUnmounted, shallowRef } from 'vue';
-import { edit, load, loadMore, newNote, recover, removeNote, save, selectNote, snapshot, subscribe } from '../editor.js';
+import { edit, load, loadMore, localServer, newNote, recover, removeNote, save, selectNote, snapshot, subscribe } from '../editor.js';
 
 const state = shallowRef(snapshot());
 const unsubscribe = subscribe(() => { state.value = snapshot(); });
@@ -19,6 +19,7 @@ onUnmounted(unsubscribe);
       <button v-if="state.more" :disabled="state.busy" @click="loadMore">加载更多</button>
       <button :disabled="!state.ready || state.busy" @click="newNote">新建</button>
       <button :disabled="!state.selected || !state.ready || state.busy" @click="removeNote">删除</button>
+      <a v-if="localServer" href="/_noyau/access" target="_blank" rel="noopener">局域网访问</a>
     </nav>
     <form @submit.prevent="save">
       <fieldset :disabled="!state.ready">

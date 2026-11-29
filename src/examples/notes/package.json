@@ -4,6 +4,6 @@
   "private": true,
   "main": "dist/index.js",
   "dependencies": {
-    "@rain-noyau/extension-contract": "workspace:0.1.1"
+    "@rain-noyau/extension-contract": "workspace:0.2.0"
   }
 }
