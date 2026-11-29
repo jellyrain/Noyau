@@ -55,6 +55,7 @@ export interface SnapshotRecord {
 export interface ModelSnapshot {
   read(model: string): Iterable<SnapshotRecord>;
   restoreIntoEmpty(): (record: SnapshotRecord) => void;
+  replaceAll(): (record: SnapshotRecord) => void;
 }
 
 export type Operation = (input: unknown, use: UseModel, snapshot?: ModelSnapshot) => Json | void | Promise<Json | void>;
@@ -75,3 +76,5 @@ export interface ProductEntry {
 }
 
 export class InvalidDraft extends Error {}
+
+export class NonEmptyDirectory extends InvalidDraft {}

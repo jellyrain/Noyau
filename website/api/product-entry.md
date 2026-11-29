@@ -36,10 +36,15 @@ interface SnapshotRecord {
 interface ModelSnapshot {
   read(model: string): Iterable<SnapshotRecord>
   restoreIntoEmpty(): (record: SnapshotRecord) => void
+  replaceAll(): (record: SnapshotRecord) => void
 }
 ```
 
 核心调用模块操作时，通过第三个参数提供当前事务的 `ModelSnapshot`。`read()` 按批次迭代所声明模型的记录，每条包含字段及原始引用。`restoreIntoEmpty()` 检查资料目录为空，返回一个逐条写入的函数。写入时保留原始引用，使用模型默认值补齐省略的字段。模块操作成功后一起提交，操作抛错时一起回滚。操作结束后，快照接口随事务失效。
+
+在用户确认整份替换后可以调用 `replaceAll()`。每次模块操作仅可调用一次。它返回逐条写入新资料的函数，先前取得的集合、已开始读取的快照迭代器和写入函数随即失效。需要继续读取或写入时，请重新取得集合或迭代器。
+
+当前操作成功时，核心发布整份新资料，同时移除旧资料目录中的其他内容。任一记录无效而导致操作抛错时，核心丢弃暂存资料。运行端在完成切换前强制退出时，下次打开目录会先恢复，再受理操作。
 
 接入手动导出时，`createTransferModule()` 会从产品提供的字段规则生成这份模型声明。[手动导出与导入](./transfer.md)
 

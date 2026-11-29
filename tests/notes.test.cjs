@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { execFile, spawn } = require('node:child_process');
 const { once } = require('node:events');
-const { copyFile, mkdir, mkdtemp, readdir, rm, symlink } = require('node:fs/promises');
+const { copyFile, mkdir, mkdtemp, readdir, rm, symlink, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { createRequire } = require('node:module');
 const path = require('node:path');
@@ -374,7 +374,7 @@ async function editAndReopen(runtime, ui, open, t, reopen = open) {
   }
 }
 
-test('桌面主窗口和本机产品页各自从空目录导入，读回同一条笔记及附件字节', { timeout: 90000 }, async t => {
+test('桌面主窗口和本机产品页各自从空目录导入加密包，读回附件并确认整份替换', { timeout: 90000 }, async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'noyau-note-transfer-'));
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
   const browser = await chromium.launch({ channel: 'chrome' });
@@ -385,6 +385,7 @@ test('桌面主窗口和本机产品页各自从空目录导入，读回同一�
   try {
     await editor.page.getByLabel('选择附件').setInputFiles({ name: '附件.bin', mimeType: 'application/octet-stream', buffer: bytes });
     await save(editor.page, '跨端笔记', '保留正文');
+    await editor.page.getByLabel('导入导出口令').fill('跨端试读口令');
     await editor.page.getByRole('button', { name: '导出到文件' }).click();
     await editor.page.getByText('已导出 1 条记录').waitFor();
   } finally { await editor.close(); }
@@ -394,12 +395,56 @@ test('桌面主窗口和本机产品页各自从空目录导入，读回同一�
     const reader = host === 'desktop' ? await openDesktopPage(target, 'vue') : await openServerPage(browser, target, 'react');
     try {
       const { page } = reader;
+      await page.getByLabel('导入导出口令').fill('跨端试读口令');
       await page.getByRole('button', { name: '从文件导入' }).click();
       await page.getByRole('combobox', { name: '选择笔记' }).selectOption({ label: '跨端笔记' });
       await page.waitForFunction(() => document.querySelector('textarea')?.value === '保留正文');
       assert.equal(await page.getByLabel('标题', { exact: true }).inputValue(), '跨端笔记');
       const href = await page.getByRole('link', { name: '附件 1' }).getAttribute('href');
       assert.deepEqual(Buffer.from(href.split(',')[1], 'base64'), bytes);
+      await save(page, '目标旧标题', '目标旧正文');
+      for (const confirmed of [false, true]) {
+        await page.getByLabel('导入导出口令').fill('跨端试读口令');
+        let warning;
+        page.once('dialog', dialog => {
+          warning = dialog.message();
+          return confirmed ? dialog.accept() : dialog.dismiss();
+        });
+        await page.getByRole('button', { name: '从文件导入' }).click();
+        await page.getByText(confirmed ? '已导入 1 条记录' : '已取消导入', { exact: true }).waitFor();
+        assert.match(warning, /未完成任务/);
+        assert.equal(await page.getByLabel('导入导出口令').inputValue(), '');
+        await page.waitForFunction(title => document.getElementById('title').value === title, confirmed ? '跨端笔记' : '目标旧标题');
+      }
+    } finally { await reader.close(); }
+  }
+});
+
+test('替换中强退，独立 Server 或桌面 App 接管完整资料目录', { timeout: 90000 }, async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'noyau-interrupted-import-'));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  for (const [phase, host] of [['暂存中', 'desktop'], ['安装前', 'server'], ['安装后', 'desktop']]) {
+    const directory = path.join(root, phase);
+    const seed = await openServerPage(browser, directory, 'vue');
+    try {
+      await save(seed.page, '包内标题', '包内正文');
+      await seed.page.getByRole('checkbox', { name: '设置', exact: true }).uncheck();
+      await seed.page.getByRole('button', { name: '导出到文件' }).click();
+      await seed.page.getByText('已导出 1 条记录').waitFor();
+      await save(seed.page, '旧标题', '旧正文');
+      await writeFile(path.join(directory, '旧附件'), '旧资料');
+    } finally { await seed.close(); }
+    const crash = run(process.execPath, [path.join(__dirname, 'fixtures/interrupted-import.cjs'), directory, phase], { timeout: 15000 });
+    await assert.rejects(crash, error => !error.killed && error.stdout.split(/\r?\n/).includes(phase));
+    const reader = host === 'desktop' ? await openDesktopPage(directory, 'vue') : await openServerPage(browser, directory, 'react');
+    try {
+      await reader.page.getByText(/^Noyau \d/).waitFor();
+      const old = phase === '暂存中';
+      assert.equal(await reader.page.getByLabel('标题', { exact: true }).inputValue(), old ? '旧标题' : '包内标题');
+      assert.equal(await reader.page.getByLabel('正文').inputValue(), old ? '旧正文' : '包内正文');
+      assert.equal((await readdir(directory)).includes('旧附件'), old);
     } finally { await reader.close(); }
   }
 });

@@ -33,6 +33,7 @@ export function notesTransfer(directory: string): ProductModule {
     product: 'noyau-example-notes',
     file,
     defaultTags,
+    requireEncryption: tags => tags.includes('设置') || tags.includes('凭据'),
     fields: {
       'notes:note': { title: ['笔记'], body: ['笔记'], tags: ['笔记'], updatedAt: ['笔记'], attachments: ['笔记'] },
       'delivery:state': { address: ['设置'], channelKey: ['设置', '凭据'], queued: ['发送队列'], progress: ['任务进度'] },

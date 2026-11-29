@@ -1,7 +1,8 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { open, rename, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { InvalidDraft, type Json, type ModelSnapshot, type ProductModule, type SnapshotRecord } from '@rain-noyau/extension-contract';
+import { InvalidDraft, NonEmptyDirectory, type Json, type ModelSnapshot, type ProductModule, type SnapshotRecord } from '@rain-noyau/extension-contract';
+import { packageLines, writePackage } from './envelope';
 
 type FieldTags = readonly string[] | ((record: SnapshotRecord) => readonly string[]);
 
@@ -9,6 +10,8 @@ export interface TransferOptions {
   product: string;
   file: string;
   defaultTags: readonly string[];
+  dataVersion?: number;
+  requireEncryption?: (tags: readonly string[]) => boolean;
   fields: Readonly<Record<string, Readonly<Record<string, FieldTags>>>>;
 }
 
@@ -16,19 +19,26 @@ function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-async function publish(file: string, product: string, records: Iterable<SnapshotRecord>) {
+async function publish(file: string, options: TransferOptions, records: Iterable<SnapshotRecord>, passphrase?: string) {
   const temporary = file + '.' + randomUUID() + '.tmp';
   const handle = await open(temporary, 'wx', 0o600);
   let count = 0;
-  const writeLine = (value: object) => handle.writeFile(JSON.stringify(value) + '\n');
+  function* lines() {
+    const hash = createHash('sha256');
+    const header = JSON.stringify({ format: 2, product: options.product, dataVersion: options.dataVersion ?? 1 }) + '\n';
+    hash.update(header);
+    yield header;
+    for (const record of records) {
+      const line = JSON.stringify(record) + '\n';
+      hash.update(line);
+      yield line;
+      count++;
+    }
+    yield JSON.stringify({ count, sha256: hash.digest('hex') }) + '\n';
+  }
   try {
     try {
-      await writeLine({ format: 1, product });
-      for (const record of records) {
-        await writeLine(record);
-        count++;
-      }
-      await writeLine({ count });
+      await writePackage(handle, lines(), passphrase);
       await handle.sync();
     } finally {
       await handle.close();
@@ -62,36 +72,54 @@ function recordFrom(row: Record<string, unknown>, options: TransferOptions): Sna
   return { model: row.model, ref: row.ref, fields: row.fields as Record<string, Json> };
 }
 
-async function importFile(file: string, options: TransferOptions, snapshot: ModelSnapshot) {
+async function importFile(file: string, options: TransferOptions, snapshot: ModelSnapshot, replace: boolean, passphrase?: string) {
   const handle = await open(file, 'r').catch(error => {
     if (error.code === 'ENOENT') throw new InvalidDraft('找不到要导入的导出包');
     throw error;
   });
   try {
-    const lines = handle.readLines();
-    const iterator = lines[Symbol.asyncIterator]();
+    const iterator = packageLines(handle, passphrase);
     try {
       const first = await iterator.next();
       if (first.done) throw new InvalidDraft('空的导出包');
       const header = parseLine(first.value);
-      if (header.format !== 1 || header.product !== options.product) throw new InvalidDraft('导出包格式或产品不匹配');
-      const insert = snapshot.restoreIntoEmpty();
+      if ((header.format !== 1 && header.format !== 2) || header.product !== options.product) {
+        throw new InvalidDraft('导出包格式或产品不匹配');
+      }
+      const legacy = header.format === 1;
+      if ((legacy && Object.hasOwn(header, 'dataVersion')) ||
+          (legacy ? 1 : header.dataVersion) !== (options.dataVersion ?? 1)) throw new InvalidDraft('不支持的资料版本');
+      const hash = createHash('sha256').update(first.value + '\n');
+      const insert = beginImport(snapshot, legacy, replace);
       let count = 0;
       for await (const line of iterator) {
         const row = parseLine(line);
         if (Object.hasOwn(row, 'count')) {
           if (row.count !== count || !(await iterator.next()).done) throw new InvalidDraft('导出包记录数不符');
+          if (legacy ? Object.hasOwn(row, 'sha256') : row.sha256 !== hash.digest('hex')) throw new InvalidDraft('导出包完整性校验失败');
           return count;
         }
+        hash.update(line + '\n');
         insert(recordFrom(row, options));
         count++;
       }
       throw new InvalidDraft('导出包不完整');
     } finally {
-      lines.close();
+      await iterator.return(undefined);
     }
   } finally {
     await handle.close();
+  }
+}
+
+function beginImport(snapshot: ModelSnapshot, legacy: boolean, replace: boolean) {
+  if (replace && !legacy) return snapshot.replaceAll();
+  try { return snapshot.restoreIntoEmpty(); }
+  catch (error) {
+    if (legacy && error instanceof NonEmptyDirectory) {
+      throw new InvalidDraft('旧格式包缺少完整性校验，请先导入空资料目录并重新导出');
+    }
+    throw error;
   }
 }
 
@@ -113,6 +141,8 @@ function *selectRecords(snapshot: ModelSnapshot, rules: TransferOptions['fields'
 }
 
 export function createTransferModule(options: TransferOptions): ProductModule {
+  const version = options.dataVersion ?? 1;
+  if (!Number.isSafeInteger(version) || version < 1) throw new RangeError('资料版本须为正整数');
   const file = resolve(options.file);
   return {
     id: 'transfer',
@@ -120,15 +150,23 @@ export function createTransferModule(options: TransferOptions): ProductModule {
     operations: {
       async export(input, _use, snapshot) {
         if (!snapshot) throw new Error('请在产品会话中导出');
-        const tags = input === null ? options.defaultTags : input;
+        const tags = object(input) ? (input.tags ?? options.defaultTags) : input === null ? options.defaultTags : input;
         if (!Array.isArray(tags) || !tags.every(tag => typeof tag === 'string')) throw new InvalidDraft('请选择导出标记');
+        const passphrase = readPassphrase(input);
+        if (options.requireEncryption?.(tags) && !passphrase) throw new InvalidDraft('所选导出标记需要口令');
         const records = selectRecords(snapshot, options.fields, new Set(tags));
-        return publish(file, options.product, records);
+        return publish(file, options, records, passphrase);
       },
-      async import(_input, _use, snapshot) {
+      async import(input, _use, snapshot) {
         if (!snapshot) throw new Error('请在产品会话中导入');
-        return importFile(file, options, snapshot);
+        return importFile(file, options, snapshot, object(input) && input.replace === true, readPassphrase(input));
       },
     },
   };
+}
+
+function readPassphrase(input: unknown) {
+  if (!object(input) || input.passphrase === undefined) return undefined;
+  if (typeof input.passphrase !== 'string' || !input.passphrase.length) throw new InvalidDraft('请输入非空口令');
+  return input.passphrase;
 }
