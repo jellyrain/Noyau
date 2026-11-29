@@ -383,7 +383,13 @@ test('桌面主窗口和本机产品页各自从空目录导入加密包，读�
   const editor = await openServerPage(browser, source, 'vue');
   const bytes = Buffer.from([0, 128, 255, 10]);
   try {
-    await editor.page.getByLabel('选择附件').setInputFiles({ name: '附件.bin', mimeType: 'application/octet-stream', buffer: bytes });
+    const [chooser] = await Promise.all([
+      editor.page.waitForEvent('filechooser'),
+      editor.page.getByLabel('选择附件').click(),
+    ]);
+    await chooser.setFiles({ name: '附件.bin', mimeType: 'application/octet-stream', buffer: bytes });
+    const attachment = editor.page.getByRole('link', { name: '附件 1' });
+    assert.equal(await attachment.getAttribute('href'), 'data:application/octet-stream;base64,' + bytes.toString('base64'));
     await save(editor.page, '跨端笔记', '保留正文');
     await editor.page.getByLabel('导入导出口令').fill('跨端试读口令');
     await editor.page.getByRole('button', { name: '导出到文件' }).click();
