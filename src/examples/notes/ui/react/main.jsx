@@ -1,10 +1,11 @@
-import React, { useEffect, useSyncExternalStore } from 'react';
+import React, { useEffect, useRef, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { edit, load, loadMore, localServer, newNote, recover, removeNote, save, selectAttachments, selectNote, snapshot, subscribe, toggleExportTag, transfer } from '../editor.js';
 import '../editor.css';
 
 function Editor() {
   const state = useSyncExternalStore(subscribe, snapshot);
+  const passwordInput = useRef(null);
   useEffect(() => { void load(); }, []);
   return (
     <main>
@@ -42,8 +43,10 @@ function Editor() {
         {state.choices.map(({ tag, description }) => <div key={tag}><label><input type="checkbox"
           aria-describedby={'option-' + tag} checked={state.exportTags.includes(tag)} onChange={event => toggleExportTag(tag, event.target.checked)} /> {tag}</label>
           <small id={'option-' + tag}>{description}</small></div>)}
-        <button onClick={() => transfer('export')}>导出到文件</button>
-        <button onClick={() => transfer('import')}>从文件导入</button>
+        <label>导入导出口令 <input ref={passwordInput} type="password" autoComplete="off" /></label>
+        <small>导出「设置」或「凭据」时须填口令。导入加密包时输入导出时的口令。</small>
+        <button onClick={() => transfer('export', passwordInput.current)}>导出到文件</button>
+        <button onClick={() => transfer('import', passwordInput.current)}>从文件导入</button>
       </fieldset>}
       {state.transferStatus && <p role="status">{state.transferStatus}</p>}
     </main>

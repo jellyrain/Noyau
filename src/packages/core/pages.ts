@@ -12,7 +12,7 @@ const mediaTypes: Record<string, string> = {
   '.txt': 'text/plain', '.mp4': 'video/mp4', '.mp3': 'audio/mpeg',
 };
 
-function inside(root: string, file: string) {
+export function inside(root: string, file: string) {
   const name = relative(root, file);
   return name !== '..' && !name.startsWith('..' + sep) && !isAbsolute(name);
 }

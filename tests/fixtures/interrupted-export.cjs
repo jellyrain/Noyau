@@ -8,6 +8,6 @@ fs.rename = async () => {
   await new Promise(() => {});
 };
 session.handle(new Request('http://product/api/modules/transfer/export', {
-  method: 'POST', headers: { 'content-type': 'application/json' }, body: 'null',
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(['笔记']),
 })).catch(error => { console.error(error); process.exit(1); });
 process.on('message', () => {});

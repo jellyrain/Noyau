@@ -1,8 +1,9 @@
 <script setup>
-import { onMounted, onUnmounted, shallowRef } from 'vue';
+import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import { edit, load, loadMore, localServer, newNote, recover, removeNote, save, selectAttachments, selectNote, snapshot, subscribe, toggleExportTag, transfer } from '../editor.js';
 
 const state = shallowRef(snapshot());
+const passwordInput = ref(null);
 const unsubscribe = subscribe(() => { state.value = snapshot(); });
 onMounted(load);
 onUnmounted(unsubscribe);
@@ -46,8 +47,10 @@ onUnmounted(unsubscribe);
           :checked="state.exportTags.includes(tag)" @change="toggleExportTag(tag, $event.target.checked)"> {{ tag }}</label>
         <small :id="'option-' + tag">{{ description }}</small>
       </div>
-      <button @click="transfer('export')">导出到文件</button>
-      <button @click="transfer('import')">从文件导入</button>
+      <label>导入导出口令 <input ref="passwordInput" type="password" autocomplete="off"></label>
+      <small>导出「设置」或「凭据」时须填口令。导入加密包时输入导出时的口令。</small>
+      <button @click="transfer('export', passwordInput)">导出到文件</button>
+      <button @click="transfer('import', passwordInput)">从文件导入</button>
     </fieldset>
     <p v-if="state.transferStatus" role="status">{{ state.transferStatus }}</p>
   </main>

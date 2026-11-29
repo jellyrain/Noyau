@@ -97,13 +97,28 @@ export function toggleExportTag(tag, checked) {
   update({ exportTags: checked ? [...state.exportTags, tag] : state.exportTags.filter(value => value !== tag) });
 }
 
-export async function transfer(operation) {
+export async function transfer(operation, passwordInput) {
   if (!state.ready || state.busy || state.needsCheck) return;
   const importing = operation === 'import';
   if (importing && !mayLeave()) return;
+  const options = {};
+  if (passwordInput.value) options.passphrase = passwordInput.value;
+  passwordInput.value = '';
   update({ busy: true, ready: !importing, transferStatus: importing ? '正在导入…' : '正在导出…' });
   try {
-    const { data: count } = await callOperation('transfer', operation, importing ? null : state.exportTags);
+    if (!importing) options.tags = state.exportTags;
+    let result;
+    try {
+      result = await callOperation('transfer', operation, options);
+    } catch (error) {
+      if (!importing || error.status !== 409) throw error;
+      if (!window.confirm('整份替换当前资料目录？旧笔记、设置和未完成任务都会移除，只保留导出包包含的资料。')) {
+        update({ transferStatus: '已取消导入' });
+        return;
+      }
+      result = await callOperation('transfer', operation, { ...options, replace: true });
+    }
+    const count = result.data;
     update({ transferStatus: (importing ? '已导入 ' : '已导出 ') + count + ' 条记录' });
     if (importing) await refreshNotes();
   } catch (error) {
