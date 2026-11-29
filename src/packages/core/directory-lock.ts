@@ -10,10 +10,10 @@ export class DataDirectoryInUseError extends Error {
 }
 
 export function lockDirectory(directory: string, checkReplacement: () => void) {
-  const lock = new DatabaseSync(join(directory, '.noyau-lock.sqlite'), { timeout: 0 });
+  const lock = new DatabaseSync(join(directory, '.noyau-lock.sqlite'), { timeout: 100 });
   try {
-    // 独占模式在提交替换记录后继续持锁，直到运行端关闭连接。
-    lock.exec('PRAGMA locking_mode = EXCLUSIVE; PRAGMA synchronous = FULL; BEGIN EXCLUSIVE');
+    // 先取得写事务，再切换为提交后仍持锁的独占模式，避免竞争者各自保留读锁。
+    lock.exec('PRAGMA synchronous = FULL; BEGIN IMMEDIATE; PRAGMA locking_mode = EXCLUSIVE');
     lock.exec('CREATE TABLE IF NOT EXISTS replacement (id INTEGER PRIMARY KEY CHECK(id = 1), stage TEXT NOT NULL, ready INTEGER NOT NULL); COMMIT');
   } catch (error) {
     lock.close();
