@@ -28,7 +28,12 @@ export async function runDesktop(product: ProductEntry, directory: string) {
     const draining = session.close();
     if (draining) {
       event.preventDefault();
-      draining.then(() => setImmediate(() => app.quit()), error => {
+      const waitForClose = (event: Electron.Event) => event.preventDefault();
+      app.on('will-quit', waitForClose);
+      draining.then(() => setImmediate(() => {
+        app.off('will-quit', waitForClose);
+        app.quit();
+      }), error => {
         console.error(error);
         app.exit(1);
       });

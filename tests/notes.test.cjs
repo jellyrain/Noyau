@@ -14,6 +14,12 @@ const examples = path.resolve(__dirname, '../src/examples');
 const electronExecutable = createRequire(path.join(examples, 'desktop/package.json'))('electron');
 const run = promisify(execFile);
 
+function runDesktopFixture(name, directory) {
+  const args = [path.join(__dirname, 'fixtures', name), '--data-dir=' + directory];
+  if (process.platform === 'linux') args.unshift('--no-sandbox');
+  return run(electronExecutable, args, { timeout: 15000 });
+}
+
 async function killAndWait(child, pid = child.pid) {
   const exited = once(child, 'exit');
   process.kill(pid, 'SIGKILL');
@@ -186,9 +192,8 @@ test('两端报告占用，持有方强制终止后立即换端读回已保存�
   const server = await openServerPage(browser, directory, 'react');
   try {
     await save(server.page, 'Server 保存', '交接测试 A');
-    await assert.rejects(run(electronExecutable, [
-      path.join(__dirname, 'fixtures/desktop-dialog.cjs'), '--data-dir=' + alias,
-    ], { timeout: 15000 }), error => error.code === 1 && error.stdout.split(/\r?\n/).includes(busy));
+    await assert.rejects(runDesktopFixture('desktop-dialog.cjs', alias),
+      error => error.code === 1 && error.stdout.split(/\r?\n/).includes(busy));
   } finally {
     await server.crash();
   }
@@ -208,5 +213,21 @@ test('两端报告占用，持有方强制终止后立即换端读回已保存�
     assert.deepEqual(await read(reopened.page), ['App 保存', '交接测试 B']);
   } finally {
     await reopened.close();
+  }
+});
+
+test('桌面连续请求退出仍会完成在途保存，Server 接管后能读回', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'noyau-quit-'));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 3 }));
+  await runDesktopFixture('desktop-quit.cjs', directory);
+  const server = await startServer(directory, 'vue');
+  try {
+    const response = await fetch(server.url + '/api/modules/notes/get', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+    });
+    const { data } = await response.json();
+    assert.deepEqual(data.map(({ title, body }) => [title, body]), [['退出中的笔记', '完整正文']]);
+  } finally {
+    await server.close();
   }
 });
