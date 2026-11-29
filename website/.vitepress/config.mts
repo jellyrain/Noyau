@@ -4,7 +4,7 @@ import { defineConfig } from 'vitepress'
 export default defineConfig({
   lang: 'zh-CN',
   title: 'Noyau',
-  description: '使用同一份产品入口开发桌面 App 和独立 Server。',
+  description: 'Noyau 是支持按需扩展的渐进式应用框架。桌面 App 和独立 Server 共用同一份产品入口。',
   base: '/Noyau/',
   vite: {
     publicDir: fileURLToPath(new URL('../../assets/', import.meta.url)),
@@ -13,22 +13,35 @@ export default defineConfig({
     logo: '/noyau.png',
     nav: [
       { text: '指南', link: '/guide/introduction', activeMatch: '^/guide/' },
-      { text: 'API 参考', link: '/api/framework', activeMatch: '^/api/' },
-      { text: '官方示例', link: '/examples/notes', activeMatch: '^/examples/' },
+      { text: '核心 API', link: '/api/framework', activeMatch: '^/api/' },
+      { text: '扩展包', activeMatch: '^/extensions/', items: [
+        { text: 'Transfer · 导入与导出', link: '/extensions/transfer/' },
+      ] },
+      { text: '示例', link: '/examples/notes', activeMatch: '^/examples/' },
     ],
     sidebar: {
       '/api/': [
-        { text: 'API 参考', items: [{ text: '总览', link: '/api/framework' }] },
-        { text: '产品开发', items: [
+        { text: '核心 API', items: [
+          { text: '总览', link: '/api/framework' },
           { text: '产品声明', link: '/api/product-entry' },
+        ] },
+        { text: '方法', items: [
           { text: '前端模块调用', link: '/api/client' },
-          { text: '手动导出与导入', link: '/api/transfer' },
+          { text: 'system 模块操作', link: '/api/system-access' },
+          { text: '启动桌面 App', link: '/api/desktop' },
+          { text: '启动独立 Server', link: '/api/server' },
         ] },
-        { text: '启动宿主', items: [
-          { text: '桌面 App', link: '/api/desktop' },
-          { text: '独立 Server', link: '/api/server' },
+        { text: 'HTTP 端点', items: [
+          { text: '业务模块请求', link: '/api/http/modules' },
+          { text: '局域网访问', link: '/api/http/server-access' },
         ] },
-        { text: '内置模块', items: [{ text: '局域网访问', link: '/api/system-access' }] },
+      ],
+      '/extensions/transfer/': [
+        { text: 'Transfer', items: [
+          { text: '安装与接入', link: '/extensions/transfer/' },
+          { text: '方法与模块操作', link: '/extensions/transfer/api' },
+          { text: 'HTTP 端点', link: '/extensions/transfer/http' },
+        ] },
       ],
       '/examples/': [
         {
@@ -36,21 +49,15 @@ export default defineConfig({
           items: [{ text: '最小笔记', link: '/examples/notes' }],
         },
       ],
-      '/': [
+      '/guide/': [
         {
-          text: '开始',
+          text: '指南',
           items: [
             { text: '简介', link: '/guide/introduction' },
             { text: '快速上手', link: '/guide/quick-start' },
+            { text: '接入产品', link: '/guide/product-entry' },
+            { text: '配置局域网访问', link: '/guide/lan-access' },
           ],
-        },
-        {
-          text: '指南',
-          items: [{ text: '接入产品', link: '/guide/product-entry' }],
-        },
-        {
-          text: 'API 参考',
-          items: [{ text: '总览', link: '/api/framework' }],
         },
       ],
     },

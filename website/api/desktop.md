@@ -1,3 +1,7 @@
+---
+aside: false
+---
+
 # 桌面 App
 
 ## runDesktop() {#run-desktop}

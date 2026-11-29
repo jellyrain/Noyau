@@ -1,3 +1,7 @@
+---
+aside: false
+---
+
 # 前端模块调用
 
 ## callOperation() {#call-operation}
