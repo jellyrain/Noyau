@@ -1,0 +1,37 @@
+import React, { useEffect, useSyncExternalStore } from 'react';
+import { createRoot } from 'react-dom/client';
+import { edit, load, loadMore, newNote, removeNote, save, selectNote, snapshot, subscribe } from '../editor.js';
+import '../editor.css';
+
+function Editor() {
+  const state = useSyncExternalStore(subscribe, snapshot);
+  useEffect(() => { void load(); }, []);
+  return (
+    <main>
+      <header><h1>笔记</h1><small aria-label="框架版本">{state.version && 'Noyau ' + state.version}</small></header>
+      <nav aria-label="笔记操作">
+        <select aria-label="选择笔记" value={state.selected?.$ref ?? ''} disabled={!state.ready || state.busy} onChange={event => selectNote(event.target.value)}>
+          <option value="">新笔记</option>
+          {state.notes.map(note => <option key={note.$ref} value={note.$ref}>{note.title || '无标题'}</option>)}
+        </select>
+        {state.more && <button disabled={state.busy} onClick={loadMore}>加载更多</button>}
+        <button disabled={!state.ready || state.busy} onClick={newNote}>新建</button>
+        <button disabled={!state.selected || !state.ready || state.busy} onClick={removeNote}>删除</button>
+      </nav>
+      <form onSubmit={event => { event.preventDefault(); void save(); }}>
+        <fieldset disabled={!state.ready}>
+          <label htmlFor="title">标题</label>
+          <input id="title" value={state.title} onChange={event => edit('title', event.target.value)} />
+          <label htmlFor="body">正文</label>
+          <textarea id="body" value={state.body} onChange={event => edit('body', event.target.value)} />
+        </fieldset>
+        <footer>
+          <output aria-live="polite">{state.status}</output>
+          <button type="submit" disabled={!state.ready || state.busy}>保存</button>
+        </footer>
+      </form>
+    </main>
+  );
+}
+
+createRoot(document.getElementById('app')).render(<Editor />);

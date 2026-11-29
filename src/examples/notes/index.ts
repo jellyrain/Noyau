@@ -1,0 +1,14 @@
+import { join } from 'node:path';
+import { homedir } from 'node:os';
+import type { ProductEntry } from '@rain-noyau/extension-contract';
+import { noteModule } from './note-module';
+
+export const defaultDirectory = join(homedir(), '.noyau', 'notes');
+
+export function createNotesProduct(ui = 'vue'): ProductEntry {
+  if (ui !== 'vue' && ui !== 'react') throw new Error('笔记编辑器支持 vue 或 react');
+  return {
+    page: join(__dirname, 'ui', ui),
+    modules: [noteModule],
+  };
+}
