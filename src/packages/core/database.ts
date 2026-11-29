@@ -1,18 +1,30 @@
 import { join } from 'node:path';
+import { readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import type { Collection, Model, ModelFields, UseModel } from '@rain-noyau/extension-contract';
+import { InvalidDraft, NonEmptyDirectory, type Collection, type Model, type ModelFields, type ModelSnapshot, type UseModel } from '@rain-noyau/extension-contract';
 import { createCollection, type StoredModel } from './collection';
 import type { RegisteredModule } from './modules';
+import { directoryLockFiles, type DirectoryLock } from './directory-lock';
 
-export function openDatabase(directory: string, modules: Iterable<RegisteredModule>) {
+function openStorage(directory: string, modules: readonly RegisteredModule[]) {
   const db = new DatabaseSync(join(directory, 'noyau.sqlite'), { enableForeignKeyConstraints: true });
   const collections = new Map<RegisteredModule, Map<Model, StoredModel>>();
+  const sources = new Map<string, StoredModel>();
   try {
     db.exec('PRAGMA synchronous = FULL; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE');
     for (const module of modules) {
       const registered = new Map<Model, StoredModel>();
-      for (const model of module.models) registered.set(model, createCollection(db, module.id, model));
+      for (const model of module.models) {
+        const collection = createCollection(db, module.id, model);
+        registered.set(model, collection);
+        sources.set(module.id + ':' + model.name, collection);
+      }
       collections.set(module, registered);
+    }
+    for (const module of collections.keys()) {
+      for (const name of module.snapshotModels) {
+        if (!sources.has(name)) throw new Error('未注册的快照模型：' + name);
+      }
     }
     db.exec('COMMIT');
   } catch (error) {
@@ -20,33 +32,108 @@ export function openDatabase(directory: string, modules: Iterable<RegisteredModu
     throw error;
   }
 
-  async function transaction<Result>(module: RegisteredModule, run: (use: UseModel) => Promise<Result>) {
+  function directoryHasData() {
+    const internalFiles = new Set(['noyau.sqlite', 'noyau.sqlite-journal', ...directoryLockFiles]);
+    if (readdirSync(directory).some(file => !internalFiles.has(file))) return true;
+    const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'").all();
+    return tables.some(({ name }) => db.prepare('SELECT 1 FROM "' + String(name).replaceAll('"', '""') + '" LIMIT 1').get());
+  }
+  return { db, collections, sources, directoryHasData };
+}
+
+export function openDatabase(directory: string, modules: readonly RegisteredModule[], lock: DirectoryLock) {
+  function reopen() {
+    lock.recover();
+    return openStorage(directory, modules);
+  }
+  let live: ReturnType<typeof openStorage> | undefined = reopen();
+  async function transaction<Result>(module: RegisteredModule, run: (use: UseModel, snapshot: ModelSnapshot) => Promise<Result>) {
+    const original = live ??= reopen();
+    let current = original;
     let active = true;
-    function checkActive() {
-      if (!active || !db.isTransaction) throw new Error('模块操作已经结束');
+    function checkActive(storage = current) {
+      if (!active || !current.db.isTransaction) throw new Error('模块操作已经结束');
+      if (storage !== current) throw new Error('资料目录已替换');
     }
     function use<F extends ModelFields>(model: Model<F>): Collection<F> {
       checkActive();
-      const stored = collections.get(module)?.get(model);
+      const storage = current;
+      const stored = storage.collections.get(module)?.get(model);
       if (!stored) throw new Error('本模块未注册模型：' + model.name);
       return {
-        create(fields) { checkActive(); return stored.create(fields) as ReturnType<Collection<F>['create']>; },
-        get(where, options) { checkActive(); return stored.get(where, options) as ReturnType<Collection<F>['get']>; },
-        update(where, changes) { checkActive(); return stored.update(where, changes); },
-        remove(where) { checkActive(); return stored.remove(where); },
+        create(fields) { checkActive(storage); return stored.create(fields) as ReturnType<Collection<F>['create']>; },
+        get(where, options) { checkActive(storage); return stored.get(where, options) as ReturnType<Collection<F>['get']>; },
+        update(where, changes) { checkActive(storage); return stored.update(where, changes); },
+        remove(where) { checkActive(storage); return stored.remove(where); },
       };
     }
-    db.exec('BEGIN');
+    function source(name: string) {
+      if (!module.snapshotModels.has(name)) throw new InvalidDraft('模块未声明快照模型：' + name);
+      return current.sources.get(name)!;
+    }
+    const snapshot: ModelSnapshot = {
+      *read(model) {
+        checkActive();
+        const storage = current;
+        const rows = source(model).scan();
+        while (true) {
+          checkActive(storage);
+          const next = rows.next();
+          if (next.done) return;
+          const { $ref, ...fields } = next.value;
+          yield { model, ref: $ref, fields };
+        }
+      },
+      restoreIntoEmpty() {
+        checkActive();
+        if (current.directoryHasData()) throw new NonEmptyDirectory('请在空资料目录中导入，或确认整份替换');
+        return inserter();
+      },
+      replaceAll() {
+        checkActive();
+        if (current !== original) throw new Error('本次操作已开始替换资料目录');
+        try {
+          current = openStorage(lock.beginReplacement(), modules);
+          current.db.exec('BEGIN');
+        } catch (error) {
+          if (current !== original) current.db.close();
+          current = original;
+          lock.recover();
+          throw error;
+        }
+        return inserter();
+      },
+    };
+    function inserter(): ReturnType<ModelSnapshot['restoreIntoEmpty']> {
+      const storage = current;
+      return ({ model, ref, fields }) => {
+        checkActive(storage);
+        source(model).restore(ref, fields);
+      };
+    }
+    original.db.exec('BEGIN');
     try {
-      const result = await run(use);
-      db.exec('COMMIT');
+      const result = await run(use, snapshot);
+      if (current !== original) {
+        current.db.exec('COMMIT');
+        current.db.close();
+        current = original;
+        original.db.close();
+        live = undefined;
+        lock.markReady();
+        live = reopen();
+      } else original.db.exec('COMMIT');
       return result;
     } catch (error) {
-      if (db.isTransaction) db.exec('ROLLBACK');
+      if (live && original.db.isTransaction) original.db.exec('ROLLBACK');
+      if (current !== original) {
+        current.db.close();
+        lock.recover();
+      }
       throw error;
     } finally {
       active = false;
     }
   }
-  return { transaction, close: () => db.close() };
+  return { transaction, close: () => live?.db.close() };
 }

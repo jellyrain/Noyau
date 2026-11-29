@@ -3,8 +3,9 @@ import { objectRef } from '@rain-noyau/extension-contract';
 
 const pageSize = 20;
 export const localServer = location.protocol === 'http:' && location.hostname === '127.0.0.1';
-const blank = { title: '', body: '' };
-let state = { ...blank, selected: null, notes: [], more: false, version: '', ready: false, busy: false, canSave: false, needsCheck: null, status: '正在读取…' };
+const blank = { title: '', body: '', attachments: [] };
+let state = { ...blank, selected: null, notes: [], more: false, version: '', ready: false, busy: false, canSave: false, needsCheck: null, status: '正在读取…',
+  choices: [], exportTags: [], transferStatus: '' };
 let original = blank;
 let revision = 0;
 const submissions = [];
@@ -24,15 +25,18 @@ export function subscribe(listener) {
   return () => listeners.delete(listener);
 }
 
-const dirty = () => state.title !== original.title || state.body !== original.body;
+const dirty = () => Object.keys(changedFields(original, draftFields(state))).length > 0;
 const mayLeave = () => !dirty() || window.confirm('放弃未保存的修改？');
 
-function draftFields({ title, body }) {
-  return { title, body };
+function draftFields({ title, body, attachments }) {
+  return { title, body, attachments };
 }
 
 function changedFields(base, draft) {
-  return Object.fromEntries(Object.entries(draft).filter(([field, value]) => base[field] !== value));
+  return Object.fromEntries(Object.entries(draft).filter(([field, value]) => {
+    const old = base[field];
+    return Array.isArray(value) ? old?.length !== value.length || value.some((item, i) => item !== old[i]) : old !== value;
+  }));
 }
 
 function show(note, status = '', draft = note ?? blank) {
@@ -45,18 +49,82 @@ async function read(note) {
   return data[0];
 }
 
+async function refreshNotes() {
+  const { data: notes, version } = await callOperation('notes', 'list', { limit: pageSize });
+  show(notes.length ? await read(notes[0]) : null);
+  update({ notes, version, more: notes.length === pageSize, ready: true });
+}
+
 export async function load() {
   if (state.busy || state.ready) return;
   update({ busy: true });
   try {
-    const { data: notes, version } = await callOperation('notes', 'list', { limit: pageSize });
-    const selected = notes.length ? await read(notes[0]) : null;
-    show(selected);
-    update({ notes, version, more: notes.length === pageSize, ready: true });
+    await refreshNotes();
   } catch {
     update({ status: '无法读取笔记，请重新打开' });
   } finally {
     update({ busy: false });
+  }
+  try {
+    const { data: { choices, defaultTags, fileName } } = await callOperation('transfer', 'choices');
+    update({ choices, fileName, exportTags: defaultTags });
+  } catch (error) {
+    if (error.status !== 404) update({ transferStatus: '无法读取导出选项' });
+  }
+}
+
+export async function selectAttachments(input) {
+  if (!state.ready || state.busy || !input.files.length) return;
+  const files = [...input.files];
+  input.value = '';
+  update({ busy: true });
+  try {
+    const attachments = await Promise.all(files.map(file => new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(',')[1]);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    })));
+    edit('attachments', attachments);
+  } catch {
+    update({ status: '无法读取所选附件' });
+  } finally {
+    update({ busy: false });
+  }
+}
+
+export function toggleExportTag(tag, checked) {
+  update({ exportTags: checked ? [...state.exportTags, tag] : state.exportTags.filter(value => value !== tag) });
+}
+
+export async function transfer(operation, passwordInput) {
+  if (!state.ready || state.busy || state.needsCheck) return;
+  const importing = operation === 'import';
+  if (importing && !mayLeave()) return;
+  const options = {};
+  if (passwordInput.value) options.passphrase = passwordInput.value;
+  passwordInput.value = '';
+  update({ busy: true, ready: !importing, transferStatus: importing ? '正在导入…' : '正在导出…' });
+  try {
+    if (!importing) options.tags = state.exportTags;
+    let result;
+    try {
+      result = await callOperation('transfer', operation, options);
+    } catch (error) {
+      if (!importing || error.status !== 409) throw error;
+      if (!window.confirm('整份替换当前资料目录？旧笔记、设置和未完成任务都会移除，只保留导出包包含的资料。')) {
+        update({ transferStatus: '已取消导入' });
+        return;
+      }
+      result = await callOperation('transfer', operation, { ...options, replace: true });
+    }
+    const count = result.data;
+    update({ transferStatus: (importing ? '已导入 ' : '已导出 ') + count + ' 条记录' });
+    if (importing) await refreshNotes();
+  } catch (error) {
+    update({ transferStatus: error.message });
+  } finally {
+    update({ busy: false, ready: true });
   }
 }
 
@@ -132,7 +200,7 @@ export async function recover() {
         ...draftFields(note), ...submitted.changes, ...changedFields(submitted.draft, draftFields(state)),
       } : draftFields(state);
       original = note;
-      const matches = draft.title === note.title && draft.body === note.body;
+      const matches = Object.keys(changedFields(note, draft)).length === 0;
       update({ ...draft, needsCheck: null, status: matches ? '已重新读取，内容与当前草稿一致' : '有未保存的修改' });
     } else {
       update({ selected: null, status: '已重新读取笔记列表，请选择笔记核对或新建' });

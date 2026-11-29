@@ -6,7 +6,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const test = require('node:test');
-const { DataDirectoryInUseError, openProduct } = require('../src/packages/core');
+const { createCacheCleanup, DataDirectoryInUseError, openProduct } = require('../src/packages/core');
 const { defineModel, InvalidDraft } = require('../src/packages/extension-contract');
 const { limitDatabasePages } = require('./fixtures/limited-storage.cjs');
 
@@ -58,6 +58,48 @@ async function data(session, module, op, input) {
   assert.equal(response.status, 200);
   return (await response.json()).data;
 }
+
+test('清理可重建缓存只删除声明模型的记录，空声明与重复清理都保留其他资料', async t => {
+  const Thumbnail = defineModel('thumbnail', { bytes: '' });
+  const gallery = moduleFor('gallery', Thumbnail);
+  gallery.operations.clear = createCacheCleanup([Thumbnail]);
+  gallery.operations.clearNone = createCacheCleanup([]);
+  const other = moduleFor('archive', Thumbnail);
+  const options = { modules: [gallery, other] };
+  const f = fixture(t);
+  const session = f.open(options);
+  const saved = await data(session, 'archive', 'create', { bytes: 'AP8=' });
+  const thumbnail = await data(session, 'gallery', 'create', { bytes: 'AA==' });
+  assert.equal(await data(session, 'gallery', 'clearNone', ['gallery:thumbnail']), 0);
+  assert.deepEqual(await data(session, 'gallery', 'get', {}), [thumbnail]);
+  assert.equal(await data(session, 'gallery', 'clear', ['archive:thumbnail']), 1);
+  assert.equal(await data(session, 'gallery', 'clear'), 0);
+  const reopened = f.open(options);
+  assert.deepEqual(await data(reopened, 'gallery', 'get', {}), []);
+  assert.deepEqual(await data(reopened, 'archive', 'get', {}), [saved]);
+});
+
+test('一次清理多个可重建缓存模型，声明中存在未注册模型时撤销整次清理', async t => {
+  const Small = defineModel('small', { bytes: '' });
+  const Large = defineModel('large', { bytes: '' });
+  const Missing = defineModel('missing', {});
+  const options = { modules: [{
+    id: 'gallery', models: [Small, Large],
+    operations: {
+      seed(_, use) {
+        use(Small).create({ bytes: 'AA==' });
+        use(Large).create({ bytes: 'AP8=' });
+      },
+      invalid: createCacheCleanup([Small, Missing]),
+      clear: createCacheCleanup([Small, Large]),
+    },
+  }] };
+  const f = fixture(t);
+  const session = f.open(options);
+  await data(session, 'gallery', 'seed');
+  await assert.rejects(invoke(session, 'gallery', 'invalid'), /未注册模型/);
+  assert.equal(await data(f.open(options), 'gallery', 'clear'), 2);
+});
 
 test('原路径与符号链接竞争同一资料目录，真实副本独立打开', async t => {
   const f = fixture(t);
@@ -305,7 +347,11 @@ test('笔记通过业务条件增删改查，重开后按标签和更新时间�
   const db = new DatabaseSync(join(f.directory, 'noyau.sqlite'), { readOnly: true });
   try {
     const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all();
-    assert.deepEqual(tables.map(t => t.name), ['notes:note', 'notes:note:tags:links', 'notes:note:tags:values']);
+    assert.deepEqual(tables.map(t => t.name), [
+      'delivery:state', 'delivery:state:queued:links', 'delivery:state:queued:values',
+      'notes:note', 'notes:note:attachments:links', 'notes:note:attachments:values',
+      'notes:note:tags:links', 'notes:note:tags:values',
+    ]);
     const columns = db.prepare("SELECT name FROM pragma_table_info('notes:note')").all();
     assert.deepEqual(columns.map(column => column.name), ['id', 'title', 'body', 'updatedAt']);
   } finally { db.close(); }

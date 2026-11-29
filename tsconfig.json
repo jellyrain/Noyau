@@ -8,6 +8,9 @@
       "path": "src/packages/core"
     },
     {
+      "path": "src/packages/transfer"
+    },
+    {
       "path": "src/packages/desktop"
     },
     {

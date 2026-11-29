@@ -70,10 +70,10 @@ jobs:
           node src/examples/notes/build.mjs
       - if: runner.os == 'Windows'
         working-directory: ${{ runner.temp }}/noyau-consumer
-        run: node --test tests/notes.test.cjs
+        run: node --test tests/notes.test.cjs tests/transfer.test.cjs
       - if: runner.os == 'Linux'
         working-directory: ${{ runner.temp }}/noyau-consumer
-        run: xvfb-run -a node --test tests/notes.test.cjs
+        run: xvfb-run -a node --test tests/notes.test.cjs tests/transfer.test.cjs
 
   submit:
     if: github.event.action == 'closed' && github.event.pull_request.merged
