@@ -22,6 +22,7 @@ export default defineConfig({
         { text: '产品开发', items: [
           { text: '产品声明', link: '/api/product-entry' },
           { text: '前端模块调用', link: '/api/client' },
+          { text: '手动导出与导入', link: '/api/transfer' },
         ] },
         { text: '启动宿主', items: [
           { text: '桌面 App', link: '/api/desktop' },

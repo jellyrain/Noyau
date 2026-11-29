@@ -10,6 +10,9 @@
   "references": [
     {
       "path": "../../packages/extension-contract"
+    },
+    {
+      "path": "../../packages/transfer"
     }
   ]
 }

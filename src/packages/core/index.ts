@@ -1,14 +1,23 @@
-import { mkdirSync, realpathSync } from 'node:fs';
-import { InvalidDraft, operationOutcomeHeader, type ProductEntry } from '@rain-noyau/extension-contract';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { InvalidDraft, NonEmptyDirectory, operationOutcomeHeader, type Model, type Operation, type ProductEntry } from '@rain-noyau/extension-contract';
 import { openDatabase } from './database';
-import { lockDirectory } from './directory-lock';
+import { lockDirectory, type DirectoryLock } from './directory-lock';
 import { registerModules } from './modules';
-import { loadPages } from './pages';
+import { inside, loadPages } from './pages';
 
 const { version } = require('../package.json') as { version: string };
 
 export { DataDirectoryInUseError } from './directory-lock';
 export { loadPages } from './pages';
+
+export function createCacheCleanup(models: readonly Model[]): Operation {
+  const cacheModels = new Set(models);
+  return (_, use) => {
+    let removed = 0;
+    for (const model of cacheModels) removed += use(model).remove({});
+    return removed;
+  };
+}
 
 function rejectedOperation(status: number, message: string) {
   return new Response(message, { status, headers: { [operationOutcomeHeader]: 'rejected' } });
@@ -17,21 +26,27 @@ function rejectedOperation(status: number, message: string) {
 export function openProduct(product: ProductEntry, directory: string) {
   mkdirSync(directory, { recursive: true });
   const actualDirectory = realpathSync.native(directory);
-  const lock = lockDirectory(actualDirectory);
+  const lock = lockDirectory(actualDirectory, () => {
+    for (const page of [product.page, product.verificationPage]) {
+      if (page && existsSync(page) && (inside(directory, page) || inside(actualDirectory, realpathSync.native(page)))) {
+        throw new InvalidDraft('请将产品页面和验证页面放在资料目录外，再整份替换');
+      }
+    }
+  });
   try {
-    return openSession(product, actualDirectory, () => lock.close());
+    return openSession(product, actualDirectory, lock);
   } catch (error) {
     lock.close();
     throw error;
   }
 }
 
-function openSession(product: ProductEntry, directory: string, releaseDirectory: () => void) {
+function openSession(product: ProductEntry, directory: string, lock: DirectoryLock) {
   const maxDraftBytes = product.maxDraftBytes ?? 1024 * 1024;
   if (!Number.isSafeInteger(maxDraftBytes) || maxDraftBytes < 1) throw new RangeError('maxDraftBytes 须为正整数');
   const registry = registerModules(product.modules);
   const servePage = loadPages(product.page, directory);
-  const database = openDatabase(directory, registry.values());
+  const database = openDatabase(directory, [...registry.values()], lock);
 
   async function dispatch(request: Request, pathname: string): Promise<Response> {
     const match = /^\/api\/modules\/([^/]+)\/([^/]+)$/.exec(pathname);
@@ -59,11 +74,12 @@ function openSession(product: ProductEntry, directory: string, releaseDirectory:
       return new Response(null, { status: 400 });
     }
     try {
-      return await database.transaction(module, async use => {
-        const data = (await operation(input, use)) ?? null;
+      return await database.transaction(module, async (use, snapshot) => {
+        const data = (await operation(input, use, snapshot)) ?? null;
         return Response.json({ data, version }, { headers: { 'cache-control': 'no-store' } });
       });
     } catch (error) {
+      if (error instanceof NonEmptyDirectory) return rejectedOperation(409, error.message);
       if (error instanceof InvalidDraft) return rejectedOperation(400, error.message);
       if (error instanceof Error && 'errcode' in error && error.errcode === 13 /* SQLITE_FULL */) {
         return rejectedOperation(507, '资料目录空间不足');
@@ -91,7 +107,7 @@ function openSession(product: ProductEntry, directory: string, releaseDirectory:
   let closing: Promise<void> | undefined;
   function release() {
     database.close();
-    releaseDirectory();
+    lock.close();
   }
   function close() {
     if (closed) return closing;

@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { execFile, spawn } = require('node:child_process');
 const { once } = require('node:events');
-const { mkdir, mkdtemp, readdir, rm, symlink } = require('node:fs/promises');
+const { copyFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { createRequire } = require('node:module');
 const path = require('node:path');
@@ -47,6 +47,7 @@ function checkFrameworkVersions(runtime, t) {
     core: fromHost('@rain-noyau/core/package.json').version,
     coreContract: fromCore('@rain-noyau/extension-contract/package.json').version,
     productContract: fromNotes('@rain-noyau/extension-contract/package.json').version,
+    transfer: fromNotes('@rain-noyau/transfer/package.json').version,
   };
   t.diagnostic(JSON.stringify({ runtime, expected, versions }));
   assert.match(expected, /^\d+\.\d+\.\d+$/);
@@ -373,6 +374,81 @@ async function editAndReopen(runtime, ui, open, t, reopen = open) {
   }
 }
 
+test('桌面主窗口和本机产品页各自从空目录导入加密包，读回附件并确认整份替换', { timeout: 90000 }, async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'noyau-note-transfer-'));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const source = path.join(root, '原始资料');
+  const editor = await openServerPage(browser, source, 'vue');
+  const bytes = Buffer.from([0, 128, 255, 10]);
+  try {
+    await editor.page.getByLabel('选择附件').setInputFiles({ name: '附件.bin', mimeType: 'application/octet-stream', buffer: bytes });
+    await save(editor.page, '跨端笔记', '保留正文');
+    await editor.page.getByLabel('导入导出口令').fill('跨端试读口令');
+    await editor.page.getByRole('button', { name: '导出到文件' }).click();
+    await editor.page.getByText('已导出 1 条记录').waitFor();
+  } finally { await editor.close(); }
+  for (const host of ['desktop', 'server']) {
+    const target = path.join(root, host);
+    await copyFile(source + '.noyau-export.jsonl', target + '.noyau-export.jsonl');
+    const reader = host === 'desktop' ? await openDesktopPage(target, 'vue') : await openServerPage(browser, target, 'react');
+    try {
+      const { page } = reader;
+      await page.getByLabel('导入导出口令').fill('跨端试读口令');
+      await page.getByRole('button', { name: '从文件导入' }).click();
+      await page.getByRole('combobox', { name: '选择笔记' }).selectOption({ label: '跨端笔记' });
+      await page.waitForFunction(() => document.querySelector('textarea')?.value === '保留正文');
+      assert.equal(await page.getByLabel('标题', { exact: true }).inputValue(), '跨端笔记');
+      const href = await page.getByRole('link', { name: '附件 1' }).getAttribute('href');
+      assert.deepEqual(Buffer.from(href.split(',')[1], 'base64'), bytes);
+      await save(page, '目标旧标题', '目标旧正文');
+      for (const confirmed of [false, true]) {
+        await page.getByLabel('导入导出口令').fill('跨端试读口令');
+        let warning;
+        page.once('dialog', dialog => {
+          warning = dialog.message();
+          return confirmed ? dialog.accept() : dialog.dismiss();
+        });
+        await page.getByRole('button', { name: '从文件导入' }).click();
+        await page.getByText(confirmed ? '已导入 1 条记录' : '已取消导入', { exact: true }).waitFor();
+        assert.match(warning, /未完成任务/);
+        assert.equal(await page.getByLabel('导入导出口令').inputValue(), '');
+        await page.waitForFunction(title => document.getElementById('title').value === title, confirmed ? '跨端笔记' : '目标旧标题');
+      }
+    } finally { await reader.close(); }
+  }
+});
+
+test('替换中强退，独立 Server 或桌面 App 接管完整资料目录', { timeout: 90000 }, async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'noyau-interrupted-import-'));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  for (const [phase, host] of [['暂存中', 'desktop'], ['安装前', 'server'], ['安装后', 'desktop']]) {
+    const directory = path.join(root, phase);
+    const seed = await openServerPage(browser, directory, 'vue');
+    try {
+      await save(seed.page, '包内标题', '包内正文');
+      await seed.page.getByRole('checkbox', { name: '设置', exact: true }).uncheck();
+      await seed.page.getByRole('button', { name: '导出到文件' }).click();
+      await seed.page.getByText('已导出 1 条记录').waitFor();
+      await save(seed.page, '旧标题', '旧正文');
+      await writeFile(path.join(directory, '旧附件'), '旧资料');
+    } finally { await seed.close(); }
+    const crash = run(process.execPath, [path.join(__dirname, 'fixtures/interrupted-import.cjs'), directory, phase], { timeout: 15000 });
+    await assert.rejects(crash, error => !error.killed && error.stdout.split(/\r?\n/).includes(phase));
+    const reader = host === 'desktop' ? await openDesktopPage(directory, 'vue') : await openServerPage(browser, directory, 'react');
+    try {
+      await reader.page.getByText(/^Noyau \d/).waitFor();
+      const old = phase === '暂存中';
+      assert.equal(await reader.page.getByLabel('标题', { exact: true }).inputValue(), old ? '旧标题' : '包内标题');
+      assert.equal(await reader.page.getByLabel('正文').inputValue(), old ? '旧正文' : '包内正文');
+      assert.equal((await readdir(directory)).includes('旧附件'), old);
+    } finally { await reader.close(); }
+  }
+});
+
 for (const ui of ['vue', 'react']) {
   test(`独立 Server 在 ${ui} 本机产品页保存后退出，重开读回标题与正文`, { timeout: 90000 }, async t => {
     const browser = await chromium.launch({ channel: 'chrome' });
@@ -438,6 +514,67 @@ test('两端报告占用，持有方强制终止后立即换端读回已保存�
   } finally {
     await reopened.close();
   }
+});
+
+test('只接入核心清理可重建缓存，两端读回同一份原图、设置与任务并重建缩略图', { timeout: 60000 }, async t => {
+  const { galleryProduct } = require('./fixtures/gallery-product.cjs');
+  const { serve } = fromServer('@rain-noyau/server');
+  const root = await mkdtemp(path.join(tmpdir(), 'noyau-gallery-'));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
+  const directory = path.join(root, 'data');
+  const product = galleryProduct(directory);
+  await mkdir(product.page);
+  await writeFile(path.join(product.page, 'index.html'), '<!doctype html><title>相册</title>');
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  function call(page, operation, input = null) {
+    return page.evaluate(async ([operation, input]) => {
+      const response = await fetch('/api/modules/gallery/' + operation, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
+      });
+      if (!response.ok) throw new Error(await response.text());
+      return (await response.json()).data;
+    }, [operation, input]);
+  }
+  const original = Buffer.concat([Buffer.from('P5\n2 2\n255\n'), Buffer.from([0, 64, 128, 255])]);
+  const thumbnail = Buffer.concat([Buffer.from('P5\n1 1\n255\n'), Buffer.from([112])]).toString('base64');
+  const unclassified = path.join(directory, 'old-thumbnail.bin');
+  const server = await serve(product, directory, 0);
+  let retained;
+  try {
+    await writeFile(unclassified, Buffer.from([0, 255]));
+    await page.goto(server.url);
+    await call(page, 'save', original.toString('base64'));
+    retained = await call(page, 'read');
+    assert.deepEqual(Buffer.from(retained.photo.bytes, 'base64'), original);
+    assert.equal(retained.photo.title, '灰阶样本');
+    assert.deepEqual(retained.settings.map(row => row.theme), ['深色']);
+    assert.deepEqual(retained.tasks.map(({ key, status }) => [key, status]), [['print-1', '待执行']]);
+    await call(page, 'rebuild');
+    assert.deepEqual((await call(page, 'read')).thumbnails, [thumbnail]);
+    assert.equal(await call(page, 'clear'), 1);
+  } finally { await server.close(); }
+
+  const app = await electron.launch({
+    executablePath: electronExecutable,
+    args: [path.join(__dirname, 'fixtures/gallery-product.cjs'), '--data-dir=' + directory],
+  });
+  try {
+    const desktop = await app.firstWindow();
+    await desktop.waitForURL('noyau://product/');
+    assert.deepEqual(await call(desktop, 'read'), retained);
+    await call(desktop, 'rebuild');
+    assert.deepEqual((await call(desktop, 'read')).thumbnails, [thumbnail]);
+    assert.equal(await call(desktop, 'clear'), 1);
+  } finally { await app.close(); }
+
+  const reopened = await serve(product, directory, 0);
+  try {
+    await page.goto(reopened.url);
+    assert.deepEqual(await call(page, 'read'), retained);
+    assert.deepEqual(await readFile(unclassified), Buffer.from([0, 255]));
+  } finally { await reopened.close(); }
 });
 
 test('桌面连续请求退出仍会完成在途保存，Server 接管后能读回', async t => {

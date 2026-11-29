@@ -10,7 +10,7 @@
 mkdir hello-noyau
 cd hello-noyau
 pnpm init
-pnpm add @rain-noyau/server@0.3.0
+pnpm add @rain-noyau/server@0.4.0
 mkdir ui
 ```
 
@@ -77,7 +77,7 @@ node server.cjs
 在有图形桌面的计算机上，安装桌面宿主及其匹配的 Electron 运行时。
 
 ```sh
-pnpm add @rain-noyau/desktop@0.3.0
+pnpm add @rain-noyau/desktop@0.4.0
 pnpm add -D electron@45.5.0
 pnpm exec install-electron
 ```

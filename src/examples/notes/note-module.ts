@@ -1,6 +1,6 @@
 import { defineModel, InvalidDraft, objectRef, type ProductModule, type Where } from '@rain-noyau/extension-contract';
 
-const Note = defineModel('note', { title: '', body: '', tags: [], updatedAt: 0 });
+const Note = defineModel('note', { title: '', body: '', tags: [], attachments: [], updatedAt: 0 });
 
 function noteWhere(input: unknown): Where<typeof Note.defaults> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new InvalidDraft('需要笔记筛选条件');
@@ -9,7 +9,7 @@ function noteWhere(input: unknown): Where<typeof Note.defaults> {
 
 function noteFields(input: unknown) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new InvalidDraft('需要笔记字段');
-  const fields: { title?: string; body?: string; tags?: string[]; updatedAt: number } = { updatedAt: Date.now() };
+  const fields: { title?: string; body?: string; tags?: string[]; attachments?: string[]; updatedAt: number } = { updatedAt: Date.now() };
   for (const [name, value] of Object.entries(input)) {
     if (name === 'title' || name === 'body') {
       if (typeof value !== 'string') throw new InvalidDraft('标题和正文须为文本');
@@ -19,6 +19,11 @@ function noteFields(input: unknown) {
         throw new InvalidDraft('标签须为非空文本');
       }
       fields.tags = [...new Set<string>(value)];
+    } else if (name === 'attachments') {
+      if (!Array.isArray(value) || !value.every(item => typeof item === 'string' && Buffer.from(item, 'base64').toString('base64') === item)) {
+        throw new InvalidDraft('附件须为 Base64 编码的字节列表');
+      }
+      fields.attachments = value;
     } else {
       throw new InvalidDraft('未知的笔记字段：' + name);
     }
