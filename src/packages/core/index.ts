@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
-import { InvalidDraft, NonEmptyDirectory, operationOutcomeHeader, type ProductEntry } from '@rain-noyau/extension-contract';
+import { InvalidDraft, NonEmptyDirectory, operationOutcomeHeader, type Model, type Operation, type ProductEntry } from '@rain-noyau/extension-contract';
 import { openDatabase } from './database';
 import { lockDirectory, type DirectoryLock } from './directory-lock';
 import { registerModules } from './modules';
@@ -9,6 +9,15 @@ const { version } = require('../package.json') as { version: string };
 
 export { DataDirectoryInUseError } from './directory-lock';
 export { loadPages } from './pages';
+
+export function createCacheCleanup(models: readonly Model[]): Operation {
+  const cacheModels = new Set(models);
+  return (_, use) => {
+    let removed = 0;
+    for (const model of cacheModels) removed += use(model).remove({});
+    return removed;
+  };
+}
 
 function rejectedOperation(status: number, message: string) {
   return new Response(message, { status, headers: { [operationOutcomeHeader]: 'rejected' } });
