@@ -1,0 +1,186 @@
+const assert = require('node:assert/strict');
+const { mkdtemp, mkdir, writeFile, rm } = require('node:fs/promises');
+const { tmpdir, networkInterfaces } = require('node:os');
+const { join } = require('node:path');
+const test = require('node:test');
+const { chromium } = require('playwright-core');
+const { serve } = require('../src/packages/server');
+
+const post = body => ({
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+});
+
+async function fixture(t) {
+  const root = await mkdtemp(join(tmpdir(), 'noyau-access-'));
+  const page = join(root, 'public');
+  await mkdir(page);
+  await writeFile(join(page, 'index.html'), '<h1>产品首页</h1>');
+  let value = '产品资料';
+  const product = { page, modules: [{ id: 'product', operations: {
+    read: () => value, save: input => { value = input; return value; },
+  } }] };
+  const directory = join(root, 'data');
+  let server = await serve(product, directory, 0);
+  t.after(async () => {
+    await server.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const port = new URL(server.url).port;
+  const guests = Object.values(networkInterfaces()).flat()
+    .filter(address => !address.internal && !(address.family === 'IPv6' && address.scopeid))
+    .map(({ address, family }) => 'http://' + (family === 'IPv6' ? '[' + address + ']' : address) + ':' + port);
+  if (!guests.length) {
+    t.diagnostic('当前环境只有回环网卡，通过 127.0.0.2 验证访客入口');
+    guests.push('http://127.0.0.2:' + port);
+  }
+  const guest = guests.find(url => /^http:\/\/(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(url)) ?? guests[0];
+  async function restart() {
+    await server.close();
+    server = await serve(product, directory, Number(port));
+  }
+  return { local: server.url, guests, guest, restart };
+}
+
+test('默认只开放本机入口，本机前台可以即时开放和关闭所有局域网地址', async t => {
+  const { local, guests } = await fixture(t);
+  const settings = local + '/api/server/access';
+  assert.deepEqual(await (await fetch(settings)).json(), { lan: false, requireKey: true });
+  await Promise.all(guests.map(guest => assert.rejects(fetch(guest))));
+  const update = await fetch(settings, post({ lan: true }));
+  assert.deepEqual(await update.json(), { lan: true, requireKey: true });
+  for (const guest of guests) {
+    assert.match(await (await fetch(guest, { headers: { accept: 'text/html' } })).text(), /临时 key/);
+    assert.equal((await fetch(guest + '/api/modules/product/read', post(null))).status, 403);
+    assert.equal((await fetch(guest + '/api/server/access')).status, 403);
+  }
+  assert.equal((await fetch(settings, post({ lan: false }))).status, 200);
+  await Promise.all(guests.map(guest => assert.rejects(fetch(guest))));
+  assert.match(await (await fetch(local)).text(), /产品首页/);
+});
+
+test('从本机前台切换共享，访客验证后重开浏览器仍能保存，重启 Server 后须重新验证', { timeout: 60000 }, async t => {
+  const { local, guest, restart } = await fixture(t);
+  const profile = await mkdtemp(join(tmpdir(), 'noyau-visitor-'));
+  const browser = await chromium.launch({ channel: 'chrome', args: ['--no-proxy-server'] });
+  const reopen = () => chromium.launchPersistentContext(profile, { channel: 'chrome', args: ['--no-proxy-server'] });
+  let visitor;
+  t.after(async () => {
+    await visitor?.close();
+    await browser.close();
+    await rm(profile, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const admin = await browser.newPage();
+  await admin.goto(local + '/_noyau/access');
+  await admin.getByLabel('开放局域网访问').check({ timeout: 3000 });
+  const apply = async () => {
+    const [response] = await Promise.all([
+      admin.waitForResponse(response => response.url() === local + '/api/server/access'),
+      admin.getByRole('button', { name: '应用设置' }).click(),
+    ]);
+    assert.equal(response.status(), 303);
+  };
+  const issue = async () => {
+    await admin.getByRole('button', { name: '生成临时 key' }).click();
+    return admin.getByLabel('本次临时 key').textContent();
+  };
+  await apply();
+  if (!guest.startsWith('http://127.')) await admin.getByText(guest, { exact: true }).waitFor();
+  const key = await issue();
+  visitor = await reopen();
+  const page = await visitor.newPage();
+  await page.goto(guest);
+  await page.getByLabel('临时 key').fill(key);
+  await page.getByRole('button', { name: '验证' }).click();
+  await page.getByRole('heading', { name: '产品首页' }).waitFor();
+  await visitor.close();
+  visitor = await reopen();
+  const saved = await visitor.newPage();
+  await saved.goto(guest);
+  await saved.getByRole('heading', { name: '产品首页' }).waitFor();
+  await saved.goto(local);
+  await saved.evaluate(url => {
+    const link = document.createElement('a');
+    link.href = url;
+    link.textContent = '打开已分享的产品';
+    document.body.append(link);
+  }, guest);
+  await saved.getByRole('link', { name: '打开已分享的产品' }).click();
+  assert.equal(await saved.getByRole('heading').textContent(), '产品首页');
+  // 模拟浏览器让长期闲置的 Cookie 到期，保留该站点的其他数据。
+  await visitor.clearCookies();
+  await saved.reload();
+  await saved.getByRole('heading', { name: '产品首页' }).waitFor({ timeout: 3000 });
+  const save = () => saved.evaluate(async () => {
+    const r = await fetch('/api/modules/product/save', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '"访客已保存"' });
+    return r.status;
+  }).catch(() => 0);
+  assert.equal(await save(), 200);
+  assert.equal((await (await fetch(local + '/api/modules/product/read', post(null))).json()).data, '访客已保存');
+
+  await admin.getByLabel('开放局域网访问').uncheck();
+  await apply();
+  assert.ok([0, 403].includes(await save()));
+  await admin.getByLabel('开放局域网访问').check();
+  await apply();
+  assert.equal(await save(), 200);
+  const verify = key => fetch(guest + '/api/server/verify', post({ key }));
+  assert.equal((await verify(key)).status, 403);
+
+  const second = await issue();
+  await admin.getByLabel('需要临时 key').uncheck();
+  await apply();
+  assert.equal((await fetch(guest + '/api/modules/product/save', post('免校验保存'))).status, 200);
+  assert.equal((await fetch(local + '/api/server/key', post({}))).status, 403);
+  await admin.getByLabel('需要临时 key').check();
+  await apply();
+  assert.equal((await verify(second)).status, 403);
+  assert.equal(await save(), 200);
+  const third = await issue();
+  await restart();
+  assert.deepEqual(await (await fetch(local + '/api/server/access')).json(), { lan: false, requireKey: true });
+  await fetch(local + '/api/server/access', post({ lan: true }));
+  assert.equal((await verify(third)).status, 403);
+  assert.equal(await save(), 403);
+  await saved.reload();
+  await saved.getByLabel('临时 key').waitFor();
+});
+
+test('临时 key 采用雪花编号，各自在五分钟内可重复验证，已验证浏览器可继续使用', async t => {
+  const { local, guest } = await fixture(t);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 10, 29, 10) });
+  let elapsed = 0;
+  t.mock.method(performance, 'now', () => elapsed);
+  function advance(ms) {
+    elapsed += ms;
+    t.mock.timers.tick(ms);
+  }
+  const issue = () => fetch(local + '/api/server/key', post({}));
+  const verify = key => fetch(guest + '/api/server/verify', post({ key }));
+  assert.equal((await issue()).status, 403);
+  await fetch(local + '/api/server/access', post({ lan: true }));
+  const { key: a } = await (await issue()).json();
+  advance(180000);
+  const { key: b } = await (await issue()).json();
+  assert.match(a, /^\d+$/);
+  assert.notEqual(a, b);
+  advance(60000);
+  const verified = await verify(a);
+  assert.equal(verified.status, 200);
+  const cookie = verified.headers.get('set-cookie').split(';')[0];
+  assert.equal((await verify(a)).status, 200);
+  assert.equal((await verify(b)).status, 200);
+  advance(60000);
+  assert.equal((await verify(a)).status, 403);
+  assert.equal((await verify(b)).status, 200);
+  advance(180000);
+  assert.equal((await verify(b)).status, 403);
+  t.mock.timers.setTime(Date.UTC(2026, 10, 29, 10, 4));
+  assert.equal((await verify(a)).status, 403);
+  const options = post(null);
+  options.headers.cookie = cookie;
+  const read = await fetch(guest + '/api/modules/product/read', options);
+  assert.equal((await read.json()).data, '产品资料');
+  assert.ok(read.headers.get('set-cookie')?.startsWith(cookie + ';'), '活跃浏览器应续期');
+  assert.equal((await fetch(guest + '/api/server/key', options)).status, 403);
+  assert.equal((await fetch(guest + '/api/server/access', { headers: { cookie } })).status, 403);
+});
