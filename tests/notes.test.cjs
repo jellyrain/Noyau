@@ -1,15 +1,24 @@
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const { once } = require('node:events');
-const { mkdtemp, readdir, rm } = require('node:fs/promises');
+const { mkdir, mkdtemp, readdir, rm, symlink } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { createRequire } = require('node:module');
 const path = require('node:path');
 const { createInterface } = require('node:readline');
 const test = require('node:test');
+const { promisify } = require('node:util');
 const { chromium, _electron: electron } = require('playwright-core');
 
 const examples = path.resolve(__dirname, '../src/examples');
+const electronExecutable = createRequire(path.join(examples, 'desktop/package.json'))('electron');
+const run = promisify(execFile);
+
+async function killAndWait(child, pid = child.pid) {
+  const exited = once(child, 'exit');
+  process.kill(pid, 'SIGKILL');
+  await exited;
+}
 
 function checkFrameworkVersions(runtime, t) {
   const fromProduct = createRequire(path.join(examples, runtime, 'package.json'));
@@ -39,7 +48,7 @@ async function startServer(directory, ui) {
   try {
     for await (const line of output) {
       if (/^http:\/\/127\.0\.0\.1:\d+$/.test(line)) {
-        return { url: line, close: async () => { child.kill(); await exited; } };
+        return { url: line, child, close: async () => { child.kill(); await exited; } };
       }
     }
     throw new Error('独立 Server 在输出本机地址前退出');
@@ -56,7 +65,7 @@ async function openServerPage(browser, directory, ui) {
   try {
     const page = await browser.newPage();
     await page.goto(server.url);
-    return { page, close: async () => { await page.close(); await server.close(); } };
+    return { page, crash: () => killAndWait(server.child), close: async () => { await page.close(); await server.close(); } };
   } catch (error) {
     await server.close();
     throw error;
@@ -66,15 +75,25 @@ async function openServerPage(browser, directory, ui) {
 async function openDesktopPage(directory, ui) {
   const app = await electron.launch({
     args: [path.join(examples, 'desktop'), '--data-dir=' + directory, '--ui=' + ui],
-    executablePath: createRequire(path.join(examples, 'desktop/package.json'))('electron'),
+    executablePath: electronExecutable,
   });
   try {
     const page = await app.firstWindow();
-    return { page, close: () => app.close() };
+    return { page, close: () => app.close(), async crash() {
+      // Windows 的 Playwright 子进程是启动外壳，资料目录由 Electron 主进程持有。
+      await killAndWait(app.process(), await app.evaluate(() => process.pid));
+    } };
   } catch (error) {
     await app.close();
     throw error;
   }
+}
+
+async function save(page, title, body) {
+  await page.getByLabel('标题', { exact: true }).fill(title);
+  await page.getByLabel('正文').fill(body);
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await page.getByText('已保存', { exact: true }).waitFor();
 }
 
 async function editAndReopen(runtime, ui, open, t, reopen = open) {
@@ -83,10 +102,7 @@ async function editAndReopen(runtime, ui, open, t, reopen = open) {
   try {
     const editor = await open(directory);
     try {
-      await editor.page.getByLabel('标题').fill('首条笔记');
-      await editor.page.getByLabel('正文').fill('原文 A');
-      await editor.page.getByRole('button', { name: '保存', exact: true }).click();
-      await editor.page.getByText('已保存', { exact: true }).waitFor();
+      await save(editor.page, '首条笔记', '原文 A');
     } finally {
       await editor.close();
     }
@@ -106,10 +122,7 @@ async function editAndReopen(runtime, ui, open, t, reopen = open) {
 
       const page = reopened.page;
       await page.getByRole('button', { name: '新建', exact: true }).click();
-      await page.getByLabel('标题', { exact: true }).fill('首条笔记');
-      await page.getByLabel('正文').fill('另一条同名笔记');
-      await page.getByRole('button', { name: '保存', exact: true }).click();
-      await page.getByText('已保存', { exact: true }).waitFor();
+      await save(page, '首条笔记', '另一条同名笔记');
       const selector = page.getByRole('combobox', { name: '选择笔记' });
       assert.equal(await selector.getByRole('option', { name: '首条笔记', exact: true }).count(), 2);
       await page.getByLabel('正文').fill('只改选中的笔记');
@@ -151,5 +164,49 @@ test('桌面 Vue 保存后，独立 Server 的 React 页面接管同一资料目
       directory => openServerPage(browser, directory, 'react'));
   } finally {
     await browser.close();
+  }
+});
+
+test('两端报告占用，持有方强制终止后立即换端读回已保存的笔记', { timeout: 90000 }, async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'noyau-handoff-'));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
+  const directory = path.join(root, 'data');
+  const alias = path.join(root, 'alias');
+  await mkdir(directory);
+  await symlink(directory, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const busy = '资料目录正在使用，请关闭占用它的实例后重试';
+
+  async function read(page) {
+    await page.getByText(/^Noyau \d/).waitFor();
+    return [await page.getByLabel('标题', { exact: true }).inputValue(), await page.getByLabel('正文').inputValue()];
+  }
+
+  const server = await openServerPage(browser, directory, 'react');
+  try {
+    await save(server.page, 'Server 保存', '交接测试 A');
+    await assert.rejects(run(electronExecutable, [
+      path.join(__dirname, 'fixtures/desktop-dialog.cjs'), '--data-dir=' + alias,
+    ], { timeout: 15000 }), error => error.code === 1 && error.stdout.split(/\r?\n/).includes(busy));
+  } finally {
+    await server.crash();
+  }
+
+  const desktop = await openDesktopPage(alias, 'vue');
+  try {
+    assert.deepEqual(await read(desktop.page), ['Server 保存', '交接测试 A']);
+    await save(desktop.page, 'App 保存', '交接测试 B');
+    await assert.rejects(run(process.execPath, [path.join(examples, 'server'), directory, '0'],
+      { timeout: 15000 }), error => error.code === 1 && error.stderr.includes(busy));
+  } finally {
+    await desktop.crash();
+  }
+
+  const reopened = await openServerPage(browser, directory, 'react');
+  try {
+    assert.deepEqual(await read(reopened.page), ['App 保存', '交接测试 B']);
+  } finally {
+    await reopened.close();
   }
 });

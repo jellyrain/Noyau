@@ -1,16 +1,30 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, realpathSync } from 'node:fs';
 import { InvalidDraft, type ProductEntry } from '@noyau/extension-contract';
 import { openDatabase } from './database';
+import { lockDirectory } from './directory-lock';
 import { registerModules } from './modules';
 import { loadPages } from './pages';
 
 const { version } = require('../package.json') as { version: string };
 
+export { DataDirectoryInUseError } from './directory-lock';
+
 export function openProduct(product: ProductEntry, directory: string) {
+  mkdirSync(directory, { recursive: true });
+  const actualDirectory = realpathSync.native(directory);
+  const lock = lockDirectory(actualDirectory);
+  try {
+    return openSession(product, actualDirectory, () => lock.close());
+  } catch (error) {
+    lock.close();
+    throw error;
+  }
+}
+
+function openSession(product: ProductEntry, directory: string, releaseDirectory: () => void) {
   const maxDraftBytes = product.maxDraftBytes ?? 1024 * 1024;
   if (!Number.isSafeInteger(maxDraftBytes) || maxDraftBytes < 1) throw new RangeError('maxDraftBytes 须为正整数');
   const registry = registerModules(product.modules);
-  mkdirSync(directory, { recursive: true });
   const servePage = loadPages(product.page, directory);
   const database = openDatabase(directory, registry.values());
 
@@ -51,23 +65,31 @@ export function openProduct(product: ProductEntry, directory: string) {
   }
 
   let closed = false;
-  let pending = 0;
+  const pending = new Set<Promise<Response>>();
   let tail = Promise.resolve();
   function handle(request: Request): Promise<Response> {
     if (closed) return Promise.resolve(new Response(null, { status: 503 }));
     const { pathname } = new URL(request.url);
-    if (pathname !== '/api' && !pathname.startsWith('/api/')) return servePage(request, pathname);
-    pending++;
-    const result = tail.then(() => dispatch(request, pathname)).finally(() => { pending--; });
-    tail = result.then(() => {}, () => {});
-    return result;
+    let result: Promise<Response>;
+    if (pathname === '/api' || pathname.startsWith('/api/')) {
+      result = tail.then(() => dispatch(request, pathname));
+      tail = result.then(() => {}, () => {});
+    } else {
+      result = servePage(request, pathname);
+    }
+    pending.add(result);
+    return result.finally(() => { pending.delete(result); });
   }
   let closing: Promise<void> | undefined;
+  function release() {
+    database.close();
+    releaseDirectory();
+  }
   function close() {
     if (closed) return closing;
     closed = true;
-    if (pending) closing = tail.then(database.close);
-    else database.close();
+    if (pending.size) closing = Promise.allSettled(pending).then(release);
+    else release();
     return closing;
   }
   return { handle, maxDraftBytes, close };

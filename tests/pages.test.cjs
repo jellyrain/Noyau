@@ -4,7 +4,30 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
 const { serve } = require('../src/packages/server');
-const { openProduct } = require('../src/packages/core');
+const { DataDirectoryInUseError, openProduct } = require('../src/packages/core');
+
+test('从资料目录内的页面资源读取文件期间，关闭会话仍保留资料目录使用权', async t => {
+  const directory = fs.mkdtempSync(join(tmpdir(), 'noyau-page-drain-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const page = join(directory, 'public');
+  fs.mkdirSync(page);
+  fs.writeFileSync(join(page, 'index.html'), '<!doctype html>');
+  fs.writeFileSync(join(page, 'theme.css'), 'body {}');
+  const product = { page, modules: [] };
+  const session = openProduct(product, directory);
+  const reading = session.handle(new Request('http://product/theme.css'));
+  const closing = session.close();
+  try {
+    assert.throws(() => {
+      openProduct(product, directory).close();
+    }, DataDirectoryInUseError);
+  } finally {
+    await closing;
+    await reading;
+  }
+  assert.equal(await (await reading).text(), 'body {}');
+  openProduct(product, directory).close();
+});
 
 test('构建目录提供静态资源和前端导航，业务地址独立分发', async t => {
   const root = fs.mkdtempSync(join(tmpdir(), 'noyau-pages-'));

@@ -1,10 +1,12 @@
 const assert = require('node:assert/strict');
-const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = require('node:fs');
+const { fork } = require('node:child_process');
+const { once } = require('node:events');
+const { cpSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const test = require('node:test');
-const { openProduct } = require('../src/packages/core');
+const { DataDirectoryInUseError, openProduct } = require('../src/packages/core');
 const { defineModel, InvalidDraft } = require('../src/packages/extension-contract');
 
 function fixture(t) {
@@ -20,6 +22,7 @@ function fixture(t) {
   });
   return {
     directory,
+    page,
     open(options) {
       session?.close();
       session = undefined;
@@ -54,6 +57,54 @@ async function data(session, module, op, input) {
   assert.equal(response.status, 200);
   return (await response.json()).data;
 }
+
+test('原路径与符号链接竞争同一资料目录，真实副本独立打开', async t => {
+  const f = fixture(t);
+  const product = { page: f.page, modules: [notes] };
+  const seed = f.open(product);
+  const saved = await data(seed, 'notes', 'create', { title: '复制前' });
+  await seed.close();
+  const copy = f.directory + '-copy';
+  cpSync(f.directory, copy, { recursive: true });
+  const alias = f.directory + '-alias';
+  symlinkSync(f.directory, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const original = f.open(product);
+  assert.throws(() => openProduct(product, alias), DataDirectoryInUseError);
+  assert.throws(() => openProduct({ ...product, page: join(f.page, '缺失') }, alias), DataDirectoryInUseError);
+  const duplicate = openProduct(product, copy);
+  try {
+    assert.deepEqual(await data(duplicate, 'notes', 'get', {}), [saved]);
+    await data(duplicate, 'notes', 'remove', {});
+    assert.deepEqual(await data(original, 'notes', 'get', {}), [saved]);
+  } finally {
+    await duplicate.close();
+  }
+});
+
+test('两个进程同时打开原路径和别名时恰有一个成功，持有方卡住仍占用目录', async t => {
+  const f = fixture(t);
+  mkdirSync(f.directory);
+  const alias = f.directory + '-alias';
+  symlinkSync(f.directory, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const children = [f.directory, alias].map(directory =>
+    fork(join(__dirname, 'fixtures/directory-owner.cjs'), [directory, f.page]));
+  const exits = children.map(child => once(child, 'exit'));
+  const messages = () => Promise.all(children.map(async child => {
+    const [message] = await once(child, 'message', { signal: AbortSignal.timeout(10000) });
+    return message;
+  }));
+  try {
+    assert.deepEqual(await messages(), ['就绪', '就绪']);
+    const opened = messages();
+    for (const child of children) child.send('打开');
+    assert.deepEqual((await opened).sort(), ['已占用', '已打开']);
+    assert.throws(() => f.open({ modules: [] }), DataDirectoryInUseError);
+  } finally {
+    for (const child of children) child.kill('SIGKILL');
+    await Promise.all(exits);
+  }
+  f.open({ modules: [] });
+});
 
 test('模块与扩展使用相同模型名和业务条件时各自读写自己的对象', async t => {
   const f = fixture(t);
@@ -174,7 +225,12 @@ test('并发操作依次读到前一次提交，关闭资料目录会等待已�
   await started.promise;
   const second = invoke(session, 'counters', 'increment', false);
   const closing = session.close();
-  resume.resolve();
+  try {
+    assert.equal((await invoke(session, 'counters', 'increment', false)).status, 503);
+    assert.throws(() => openProduct({ page: f.page, modules: [counters] }, f.directory), DataDirectoryInUseError);
+  } finally {
+    resume.resolve();
+  }
   assert.equal((await first).status, 200);
   assert.equal((await second).status, 200);
   await closing;

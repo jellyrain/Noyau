@@ -1,5 +1,5 @@
-import { app, BrowserWindow, protocol } from 'electron';
-import { openProduct } from '@noyau/core';
+import { app, BrowserWindow, dialog, protocol } from 'electron';
+import { DataDirectoryInUseError, openProduct } from '@noyau/core';
 import type { ProductEntry } from '@noyau/extension-contract';
 
 const pageUrl = 'noyau://product/';
@@ -10,7 +10,15 @@ export async function runDesktop(product: ProductEntry, directory: string) {
     privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
   }]);
   await app.whenReady();
-  const session = openProduct(product, directory);
+  let session: ReturnType<typeof openProduct>;
+  try {
+    session = openProduct(product, directory);
+  } catch (error) {
+    if (error instanceof DataDirectoryInUseError) {
+      await dialog.showMessageBox({ type: 'warning', message: error.message });
+    }
+    throw error;
+  }
   protocol.handle('noyau', request => {
     if (!request.url.startsWith(pageUrl)) return new Response(null, { status: 404 });
     return session.handle(request);
