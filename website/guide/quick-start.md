@@ -54,8 +54,11 @@ const { serve } = require('@rain-noyau/server')
 const product = require('./product.cjs')
 
 serve(product, join(__dirname, 'data')).then(server => {
+  let closing
+  const stop = () => { closing ??= server.close() }
+  process.on('SIGINT', stop)
+  process.on('SIGTERM', stop)
   console.log(server.url)
-  process.once('SIGINT', () => server.close())
 })
 ```
 
@@ -67,7 +70,11 @@ node server.cjs
 
 ## 在桌面窗口打开
 
-如果也要运行桌面 App，先在 Server 的终端按 `Ctrl+C`，让它释放资料目录。在有图形桌面的计算机上，安装桌面宿主及其匹配的 Electron 运行时。
+如果也要运行桌面 App，先在 Server 的终端按 `Ctrl+C`。Server 会停止接收新写入，等已受理的操作完成后释放资料目录。终端回到命令提示符后，就可以用桌面 App 打开同一份资料。
+
+如果提前打开，桌面 App 会提示「资料目录正在使用，请关闭占用它的实例后重试」。通过符号链接打开同一目录时，桌面 App 也会显示这条提示。
+
+在有图形桌面的计算机上，安装桌面宿主及其匹配的 Electron 运行时。
 
 ```sh
 pnpm add @rain-noyau/desktop@0.1.0
