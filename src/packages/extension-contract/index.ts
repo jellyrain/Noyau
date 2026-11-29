@@ -57,6 +57,7 @@ export interface ProductModule {
 
 export interface ProductEntry {
   page: string;
+  verificationPage?: string;
   modules: readonly ProductModule[];
   maxDraftBytes?: number;
 }

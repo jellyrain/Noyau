@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>笔记 · 访问验证</title>
+</head>
+<body><main>
+  <header><h1>验证笔记访问</h1></header>
+  <form><label for="key">临时 key</label>
+    <input id="key" name="key" inputmode="numeric" autocomplete="off" required>
+    <footer><span role="status">请输入本机使用者提供的临时 key。</span><button>验证</button></footer>
+  </form>
+</main><script type="module" src="./main.js"></script></body>
+</html>

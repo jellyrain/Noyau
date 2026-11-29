@@ -17,11 +17,14 @@ function inside(root: string, file: string) {
   return name !== '..' && !name.startsWith('..' + sep) && !isAbsolute(name);
 }
 
-export function loadPages(page: string, directory: string) {
+export function loadPages(page: string, directory: string, protectedPage?: string) {
   const root = realpathSync.native(page);
   const entry = realpathSync.native(join(root, 'index.html'));
   if (!inside(root, entry)) throw new Error('index.html 必须位于产品构建目录内');
   if (inside(root, realpathSync.native(directory))) throw new Error('资料目录必须位于公开的前端构建目录以外');
+  if (protectedPage && inside(root, realpathSync.native(protectedPage))) {
+    throw new Error('验证前端目录不能包含产品主界面');
+  }
   const html = readFileSync(entry, 'utf8');
 
   async function serve(request: Request, pathname: string) {

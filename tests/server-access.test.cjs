@@ -1,16 +1,17 @@
 const assert = require('node:assert/strict');
-const { mkdtemp, mkdir, writeFile, rm } = require('node:fs/promises');
+const { cp, mkdtemp, mkdir, writeFile, rm } = require('node:fs/promises');
 const { tmpdir, networkInterfaces } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
 const { chromium } = require('playwright-core');
 const { serve } = require('../src/packages/server');
+const { createNotesProduct } = require('../src/examples/notes');
 
 const post = body => ({
   method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
 });
 
-async function fixture(t) {
+async function fixture(t, withAccessPages = false) {
   const root = await mkdtemp(join(tmpdir(), 'noyau-access-'));
   const page = join(root, 'public');
   await mkdir(page);
@@ -19,6 +20,11 @@ async function fixture(t) {
   const product = { page, modules: [{ id: 'product', operations: {
     read: () => value, save: input => { value = input; return value; },
   } }] };
+  if (withAccessPages) {
+    const notes = createNotesProduct();
+    product.verificationPage = notes.verificationPage;
+    await cp(join(notes.page, 'access'), join(page, 'access'), { recursive: true });
+  }
   const directory = join(root, 'data');
   let server = await serve(product, directory, 0);
   t.after(async () => {
@@ -41,6 +47,14 @@ async function fixture(t) {
   return { local: server.url, guests, guest, restart };
 }
 
+test('拒绝与产品主界面重合的验证目录，并释放资料目录', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'noyau-verify-page-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const product = createNotesProduct();
+  await assert.rejects(serve({ ...product, verificationPage: product.page }, root, 0), /验证前端目录/);
+  await (await serve(product, root, 0)).close();
+});
+
 test('默认只开放本机入口，本机前台可以即时开放和关闭所有局域网地址', async t => {
   const { local, guests } = await fixture(t);
   const settings = local + '/api/server/access';
@@ -49,7 +63,7 @@ test('默认只开放本机入口，本机前台可以即时开放和关闭所�
   const update = await fetch(settings, post({ lan: true }));
   assert.deepEqual(await update.json(), { lan: true, requireKey: true });
   for (const guest of guests) {
-    assert.match(await (await fetch(guest, { headers: { accept: 'text/html' } })).text(), /临时 key/);
+    assert.equal((await fetch(guest, { headers: { accept: 'text/html' } })).status, 403);
     assert.equal((await fetch(guest + '/api/modules/product/read', post(null))).status, 403);
     assert.equal((await fetch(guest + '/api/server/access')).status, 403);
   }
@@ -58,8 +72,35 @@ test('默认只开放本机入口，本机前台可以即时开放和关闭所�
   assert.match(await (await fetch(local)).text(), /产品首页/);
 });
 
+test('system 与 HTTP API 共用设置、地址、临时 key 与授权', async t => {
+  const { local, guest } = await fixture(t);
+  const call = (base, name, input = null) => fetch(base + '/api/modules/system/' + name, post(input));
+  const result = await (await call(local, 'getAccess')).json();
+  assert.deepEqual(result.data, { lan: false, requireKey: true });
+  assert.equal(typeof result.version, 'string');
+  assert.deepEqual((await (await call(local, 'getAccessUrls')).json()).data, []);
+  assert.equal((await call(local, 'setAccess', {})).status, 400);
+  await call(local, 'setAccess', { lan: true });
+  assert.deepEqual(await (await fetch(local + '/api/server/access')).json(), { lan: true, requireKey: true });
+  assert.deepEqual((await (await call(local, 'getAccessUrls')).json()).data, await (await fetch(local + '/api/server/urls')).json());
+  const { data: { key } } = await (await call(local, 'issueKey')).json();
+  const verified = await fetch(guest + '/api/server/verify', post({ key }));
+  const { browserGrant } = await verified.json();
+  const restored = await call(guest, 'verifyAccess', { browserGrant });
+  assert.equal((await restored.json()).data.verified, true);
+  const headers = { ...post(null).headers, cookie: restored.headers.get('set-cookie').split(';')[0] };
+  for (const [name, input] of [['getAccess', null], ['setAccess', { lan: false }], ['getAccessUrls', null], ['issueKey', null]]) {
+    assert.equal((await fetch(guest + '/api/modules/system/' + name, { ...post(input), headers })).status, 403);
+  }
+  assert.equal((await fetch(guest + '/api/server/urls', { headers })).status, 403);
+  assert.equal((await fetch(guest + '/api/modules/product/read', { ...post(null), headers })).status, 200);
+  for (const path of ['/_noyau/access', '/_noyau/verify.js']) {
+    assert.equal((await fetch(local + path, { headers: { accept: 'text/html' } })).status, 404);
+  }
+});
+
 test('从本机前台切换共享，访客验证后重开浏览器仍能保存，重启 Server 后须重新验证', { timeout: 60000 }, async t => {
-  const { local, guest, restart } = await fixture(t);
+  const { local, guest, restart } = await fixture(t, true);
   const profile = await mkdtemp(join(tmpdir(), 'noyau-visitor-'));
   const browser = await chromium.launch({ channel: 'chrome', args: ['--no-proxy-server'] });
   const reopen = () => chromium.launchPersistentContext(profile, { channel: 'chrome', args: ['--no-proxy-server'] });
@@ -70,20 +111,23 @@ test('从本机前台切换共享，访客验证后重开浏览器仍能保存�
     await rm(profile, { recursive: true, force: true, maxRetries: 3 });
   });
   const admin = await browser.newPage();
-  await admin.goto(local + '/_noyau/access');
+  await admin.goto(local + '/access/index.html');
   await admin.getByLabel('开放局域网访问').check({ timeout: 3000 });
   const apply = async () => {
     const [response] = await Promise.all([
-      admin.waitForResponse(response => response.url() === local + '/api/server/access'),
+      admin.waitForResponse(response => response.url() === local + '/api/modules/system/setAccess'),
       admin.getByRole('button', { name: '应用设置' }).click(),
     ]);
-    assert.equal(response.status(), 303);
+    assert.equal(response.status(), 200);
+    await admin.getByText('设置已生效').waitFor();
   };
   const issue = async () => {
     await admin.getByRole('button', { name: '生成临时 key' }).click();
-    return admin.getByLabel('本次临时 key').textContent();
+    const output = admin.getByLabel('本次临时 key').filter({ hasText: /^\d+$/ });
+    return output.textContent();
   };
   await apply();
+  assert.equal((await fetch(guest + '/access/index.html')).status, 404);
   if (!guest.startsWith('http://127.')) await admin.getByText(guest, { exact: true }).waitFor();
   const key = await issue();
   visitor = await reopen();

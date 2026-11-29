@@ -1,13 +1,19 @@
 import type { Socket } from 'node:net';
 import Fastify from 'fastify';
-import { openProduct } from '@rain-noyau/core';
+import { loadPages, openProduct } from '@rain-noyau/core';
 import { operationOutcomeHeader, type ProductEntry } from '@rain-noyau/extension-contract';
 import { createAccess } from './access';
-import { accessRoutes, localEntry, requestOrigin, sendPage } from './access-routes';
-import { verificationPage } from './access-pages';
+import { accessRoutes, localEntry, requestOrigin } from './access-routes';
 
 export async function serve(product: ProductEntry, directory: string, port = 3210) {
   const session = openProduct(product, directory);
+  let verificationPage: ReturnType<typeof loadPages> | undefined;
+  try {
+    if (product.verificationPage !== undefined) verificationPage = loadPages(product.verificationPage, directory, product.page);
+  } catch (error) {
+    await session.close();
+    throw error;
+  }
   const server = Fastify();
   const access = createAccess(server.server);
   const awaitingFirstRequest = new Set<Socket>();
@@ -45,13 +51,16 @@ export async function serve(product: ProductEntry, directory: string, port = 321
       bodyLimit: session.maxDraftBytes,
       async handler(request, reply) {
         const url = new URL(requestOrigin(request) + request.url);
+        if (url.pathname === '/_noyau/access' || url.pathname === '/_noyau/verify.js') return reply.code(404).send();
         if (!localEntry(request)) {
           const cookie = access.renewBrowser(request.socket.localPort!, request.headers.cookie);
           if (cookie) reply.header('set-cookie', cookie);
           else if (!access.settings.lan || access.settings.requireKey) {
-            if (access.settings.lan && request.method === 'GET' && url.pathname !== '/api' &&
-                !url.pathname.startsWith('/api/') && (url.pathname === '/' || request.headers.accept?.includes('text/html'))) {
-              return sendPage(reply, verificationPage());
+            if (access.settings.lan && verificationPage && (request.method === 'GET' || request.method === 'HEAD') &&
+                url.pathname !== '/api' && !url.pathname.startsWith('/api/')) {
+              const resource = new Request(url, { method: request.method, headers: { accept: request.headers.accept ?? '' } });
+              reply.header('noyau-verification-required', 'true');
+              return reply.send(await verificationPage(resource, url.pathname));
             }
             return reply.header(operationOutcomeHeader, 'rejected').code(403).send('请从本机入口确认访问权限');
           }
