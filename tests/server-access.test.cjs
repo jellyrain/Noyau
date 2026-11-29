@@ -111,7 +111,11 @@ test('从本机前台切换共享，访客验证后重开浏览器仍能保存�
     await rm(profile, { recursive: true, force: true, maxRetries: 3 });
   });
   const admin = await browser.newPage();
-  await admin.goto(local + '/access/index.html');
+  const [initialUrlsResponse] = await Promise.all([
+    admin.waitForResponse(response => response.url() === local + '/api/modules/system/getAccessUrls'),
+    admin.goto(local + '/access/index.html'),
+  ]);
+  assert.equal(initialUrlsResponse.status(), 200);
   await admin.getByLabel('开放局域网访问').check({ timeout: 3000 });
   const apply = async () => {
     const [response] = await Promise.all([
