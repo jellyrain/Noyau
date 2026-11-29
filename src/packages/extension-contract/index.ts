@@ -1,5 +1,7 @@
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
+export const operationOutcomeHeader = 'noyau-operation-outcome';
+
 export type ModelFields = Readonly<Record<string, string | number | boolean | readonly string[]>>;
 
 export interface Model<F extends ModelFields = ModelFields> {

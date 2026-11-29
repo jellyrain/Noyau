@@ -1,6 +1,6 @@
 import React, { useEffect, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { edit, load, loadMore, newNote, removeNote, save, selectNote, snapshot, subscribe } from '../editor.js';
+import { edit, load, loadMore, newNote, recover, removeNote, save, selectNote, snapshot, subscribe } from '../editor.js';
 import '../editor.css';
 
 function Editor() {
@@ -27,7 +27,8 @@ function Editor() {
         </fieldset>
         <footer>
           <output aria-live="polite">{state.status}</output>
-          <button type="submit" disabled={!state.ready || state.busy}>保存</button>
+          {state.needsCheck && <button type="button" disabled={state.busy} onClick={recover}>重新读取</button>}
+          <button type="submit" disabled={!state.canSave}>保存</button>
         </footer>
       </form>
     </main>

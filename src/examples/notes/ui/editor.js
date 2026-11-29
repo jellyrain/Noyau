@@ -3,12 +3,17 @@ import { objectRef } from '@rain-noyau/extension-contract';
 
 const pageSize = 20;
 const blank = { title: '', body: '' };
-let state = { ...blank, selected: null, notes: [], more: false, version: '', ready: false, busy: false, status: '正在读取…' };
+let state = { ...blank, selected: null, notes: [], more: false, version: '', ready: false, busy: false, canSave: false, needsCheck: null, status: '正在读取…' };
 let original = blank;
+let revision = 0;
+const submissions = [];
+let saving;
 const listeners = new Set();
 
 function update(patch) {
   state = { ...state, ...patch };
+  state.canSave = state.ready && !state.needsCheck &&
+    (!state.busy || (submissions.length > 0 && submissions.at(-1).revision !== revision));
   for (const listener of listeners) listener();
 }
 
@@ -21,9 +26,17 @@ export function subscribe(listener) {
 const dirty = () => state.title !== original.title || state.body !== original.body;
 const mayLeave = () => !dirty() || window.confirm('放弃未保存的修改？');
 
-function show(note, status = '') {
+function draftFields({ title, body }) {
+  return { title, body };
+}
+
+function changedFields(base, draft) {
+  return Object.fromEntries(Object.entries(draft).filter(([field, value]) => base[field] !== value));
+}
+
+function show(note, status = '', draft = note ?? blank) {
   original = note ?? blank;
-  update({ selected: note && objectRef(note), title: original.title, body: original.body, status });
+  update({ selected: note && objectRef(note), ...draftFields(draft), needsCheck: null, status });
 }
 
 async function read(note) {
@@ -61,21 +74,27 @@ export async function loadMore() {
 }
 
 export function newNote() {
-  if (state.ready && !state.busy && mayLeave()) show(null);
+  if (!state.ready || state.busy) return;
+  if (state.needsCheck?.submission && !state.selected) show(null, '有未保存的修改', state);
+  else if (mayLeave()) show(null);
 }
 
 export async function selectNote(ref) {
   if (!state.ready || state.busy) return;
   if (!ref) return newNote();
   const target = state.notes.find(note => note.$ref === ref);
-  if (!target || !mayLeave()) { update({}); return; }
+  const checking = state.needsCheck?.submission;
+  if (!target || (!checking && !mayLeave())) { update({}); return; }
   update({ busy: true, ready: false });
   try {
     const note = await read(target);
-    if (note) show(note);
-    else {
+    if (note) {
+      if (checking && revision !== checking.revision) show(note, '有未保存的修改', state);
+      else show(note);
+    } else {
       update({ notes: state.notes.filter(item => item !== target) });
-      show(null, '该笔记已删除');
+      if (checking) update({ status: '该笔记已删除，请继续核对或新建' });
+      else show(null, '该笔记已删除');
     }
   } catch {
     update({ status: '无法读取所选笔记' });
@@ -85,42 +104,86 @@ export async function selectNote(ref) {
 }
 
 export function edit(field, value) {
+  if (state[field] === value) return;
+  revision++;
   update({ [field]: value, status: '有未保存的修改' });
 }
 
-function mutationError(error, action) {
-  if (error instanceof OperationError && error.status >= 400 && error.status < 500) {
-    update({ status: error.status === 413 ? '未保存，笔记超过单次保存的大小限制' : action + '被拒绝：' + error.message });
+function mutationError(error, action, submission) {
+  if (error instanceof OperationError && error.rejected) {
+    if (!submission || submission.revision === revision) {
+      update({ status: error.status === 413 ? '未保存，笔记超过单次保存的大小限制' : action + '被拒绝：' + error.message });
+    }
   } else {
-    update({ ready: false, status: action + '结果待确认，请重新打开核对' });
+    update({ ready: false, needsCheck: { action, submission }, status: action + '结果待确认，请重新读取核对' });
   }
 }
 
-export async function save() {
-  if (!state.ready || state.busy) return;
-  const draft = { title: state.title, body: state.body };
-  update({ busy: true, status: '正在保存…' });
+export async function recover() {
+  if (!state.needsCheck || state.busy) return;
+  update({ busy: true });
   try {
-    const changes = Object.fromEntries(Object.entries(draft).filter(([key, value]) => value !== original[key]));
-    let note;
-    if (state.selected) {
-      const { data: count } = await callOperation('notes', 'update', { where: state.selected, changes });
-      if (!count) {
-        update({ notes: state.notes.filter(item => item.$ref !== state.selected.$ref), selected: null, status: '原笔记已删除，可另存为新笔记' });
-        return;
-      }
-      note = { ...state.selected, ...draft };
+    const { data: notes } = await callOperation('notes', 'list', { limit: pageSize });
+    const note = state.selected && await read(state.selected);
+    if (note) {
+      const submitted = state.needsCheck.submission;
+      const draft = submitted ? {
+        ...draftFields(note), ...submitted.changes, ...changedFields(submitted.draft, draftFields(state)),
+      } : draftFields(state);
+      original = note;
+      const matches = draft.title === note.title && draft.body === note.body;
+      update({ ...draft, needsCheck: null, status: matches ? '已重新读取，内容与当前草稿一致' : '有未保存的修改' });
     } else {
-      note = (await callOperation('notes', 'create', draft)).data;
+      update({ selected: null, status: '已重新读取笔记列表，请选择笔记核对或新建' });
     }
-    original = note;
-    const notes = [{ ...objectRef(note), title: note.title }, ...state.notes.filter(item => item.$ref !== note.$ref)];
-    update({ selected: objectRef(note), notes, status: dirty() ? '有未保存的修改' : '已保存' });
-  } catch (error) {
-    mutationError(error, '保存');
+    update({ notes, more: notes.length === pageSize, ready: true });
+  } catch {
+    update({ status: state.needsCheck.action + '结果待确认，无法读取笔记，请重试' });
   } finally {
     update({ busy: false });
   }
+}
+
+window.addEventListener('online', recover);
+
+async function saveSubmissions() {
+  let baseline = original;
+  while (submissions.length) {
+    const submitted = submissions[0];
+    const target = state.selected;
+    const changes = target ? changedFields(baseline, submitted.draft) : submitted.draft;
+    try {
+      const { data: note } = await callOperation('notes', 'save', { target, changes });
+      if (!note) {
+        const notes = state.notes.filter(item => item.$ref !== state.selected.$ref);
+        update({ notes, selected: null, status: '原笔记已删除，可另存为新笔记' });
+        break;
+      }
+      const selected = objectRef(note);
+      baseline = submitted.draft;
+      original = note;
+      const notes = [{ ...selected, title: note.title }, ...state.notes.filter(item => item.$ref !== note.$ref)];
+      const fields = submissions.length === 1
+        ? { ...draftFields(note), ...changedFields(submitted.draft, draftFields(state)) } : {};
+      update({ selected, notes, ...fields, status: revision === submitted.revision ? '已保存' : state.status });
+    } catch (error) {
+      mutationError(error, '保存', { ...submitted, changes });
+      if (state.needsCheck) break;
+    }
+    submissions.shift();
+  }
+}
+
+export function save() {
+  if (!state.canSave) return;
+  submissions.push({ revision, draft: draftFields(state) });
+  update({ busy: true, status: '正在保存…' });
+  saving ??= saveSubmissions().finally(() => {
+    submissions.length = 0;
+    saving = undefined;
+    update({ busy: false });
+  });
+  return saving;
 }
 
 export async function removeNote() {
