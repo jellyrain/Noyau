@@ -47,6 +47,37 @@ function serve(product: ProductEntry, directory: string, port?: number): Promise
 - `port` 默认是 `3210`。传入 `0` 让系统分配可用端口。
 - 启动后，从 `url` 读取实际的 `127.0.0.1` 访问地址。调用并等待 `close()` 后，其他实例就可以接管资料目录。
 
+### 管理局域网访问
+
+从本机产品页打开 `/_noyau/access` 可以切换共享、设置是否校验临时 key，以及生成 key。产品也可以从本机前台调用以下 HTTP 接口。POST 请求发送 `Content-Type: application/json`。
+
+| 请求 | JSON 参数 | 成功时返回 |
+| --- | --- | --- |
+| `GET /api/server/access` | 无 | 当前设置 `{ lan: boolean, requireKey: boolean }` |
+| `POST /api/server/access` | `{ lan: boolean, requireKey?: boolean }`。省略 `requireKey` 时沿用当前值。 | 已生效的设置，格式同上 |
+| `POST /api/server/key` | `{}` | `{ key: string }`。雪花 key 是十进制字符串，请原样传递。 |
+| `POST /api/server/verify` | 首次验证传 `{ key: string }`。同一浏览器恢复验证时传 `{ browserGrant: string }`。 | `{ verified: true, browserGrant: string }`，并设置当前浏览器的持久 Cookie |
+
+前三个接口只接受通过 `127.0.0.1` 进入的请求。生成 key 还要求同时启用共享和校验。权限不足、验证失败或 key 已过期时返回 HTTP 403。默认设置是 `{ lan: false, requireKey: true }`。
+
+内置验证页会在当前站点的浏览器存储中保留 `browserGrant`。Cookie 到期后，再次打开产品页会用它恢复验证。自定义验证页应将这项凭据留在当前浏览器，仅向访客分享临时 key。
+
+产品若已保存用户的共享偏好，可在每次启动后从本机入口恢复。例如，下面的函数接收 `serve()` 的返回值和产品保存的设置。
+
+```js
+async function restoreAccess(server, settings) {
+  const response = await fetch(server.url + '/api/server/access', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(settings),
+  })
+  if (!response.ok) throw new Error('恢复访问设置失败：' + response.status)
+  return response.json()
+}
+```
+
+Server 重启后会清空所有临时 key 和浏览器验证状态。恢复共享偏好后，访客仍需按本次设置完成验证。[用另一台设备打开最小笔记](../examples/notes.md#lan)
+
 ## callOperation() {#call-operation}
 
 从 `@rain-noyau/extension-contract/client` 导入。在产品页面里调用一个已注册的模块操作，两端使用相同的调用方式。
