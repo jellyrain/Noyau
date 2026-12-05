@@ -22,6 +22,37 @@ interface ProductEntry {
 
 [接入页面与业务模块](../guide/product-entry.md)
 
+## 为模块提供后台运行函数
+
+```ts
+interface ModuleRuntime {
+  readonly signal: AbortSignal
+  transaction<T>(run: (use: UseModel) => T | Promise<T>): Promise<T>
+  call(module: string, operation: string, input?: Json): Promise<Json | void>
+}
+
+interface ProductModule {
+  // 其余字段见产品声明
+  background?(runtime: ModuleRuntime): Promise<void>
+}
+```
+
+扩展作者可通过可选的 `background` 声明后台工作。取得资料目录并完成宿主启动后，核心调用它一次。`transaction` 在本模块的模型上执行一次事务，返回提交后的结果。`call` 调用已注册的模块操作，默认输入为 `null`。每次调用都和页面操作共用事务队列，请在事务外发起下一次调用。
+
+关闭时，核心中止 `signal` 并停止受理新的业务调用。后台函数应等待已发起的工作结束，按需用 `transaction` 记录收尾状态，然后结束自己的 Promise。后台函数结束时，运行上下文失效。
+
+产品需要按条件触发任务并跨端查询结果时，可直接注册 Tasks 模块。[安装与接入后台任务](../extensions/tasks/index.md)
+
+### session.startBackground()
+
+```ts
+session.startBackground(): void
+```
+
+直接使用 `@rain-noyau/core` 的宿主通过 `openProduct(product, directory)` 取得会话。在产品可以受理业务操作时，调用 `session.startBackground()` 启动已注册的后台工作。它无参数，返回 `void`，重复调用只启动一次。退出时请等待 `session.close()` 完成。
+
+内置桌面 App 会在主窗口加载产品页后调用此方法，独立 Server 会在开始监听后调用。
+
 ## createCacheCleanup() {#create-cache-cleanup}
 
 从 `@rain-noyau/core` 导入。为产品模块创建一个清理操作，并在创建时指定哪些模型的全部记录都可以从保留的资料重建。

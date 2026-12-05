@@ -60,12 +60,19 @@ export interface ModelSnapshot {
 
 export type Operation = (input: unknown, use: UseModel, snapshot?: ModelSnapshot) => Json | void | Promise<Json | void>;
 
+export interface ModuleRuntime {
+  readonly signal: AbortSignal;
+  transaction<T>(run: (use: UseModel) => T | Promise<T>): Promise<T>;
+  call(module: string, operation: string, input?: Json): Promise<Json | void>;
+}
+
 export interface ProductModule {
   id: string;
   requires?: readonly string[];
   models?: readonly Model[];
   snapshotModels?: readonly string[];
   operations: Readonly<Record<string, Operation>>;
+  background?(runtime: ModuleRuntime): Promise<void>;
 }
 
 export interface ProductEntry {

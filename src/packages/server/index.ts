@@ -76,7 +76,11 @@ export async function serve(product: ProductEntry, directory: string, port = 321
   });
   try {
     const url = await server.listen({ host: '127.0.0.1', port });
-    return { url, close: () => server.close() };
+    session.startBackground();
+    return { url, close() {
+      const draining = session.close();
+      return Promise.all([server.close(), draining]).then(() => {});
+    } };
   } catch (error) {
     await server.close();
     throw error;

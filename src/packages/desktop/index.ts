@@ -51,5 +51,6 @@ export async function runDesktop(product: ProductEntry, directory: string) {
     if (!event.url.startsWith(pageUrl)) event.preventDefault();
   });
   await window.loadURL(pageUrl);
+  session.startBackground();
   return window;
 }
