@@ -4,11 +4,14 @@ import { openDatabase } from './database';
 import { lockDirectory, type DirectoryLock } from './directory-lock';
 import { registerModules, type RegisteredModule, type RegisteredOperation } from './modules';
 import { inside, loadPages } from './pages';
+import { openMigratedData, type MigrationOptions } from './migration';
 
 const { version } = require('../package.json') as { version: string };
 
 export { DataDirectoryInUseError } from './directory-lock';
 export { loadPages } from './pages';
+export { MigrationRecoveryError, type MigrationOptions, type HostMigrationOptions } from './migration';
+export type ProductSession = ReturnType<typeof openProduct>;
 
 export function createCacheCleanup(models: readonly Model[]): Operation {
   const cacheModels = new Set(models);
@@ -32,7 +35,7 @@ async function storageFullError(error: unknown) {
   }
 }
 
-export function openProduct(product: ProductEntry, directory: string) {
+export function openProduct(product: ProductEntry, directory: string, options: MigrationOptions = {}) {
   mkdirSync(directory, { recursive: true });
   const actualDirectory = realpathSync.native(directory);
   const lock = lockDirectory(actualDirectory, () => {
@@ -43,19 +46,24 @@ export function openProduct(product: ProductEntry, directory: string) {
     }
   });
   try {
-    return openSession(product, actualDirectory, lock);
+    return openSession(product, actualDirectory, lock, options);
   } catch (error) {
     lock.close();
     throw error;
   }
 }
 
-function openSession(product: ProductEntry, directory: string, lock: DirectoryLock) {
+function openSession(product: ProductEntry, directory: string, lock: DirectoryLock, options: MigrationOptions) {
   const maxDraftBytes = product.maxDraftBytes ?? 1024 * 1024;
   if (!Number.isSafeInteger(maxDraftBytes) || maxDraftBytes < 1) throw new RangeError('maxDraftBytes 须为正整数');
-  const registry = registerModules(product.modules);
-  const servePage = loadPages(product.page, directory);
-  const database = openDatabase(directory, [...registry.values()], lock);
+  lock.recover();
+  const migration = openMigratedData(product, directory, lock, options, () => {
+    const registry = registerModules(product.modules);
+    const servePage = loadPages(product.page, directory);
+    return { registry, servePage, ...openDatabase(directory, [...registry.values()], lock) };
+  });
+  const database = migration.data;
+  const { registry, servePage } = database;
 
   async function dispatch(request: Request, url: URL): Promise<Response> {
     const { pathname } = url;
@@ -72,6 +80,7 @@ function openSession(product: ProductEntry, directory: string, lock: DirectoryLo
     const operation = module?.operations.get(name);
     if (!module || !operation) return new Response(null, { status: 404 });
     const observation = module.observation;
+    if (migration.awaitingConfirmation && !observation?.operations.has(name)) return rejectedOperation(503, '请先确认升级成功');
     if (request.method === 'GET' && observation?.operations.has(name)) {
       const since = url.searchParams.get('since');
       const signal = AbortSignal.any([request.signal, shutdown.signal]);
@@ -139,7 +148,7 @@ function openSession(product: ProductEntry, directory: string, lock: DirectoryLo
     try {
       return await invoke(module, operation, input, value => {
         return Response.json({ data: value ?? null, version, revision }, { headers: { 'cache-control': 'no-store' } });
-      }, revision === undefined ? 'write' : 'read');
+      }, revision === undefined && !migration.awaitingConfirmation ? 'write' : 'read');
     } catch (error) {
       if (error instanceof NonEmptyDirectory) return rejectedOperation(409, error.message);
       if (error instanceof InvalidDraft) return rejectedOperation(400, error.message);
@@ -167,7 +176,7 @@ function openSession(product: ProductEntry, directory: string, lock: DirectoryLo
     return 'transaction' in operation ? enqueue(work) : track(work());
   }
   function startBackground() {
-    if (started || closed) return;
+    if (started || closed || migration.awaitingConfirmation) return;
     started = true;
     for (const module of product.modules) {
       const run = module.background;
@@ -208,17 +217,23 @@ function openSession(product: ProductEntry, directory: string, lock: DirectoryLo
     return track(servePage(request, pathname));
   }
   let closing: Promise<void> | undefined;
-  function release() {
-    database.close();
-    lock.close();
-  }
-  function close() {
+  function close(reason?: unknown) {
     if (closed) return closing;
     closed = true;
     shutdown.abort();
+    function release() {
+      try {
+        database.close();
+        migration.rollback(reason);
+      } finally { lock.close(); }
+    }
     if (pending.size) closing = Promise.allSettled(pending).then(() => tail).then(release);
     else release();
     return closing;
   }
-  return { handle, maxDraftBytes, startBackground, close };
+  function confirmUpgrade() {
+    if (closed) throw new Error('资料目录已关闭');
+    migration.confirm();
+  }
+  return { handle, maxDraftBytes, startBackground, close, confirmUpgrade, migrationFailure: migration.failure };
 }

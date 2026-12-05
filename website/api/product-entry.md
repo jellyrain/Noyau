@@ -10,6 +10,12 @@ interface ProductEntry {
   verificationPage?: string
   modules: readonly ProductModule[]
   maxDraftBytes?: number
+  migration?: {
+    version: number
+    additionalBytes?: number
+    steps?: Readonly<Record<number, (directory: string) => undefined>>
+    validate(directory: string): undefined
+  }
 }
 ```
 
@@ -19,8 +25,39 @@ interface ProductEntry {
 | `verificationPage` | 可选。独立 Server 在局域网访客通过验证前提供的独立前端构建目录，包含 `index.html` 和验证所用的静态资源。省略时，未验证访客访问产品返回 403。桌面 App 仅使用 `page`。 |
 | `modules` | 要注册的业务模块列表。`system` 是内置模块的保留标识。每个业务模块使用唯一的 `id`，页面用这个标识调用它的操作。 |
 | `maxDraftBytes` | 单次业务模块请求正文的字节数上限，须为正的安全整数。默认值为 1,048,576（1 MiB），超限请求返回 HTTP 413。 |
+| `migration` | 声明目标资料版本、逐版本迁移步骤和目标资料校验函数。省略时使用 v1。 |
 
 [接入页面与业务模块](../guide/product-entry.md)
+
+## 迁移历史资料 {#migration}
+
+`migration.version` 是目标资料版本，须为正的安全整数。空资料目录直接以目标版本初始化。已有资料且尚无版本记录的目录从 v1 开始。
+
+`steps[n](directory)` 把 v`n` 升到 v`n + 1`。核心在执行第一步前核对整条路径，并逐字节读取整份资料和迁移副本以比对摘要。保护范围包括未注册模块的记录、附件、设置、未分类文件及缓存。迁移前会拒绝无法隔离的链接（包括绝对链接、指向目录外的链接）和无法复制的文件。
+
+如果步骤会扩充资料或生成临时文件，用 `additionalBytes` 声明执行整条路径时所需的额外峰值空间，单位为字节，须为非负的安全整数，默认值为 `0`。核心将这项预算加上完整副本的占用量，剩余空间不足时会在第一步前报告失败。
+
+步骤只能改动传入的副本目录。安装完成后，核心将实际资料目录传给 `validate(directory)`。在这里用产品的目标格式读回正文和关联的附件，校验失败时抛出错误。两种回调都同步完成，返回 `undefined`。目标资料通过校验并成功打开后，单独迁移才清理保护点。
+
+### openProduct()
+
+```ts
+function openProduct(product: ProductEntry, directory: string, options?: MigrationOptions): ProductSession
+
+interface MigrationOptions {
+  retryMigration?: boolean
+  upgrading?: boolean
+}
+```
+
+从 `@rain-noyau/core` 导入。参数依次为共享产品入口、资料目录和本次打开的选项。返回的会话提供 `handle()`、`startBackground()` 和 `close()`。
+
+- 迁移失败或中断后，任一端接管时会先恢复起始版本。需要较新版本的程序收到核心导出的 `MigrationRecoveryError`，其 `message` 包含失败原因，`restoredVersion` 是已恢复的版本号。兼容版本可以打开目录，并从 `session.migrationFailure` 读取提示。用户选择重试后，在本次启动传入 `{ retryMigration: true }`。
+- 升级宿主同时需要迁移资料时，传入 `{ upgrading: true }`。会话保留保护点，只放行模块在 `observable` 中声明的读取操作，并以只读事务执行。业务写入、分步提交操作和后台任务在等待确认期间暂停。宿主从原目录读到预期数据、确认整次升级成功后，调用无参数的 `session.confirmUpgrade(): void`，再调用 `session.startBackground()`。确认后若清理中断，下次打开继续使用目标版本并清理残留。程序文件的切换和回退由升级宿主负责。
+
+`session.close(reason?: unknown): void | Promise<void>` 停止受理操作并释放资料目录。有在途操作时，返回的 Promise 会等它们收尾。请使用 `await session.close()` 等待关闭完成。随升级迁移还在等待确认时，正常关闭会恢复起始资料，并将传入的 `reason` 记录为失败原因。如果进程强退，下一端接管时继续恢复。
+
+[用 v1 笔记验证迁移和恢复](../guide/migration.md)
 
 ## 声明可订阅的读取操作
 

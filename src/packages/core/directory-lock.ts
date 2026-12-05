@@ -52,6 +52,7 @@ export function lockDirectory(directory: string, checkReplacement: () => void) {
     lock.exec('DELETE FROM replacement');
   }
   return {
+    journal: lock,
     beginReplacement,
     markReady: () => lock.exec('UPDATE replacement SET ready = 1 WHERE id = 1'),
     recover,

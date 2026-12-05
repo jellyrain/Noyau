@@ -87,6 +87,7 @@ export default defineConfig({
             { text: '简介', link: '/guide/introduction' },
             { text: '快速上手', link: '/guide/quick-start' },
             { text: '接入产品', link: '/guide/product-entry' },
+            { text: '迁移历史资料', link: '/guide/migration' },
             { text: '配置局域网访问', link: '/guide/lan-access' },
           ],
         },
