@@ -18,6 +18,7 @@ export default defineConfig({
         { text: 'Transfer · 导入与导出', link: '/extensions/transfer/' },
         { text: 'Tasks · 后台任务', link: '/extensions/tasks/' },
         { text: 'Theme · 主题选择', link: '/extensions/theme/' },
+        { text: 'Push · 推送渠道', link: '/extensions/push/' },
       ] },
       { text: '示例', link: '/examples/notes', activeMatch: '^/examples/' },
     ],
@@ -57,6 +58,13 @@ export default defineConfig({
           { text: '安装与接入', link: '/extensions/theme/' },
           { text: '方法与模块操作', link: '/extensions/theme/api' },
           { text: 'HTTP 端点', link: '/extensions/theme/http' },
+        ] },
+      ],
+      '/extensions/push/': [
+        { text: 'Push', items: [
+          { text: '安装与接入', link: '/extensions/push/' },
+          { text: '渠道与调用方法', link: '/extensions/push/api' },
+          { text: 'HTTP 端点', link: '/extensions/push/http' },
         ] },
       ],
       '/examples/': [
