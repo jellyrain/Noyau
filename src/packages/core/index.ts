@@ -89,20 +89,54 @@ function openSession(product: ProductEntry, directory: string, lock: DirectoryLo
   }
 
   let closed = false;
-  const pending = new Set<Promise<Response>>();
+  let started = false;
+  const shutdown = new AbortController();
+  const pending = new Set<Promise<unknown>>();
   let tail = Promise.resolve();
+  function track<T>(result: Promise<T>) {
+    pending.add(result);
+    return result.finally(() => { pending.delete(result); });
+  }
+  function enqueue<T>(work: () => Promise<T>) {
+    const result = tail.then(work);
+    tail = result.then(() => {}, () => {});
+    return track(result);
+  }
+  function startBackground() {
+    if (started || closed) return;
+    started = true;
+    for (const module of product.modules) {
+      const run = module.background;
+      if (!run) continue;
+      const owner = registry.get(module.id)!;
+      let active = true;
+      void track(Promise.resolve().then(async () => {
+        if (closed) return;
+        await run({
+          signal: shutdown.signal,
+          async transaction(action) {
+            if (!active) throw new Error('模块后台运行已结束');
+            return enqueue(() => database.transaction(owner, action));
+          },
+          async call(id, name, input = null) {
+            if (!active || closed) throw new Error('资料目录已停止受理操作');
+            const target = registry.get(id);
+            const operation = target?.operations.get(name);
+            if (!target || !operation) throw new Error('未注册的模块操作：' + id + '/' + name);
+            const draft = structuredClone(input);
+            return enqueue(() => database.transaction(target, (use, snapshot) => operation(draft, use, snapshot)));
+          },
+        });
+      }).catch(error => console.error(module.id + ' 后台运行失败', error)).finally(() => { active = false; }));
+    }
+  }
   function handle(request: Request): Promise<Response> {
     if (closed) return Promise.resolve(rejectedOperation(503, '资料目录已停止受理操作'));
     const { pathname } = new URL(request.url);
-    let result: Promise<Response>;
     if (pathname === '/api' || pathname.startsWith('/api/')) {
-      result = tail.then(() => dispatch(request, pathname));
-      tail = result.then(() => {}, () => {});
-    } else {
-      result = servePage(request, pathname);
+      return enqueue(() => dispatch(request, pathname));
     }
-    pending.add(result);
-    return result.finally(() => { pending.delete(result); });
+    return track(servePage(request, pathname));
   }
   let closing: Promise<void> | undefined;
   function release() {
@@ -112,9 +146,10 @@ function openSession(product: ProductEntry, directory: string, lock: DirectoryLo
   function close() {
     if (closed) return closing;
     closed = true;
-    if (pending.size) closing = Promise.allSettled(pending).then(release);
+    shutdown.abort();
+    if (pending.size) closing = Promise.allSettled(pending).then(() => tail).then(release);
     else release();
     return closing;
   }
-  return { handle, maxDraftBytes, close };
+  return { handle, maxDraftBytes, startBackground, close };
 }

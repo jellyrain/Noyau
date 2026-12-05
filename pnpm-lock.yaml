@@ -98,6 +98,12 @@ importers:
         specifier: 5.12.8
         version: 5.12.8
 
+  src/packages/tasks:
+    dependencies:
+      '@rain-noyau/extension-contract':
+        specifier: workspace:0.1.0
+        version: link:../extension-contract
+
   src/packages/transfer:
     dependencies:
       '@rain-noyau/extension-contract':

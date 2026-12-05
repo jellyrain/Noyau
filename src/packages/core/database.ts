@@ -47,7 +47,7 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
     return openStorage(directory, modules);
   }
   let live: ReturnType<typeof openStorage> | undefined = reopen();
-  async function transaction<Result>(module: RegisteredModule, run: (use: UseModel, snapshot: ModelSnapshot) => Promise<Result>) {
+  async function transaction<Result>(module: RegisteredModule, run: (use: UseModel, snapshot: ModelSnapshot) => Result | Promise<Result>) {
     const original = live ??= reopen();
     let current = original;
     let active = true;
