@@ -1,0 +1,41 @@
+# 渠道配置与回执
+
+## createOneBotChannel()
+
+```ts
+import type { PushChannel } from '@rain-noyau/push'
+
+interface OneBotOptions {
+  baseUrl: string
+  token?: string
+  timeoutMs?: number
+}
+
+function createOneBotChannel(options: OneBotOptions): PushChannel
+```
+
+返回渠道标识为 `qq-onebot` 的实现，传入 `createPushModule([channel])` 即可注册。
+
+| 参数 | 说明 |
+| --- | --- |
+| `baseUrl` | HTTP 或 HTTPS 服务地址，可含反向代理路径前缀，如 `https://bot.example.org/onebot`。缺少有效地址时，可用性检查返回原因。 |
+| `token` | 服务启用鉴权时填写。实现包通过 `Authorization: Bearer …` 发送。 |
+| `timeoutMs` | 等待完整回执的毫秒数，默认 10000。支持 1 至 2147483647 的整数，超出范围抛出 `RangeError`。 |
+
+## sendPush() 的目标与结果
+
+消息使用纯文本。每次发送选一种目标，编号可用正安全整数或正十进制整数字符串。
+
+| `target` | POST 动作 | JSON 目标字段 |
+| --- | --- | --- |
+| `{ user_id: '123456789' }` | `send_private_msg` | `user_id` |
+| `{ group_id: '987654321' }` | `send_group_msg` | `group_id` |
+
+| `record.result.status` | 判断依据 | 可核对的值 |
+| --- | --- | --- |
+| `accepted` | HTTP 200，OneBot 返回 `status: "ok"`、`retcode: 0` 和有效的 `data.message_id` | `receipt` 为消息编号的字符串。实际到达情况在目标会话中核对。 |
+| `failed` | 鉴权拒绝、服务明确报告失败，或目标无效 | `reason` 说明拒绝原因或返回码。 |
+| `unconfirmed` | 异步受理、缺编号、回执不完整、请求发出后超时或断线 | `reason` 说明结果待确认。 |
+| `unavailable` | 当前端的服务地址或 token 格式无效 | `reason` 说明需要的配置。 |
+
+用 `listPushRecords()` 可在接管同一资料目录后读取记录。渠道每次只发送一次，接管与查询都不会触发补发。[推送调用方法](../push/api.md) · [OneBot v11 HTTP 协议](https://github.com/botuniverse/onebot-11/blob/master/communication/http.md) · [OneBot 公开 API](https://github.com/botuniverse/onebot-11/blob/master/api/public.md)

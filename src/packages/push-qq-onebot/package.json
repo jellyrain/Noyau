@@ -1,0 +1,20 @@
+{
+  "name": "@rain-noyau/push-qq-onebot",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jellyrain/Noyau.git",
+    "directory": "src/packages/push-qq-onebot"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": "./dist/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": ["dist"],
+  "dependencies": {
+    "@rain-noyau/push": "workspace:0.1.0"
+  }
+}

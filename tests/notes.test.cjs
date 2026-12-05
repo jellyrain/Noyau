@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { execFile, spawn } = require('node:child_process');
 const { once } = require('node:events');
+const { createServer } = require('node:http');
 const { copyFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { createRequire } = require('node:module');
@@ -56,8 +57,8 @@ function checkFrameworkVersions(runtime, t) {
   return expected;
 }
 
-async function startServer(directory, ui) {
-  const child = spawn(process.execPath, [path.join(examples, 'server'), directory, '0', '--ui=' + ui], {
+async function startServer(directory, ui, extraArgs = []) {
+  const child = spawn(process.execPath, [path.join(examples, 'server'), directory, '0', '--ui=' + ui, ...extraArgs], {
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   const exited = once(child, 'exit');
@@ -77,8 +78,8 @@ async function startServer(directory, ui) {
   }
 }
 
-async function openServerPage(browser, directory, ui) {
-  const server = await startServer(directory, ui);
+async function openServerPage(browser, directory, ui, extraArgs) {
+  const server = await startServer(directory, ui, extraArgs);
   try {
     const page = await browser.newPage();
     await page.goto(server.url);
@@ -89,9 +90,9 @@ async function openServerPage(browser, directory, ui) {
   }
 }
 
-async function openDesktopPage(directory, ui) {
+async function openDesktopPage(directory, ui, extraArgs = []) {
   const app = await electron.launch({
-    args: [path.join(examples, 'desktop'), '--data-dir=' + directory, '--ui=' + ui],
+    args: [path.join(examples, 'desktop'), '--data-dir=' + directory, '--ui=' + ui, ...extraArgs],
     executablePath: electronExecutable,
   });
   try {
@@ -112,6 +113,79 @@ async function save(page, title, body) {
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await page.getByText('已保存', { exact: true }).waitFor();
 }
+
+test('两端导出后向好友和群发送提醒，换端读回回执和失败原因', { timeout: 90000 }, async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'noyau-onebot-handoff-'));
+  const directory = path.join(root, 'notes');
+  const requests = [];
+  let reject = false;
+  const service = createServer(async (req, res) => {
+    let body = '';
+    req.setEncoding('utf8');
+    for await (const chunk of req) body += chunk;
+    requests.push([req.url, JSON.parse(body)]);
+    if (!reject) res.end(JSON.stringify({ status: 'ok', retcode: 0, data: { message_id: requests.length } }));
+    else if (req.url === '/send_private_msg') res.writeHead(403).end();
+    else req.socket.destroy();
+  });
+  let editor, browser;
+  t.after(async () => {
+    await editor?.close();
+    await browser?.close();
+    await new Promise(resolve => service.close(resolve));
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  });
+  await new Promise(resolve => service.listen(0, '127.0.0.1', resolve));
+  const config = path.join(root, 'onebot.json');
+  await writeFile(config, JSON.stringify({ baseUrl: 'http://127.0.0.1:' + service.address().port, user_id: 123, group_id: 456 }));
+  const args = ['--onebot-config=' + config];
+  const exportNotes = page => page.getByRole('button', { name: '导出到文件' }).click();
+  const accepted = (page, id) => page.getByText(new RegExp('渠道已接受.*message_id=' + id + '$')).waitFor();
+  editor = await openDesktopPage(directory, 'vue', args);
+  await save(editor.page, 'OneBot 验收', '用于核对导出');
+  await exportNotes(editor.page);
+  await editor.page.getByText('所选导出标记需要口令').waitFor();
+  assert.deepEqual(requests, []);
+  await editor.page.getByLabel('设置', { exact: true }).uncheck();
+  await exportNotes(editor.page);
+  await accepted(editor.page, 2);
+  assert.match(await readFile(directory + '.noyau-export.jsonl', 'utf8'), /OneBot 验收/);
+  await editor.close();
+  editor = undefined;
+
+  browser = await chromium.launch({ channel: 'chrome' });
+  editor = await openServerPage(browser, directory, 'react', args);
+  await accepted(editor.page, 1);
+  await accepted(editor.page, 2);
+  assert.equal(requests.length, 2);
+  await editor.page.getByLabel('设置', { exact: true }).uncheck();
+  await exportNotes(editor.page);
+  await accepted(editor.page, 4);
+  assert.deepEqual(requests.map(([url, body]) => [url, body.user_id ?? body.group_id]), [
+    ['/send_private_msg', 123], ['/send_group_msg', 456], ['/send_private_msg', 123], ['/send_group_msg', 456],
+  ]);
+  const messages = requests.map(([, body]) => body.message);
+  assert.equal(new Set(messages).size, 4);
+  assert.match(messages[0], /桌面 App.*导出/);
+  assert.match(messages[2], /独立 Server.*导出/);
+  for (const id of [3, 4]) {
+    const line = editor.page.getByRole('listitem').filter({ hasText: messages[id - 1] });
+    assert.match(await line.innerText({ timeout: 2000 }), new RegExp('message_id=' + id + '$'));
+  }
+  reject = true;
+  await exportNotes(editor.page);
+  await editor.page.getByText(/发送失败.*403/).waitFor();
+  await editor.page.getByText(/结果待确认.*OneBot/).waitFor();
+  await editor.page.getByText('已导出 1 条记录', { exact: true }).waitFor();
+  await editor.close();
+  editor = undefined;
+
+  editor = await openDesktopPage(directory, 'vue', args);
+  await editor.page.getByText(/发送失败.*403/).waitFor();
+  await editor.page.getByText(/结果待确认.*OneBot/).waitFor();
+  for (const id of [1, 2, 3, 4]) await accepted(editor.page, id);
+  assert.equal(requests.length, 6);
+});
 
 test('主题选择在成功回执后确认，强退换端和新开、重连的产品页沿用已保存的样式', { timeout: 60000 }, async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'noyau-theme-handoff-'));

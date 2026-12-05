@@ -12,6 +12,12 @@
       "path": "../../packages/extension-contract"
     },
     {
+      "path": "../../packages/push"
+    },
+    {
+      "path": "../../packages/push-qq-onebot"
+    },
+    {
       "path": "../../packages/theme"
     },
     {

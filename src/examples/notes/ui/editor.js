@@ -1,12 +1,13 @@
 import { callOperation, OperationError } from '@rain-noyau/extension-contract/client';
 import { objectRef } from '@rain-noyau/extension-contract';
 import { confirmAction } from './confirm.js';
+import { readReminders, sendExportReminders } from './onebot.js';
 
 const pageSize = 20;
 export const localServer = location.protocol === 'http:' && location.hostname === '127.0.0.1';
 const blank = { title: '', body: '', attachments: [] };
 let state = { ...blank, selected: null, notes: [], more: false, version: '', ready: false, busy: false, canSave: false, needsCheck: null, status: '正在读取…',
-  choices: [], exportTags: [], transferStatus: '' };
+  choices: [], exportTags: [], transferStatus: '', reminderTargets: [], reminders: [], reminderStatus: '' };
 let original = blank;
 let revision = 0;
 const submissions = [];
@@ -68,7 +69,14 @@ export async function load() {
   }
   try {
     const { data: { choices, defaultTags, fileName } } = await callOperation('transfer', 'choices');
-    update({ choices, fileName, exportTags: defaultTags });
+    let reminderTargets = [];
+    try {
+      ({ data: reminderTargets } = await callOperation('delivery', 'reminderTargets'));
+    } catch (error) {
+      if (error.status !== 404) update({ reminderStatus: '无法读取提醒目标，请重新打开页面核对' });
+    }
+    if (reminderTargets.length) await refreshReminders();
+    update({ choices, fileName, exportTags: defaultTags, reminderTargets });
   } catch (error) {
     if (error.status !== 404) update({ transferStatus: '无法读取导出选项' });
   }
@@ -98,6 +106,14 @@ export function toggleExportTag(tag, checked) {
   update({ exportTags: checked ? [...state.exportTags, tag] : state.exportTags.filter(value => value !== tag) });
 }
 
+async function refreshReminders() {
+  try {
+    update({ reminders: await readReminders() });
+  } catch {
+    update({ reminderStatus: '无法读取提醒记录，请重新打开页面核对' });
+  }
+}
+
 export async function transfer(operation, passwordInput) {
   if (!state.ready || state.busy || state.needsCheck) return;
   const importing = operation === 'import';
@@ -105,7 +121,7 @@ export async function transfer(operation, passwordInput) {
   const options = {};
   if (passwordInput.value) options.passphrase = passwordInput.value;
   passwordInput.value = '';
-  update({ busy: true, ready: !importing, transferStatus: importing ? '正在导入…' : '正在导出…' });
+  update({ busy: true, ready: !importing, transferStatus: importing ? '正在导入…' : '正在导出…', reminderStatus: '' });
   try {
     if (!importing) options.tags = state.exportTags;
     let result;
@@ -121,7 +137,13 @@ export async function transfer(operation, passwordInput) {
     }
     const count = result.data;
     update({ transferStatus: (importing ? '已导入 ' : '已导出 ') + count + ' 条记录' });
-    if (importing) await refreshNotes();
+    if (importing) {
+      await refreshNotes();
+      if (state.reminderTargets.length) await refreshReminders();
+    } else if (state.reminderTargets.length) {
+      const sent = await sendExportReminders(state.reminderTargets, count);
+      update({ reminders: [...sent, ...state.reminders] });
+    }
   } catch (error) {
     update({ transferStatus: error.message });
   } finally {
