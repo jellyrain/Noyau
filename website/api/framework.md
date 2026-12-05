@@ -11,6 +11,7 @@ aside: false
 | 开发任务 | 接口 |
 | --- | --- |
 | 声明页面与业务模块 | [ProductEntry](./product-entry.md#product-entry) |
+| 迁移历史资料、恢复与重试 | [迁移声明与 openProduct()](./product-entry.md#migration) |
 | 在页面调用操作 | [callOperation()](./client.md#call-operation) |
 | 管理独立 Server 的访问设置 | [system 模块操作](./system-access.md) |
 | 启动桌面 App 或独立 Server | [runDesktop()](./desktop.md#run-desktop) · [serve()](./server.md#serve) |
