@@ -2,6 +2,7 @@ const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const { defineModel } = require('../../src/packages/extension-contract');
 const { createTasksModule } = require('../../src/packages/tasks');
+const { openTaskHost } = require('./task-host.cjs');
 
 async function main() {
   const [directory, page, phase] = process.argv.slice(-3);
@@ -23,19 +24,7 @@ async function main() {
       },
     }]),
   ] };
-  let read, close;
-  const request = { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'null' };
-  if (process.versions.electron) {
-    const { app } = require('electron');
-    const window = await require('../../src/packages/desktop').runDesktop(product, directory);
-    read = id => window.webContents.executeJavaScript(
-      `fetch('/api/modules/${id}/list', ${JSON.stringify(request)}).then(r => r.json()).then(r => r.data)`);
-    close = () => app.quit();
-  } else {
-    const server = await require('../../src/packages/server').serve(product, directory, 0);
-    read = async id => (await (await fetch(server.url + '/api/modules/' + id + '/list', request)).json()).data;
-    close = server.close;
-  }
+  const { read, close } = await openTaskHost(product, directory);
   try {
     const submit = await ready.promise;
     if (phase === '持有端') {

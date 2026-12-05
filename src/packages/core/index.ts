@@ -23,6 +23,15 @@ function rejectedOperation(status: number, message: string) {
   return new Response(message, { status, headers: { [operationOutcomeHeader]: 'rejected' } });
 }
 
+async function storageFullError(error: unknown) {
+  if (error instanceof Error && 'errcode' in error && error.errcode === 13 /* SQLITE_FULL */) {
+    const { OperationError } = await import('@rain-noyau/extension-contract/client');
+    const failure = new OperationError(507, '资料目录空间不足', true);
+    failure.cause = error;
+    return failure;
+  }
+}
+
 export function openProduct(product: ProductEntry, directory: string) {
   mkdirSync(directory, { recursive: true });
   const actualDirectory = realpathSync.native(directory);
@@ -81,9 +90,8 @@ function openSession(product: ProductEntry, directory: string, lock: DirectoryLo
     } catch (error) {
       if (error instanceof NonEmptyDirectory) return rejectedOperation(409, error.message);
       if (error instanceof InvalidDraft) return rejectedOperation(400, error.message);
-      if (error instanceof Error && 'errcode' in error && error.errcode === 13 /* SQLITE_FULL */) {
-        return rejectedOperation(507, '资料目录空间不足');
-      }
+      const failure = await storageFullError(error);
+      if (failure) return rejectedOperation(failure.status, failure.message);
       throw error;
     }
   }
@@ -124,7 +132,11 @@ function openSession(product: ProductEntry, directory: string, lock: DirectoryLo
             const operation = target?.operations.get(name);
             if (!target || !operation) throw new Error('未注册的模块操作：' + id + '/' + name);
             const draft = structuredClone(input);
-            return enqueue(() => database.transaction(target, (use, snapshot) => operation(draft, use, snapshot)));
+            try {
+              return await enqueue(() => database.transaction(target, (use, snapshot) => operation(draft, use, snapshot)));
+            } catch (error) {
+              throw (await storageFullError(error)) ?? error;
+            }
           },
         });
       }).catch(error => console.error(module.id + ' 后台运行失败', error)).finally(() => { active = false; }));
