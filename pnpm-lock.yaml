@@ -53,6 +53,12 @@ importers:
       '@rain-noyau/extension-contract':
         specifier: workspace:0.1.0
         version: link:../../packages/extension-contract
+      '@rain-noyau/push':
+        specifier: workspace:0.1.0
+        version: link:../../packages/push
+      '@rain-noyau/push-qq-onebot':
+        specifier: workspace:0.1.0
+        version: link:../../packages/push-qq-onebot
       '@rain-noyau/theme':
         specifier: workspace:0.1.0
         version: link:../../packages/theme
@@ -94,6 +100,12 @@ importers:
       '@rain-noyau/extension-contract':
         specifier: workspace:0.1.0
         version: link:../extension-contract
+
+  src/packages/push-qq-onebot:
+    dependencies:
+      '@rain-noyau/push':
+        specifier: workspace:0.1.0
+        version: link:../push
 
   src/packages/server:
     dependencies:

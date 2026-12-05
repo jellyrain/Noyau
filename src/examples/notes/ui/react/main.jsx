@@ -53,6 +53,11 @@ function Editor() {
         <button onClick={() => transfer('import', passwordInput.current)}>从文件导入</button>
       </fieldset>}
       {state.transferStatus && <p role="status">{state.transferStatus}</p>}
+      {(state.reminderTargets.length > 0 || state.reminderStatus) && <section aria-label="QQ 导出提醒">
+        <h2>QQ 导出提醒</h2>
+        {state.reminderStatus && <p role="status">{state.reminderStatus}</p>}
+        <ul>{state.reminders.map(record => <li key={record.id}>{record.text}</li>)}</ul>
+      </section>}
     </main>
   );
 }

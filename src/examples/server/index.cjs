@@ -2,9 +2,11 @@ const { parseArgs } = require('node:util');
 const { defaultDirectory, createNotesProduct } = require('@noyau-example/notes');
 const { serve } = require('@rain-noyau/server');
 
-const { positionals, values } = parseArgs({ allowPositionals: true, options: { ui: { type: 'string' } } });
+const { positionals, values } = parseArgs({
+  allowPositionals: true, options: { ui: { type: 'string' }, 'onebot-config': { type: 'string' } },
+});
 const [directory = defaultDirectory, port = '3210'] = positionals;
-serve(createNotesProduct(values.ui, directory), directory, Number(port)).then(server => {
+serve(createNotesProduct(values.ui, directory, values['onebot-config']), directory, Number(port)).then(server => {
   let closing;
   const stop = () => { closing ??= server.close(); };
   process.on('SIGINT', stop);

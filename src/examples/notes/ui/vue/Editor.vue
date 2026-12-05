@@ -59,5 +59,10 @@ onUnmounted(unsubscribe);
       <button @click="transfer('import', passwordInput)">从文件导入</button>
     </fieldset>
     <p v-if="state.transferStatus" role="status">{{ state.transferStatus }}</p>
+    <section v-if="state.reminderTargets.length || state.reminderStatus" aria-label="QQ 导出提醒">
+      <h2>QQ 导出提醒</h2>
+      <p v-if="state.reminderStatus" role="status">{{ state.reminderStatus }}</p>
+      <ul><li v-for="record in state.reminders" :key="record.id">{{ record.text }}</li></ul>
+    </section>
   </main>
 </template>

@@ -78,6 +78,10 @@ pnpm --filter @noyau-example/desktop exec electron . --data-dir="$PWD/notes-targ
 
 也可以用 `pnpm serve ./notes-target 3211` 打开空目录，从本机产品页执行同样的导入。每次复验使用一个新的目标目录。手动导出可以直接运行，无需配置调度或推送。[Transfer 方法与模块操作](../extensions/transfer/api.md)
 
+## 导出完成后提醒 QQ 好友和群
+
+如果你已有 OneBot v11 HTTP 服务，可用 `--onebot-config` 启用示例的 QQ 导出提醒。两端各导出一次，可以拿到四个消息编号，在好友和群会话中按运行端与时间逐条核对。[配置服务并核对提醒](../extensions/push-qq-onebot/index.md#verify)
+
 ## 切换主题 {#theme}
 
 在笔记工具栏打开「外观」，选中「护眼」。看到「主题选择已保存」后，编辑区、工具栏和外观弹窗都应使用护眼配色。同时打开的其他笔记页会自行切换。停止 Server 并用桌面 App 打开同一资料目录，页面应沿用「护眼」。[在自己的产品中接入主题](../extensions/theme/index.md)

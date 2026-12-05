@@ -5,6 +5,8 @@
   "main": "dist/index.js",
   "dependencies": {
     "@rain-noyau/extension-contract": "workspace:0.1.0",
+    "@rain-noyau/push": "workspace:0.1.0",
+    "@rain-noyau/push-qq-onebot": "workspace:0.1.0",
     "@rain-noyau/theme": "workspace:0.1.0",
     "@rain-noyau/transfer": "workspace:0.1.0"
   }
