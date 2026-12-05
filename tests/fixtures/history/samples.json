@@ -1,0 +1,17 @@
+[
+  {
+    "revision": "446f44cd9bf4140550363182f00128495e05dd29",
+    "directory": "format-1/data",
+    "exports": [{ "path": "format-1/notes.jsonl" }],
+    "note": { "title": "第一份交接笔记", "body": "格式一写出的正文。\n桌面和 Server 应读到同一行末。" }
+  },
+  {
+    "revision": "ca3bf2658c20b91f600095e0aea50be7b92535b7",
+    "directory": "v0.4.0/data",
+    "exports": [
+      { "path": "v0.4.0/notes.jsonl" },
+      { "path": "v0.4.0/notes.gcm", "passphrase": "历史样本口令" }
+    ],
+    "note": { "title": "第四版交接笔记", "body": "保留换行和表情。\n第二行 🌱" }
+  }
+]
