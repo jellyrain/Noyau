@@ -7,7 +7,7 @@
 沿用快速上手的 `server.cjs` 和 `desktop.cjs`。在产品根目录安装与宿主版本一致的主题包，再安装用于构建示例页面的 Vite。[快速上手](../../guide/quick-start.md)
 
 ```sh
-pnpm add --save-exact @rain-noyau/theme@0.1.0
+pnpm add --save-exact @rain-noyau/theme@0.5.0
 pnpm add -D vite
 ```
 

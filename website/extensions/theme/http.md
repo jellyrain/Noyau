@@ -4,8 +4,8 @@
 
 | 请求 | 参数 | 成功响应 |
 | --- | --- | --- |
-| `POST /api/modules/theme/current` | JSON 正文 `null` | `{ "data": "light", "version": "0.1.0" }` |
-| `POST /api/modules/theme/select` | 已注册标识的 JSON 字符串，如 `"dark"` | `{ "data": "dark", "version": "0.1.0" }` |
+| `POST /api/modules/theme/current` | JSON 正文 `null` | `{ "data": "light", "version": "0.5.0" }` |
+| `POST /api/modules/theme/select` | 已注册标识的 JSON 字符串，如 `"dark"` | `{ "data": "dark", "version": "0.5.0" }` |
 | `GET /api/modules/theme/current` | 可选查询参数 `since` | 当前标识、框架版本和订阅用的 `revision`，或 HTTP 204 |
 
 POST 请求使用 `Content-Type: application/json`。选择未注册的标识返回 HTTP 400，保留已有选择。成功回执确认本次选择已保存。

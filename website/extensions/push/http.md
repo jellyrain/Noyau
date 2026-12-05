@@ -11,7 +11,7 @@
 
 ```json
 {
-  "version": "0.1.0",
+  "version": "0.5.0",
   "data": {
     "id": "push:delivery/44d89cb3-e57f-43a7-87a6-0d1b1cc18a32",
     "channel": "inbox",

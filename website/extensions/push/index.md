@@ -7,7 +7,7 @@
 沿用快速上手的 `desktop.cjs` 和 `server.cjs`。在产品根目录安装与宿主版本一致的推送规范包，并创建示例收件箱。[快速上手](../../guide/quick-start.md)
 
 ```sh
-pnpm add --save-exact @rain-noyau/push@0.1.0
+pnpm add --save-exact @rain-noyau/push@0.5.0
 pnpm add -D vite
 mkdir inbox
 ```
