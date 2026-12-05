@@ -22,11 +22,61 @@ interface ProductEntry {
 
 [接入页面与业务模块](../guide/product-entry.md)
 
-## 声明可订阅的读取操作
+## ProductModule {#product-module}
+
+从 `@rain-noyau/extension-contract` 导入。每个模块声明自己的模型和可调用操作，将它加入 `ProductEntry.modules` 后生效。
+
+```ts
+interface ProductModule {
+  id: string
+  requires?: readonly string[]
+  models?: readonly Model[]
+  operations: Readonly<Record<string, Operation>>
+  actions?: Readonly<Record<string, ModuleAction>>
+  observable?: readonly string[]
+  background?(runtime: ModuleRuntime): Promise<void>
+  snapshotModels?: readonly string[]
+}
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `id` | 产品内唯一的模块标识，例如 `notes` 或 `@example/notes`。使用小写字母、数字、点、下划线和连字符，各名称部分以字母或数字开头。`system` 保留给内置模块。 |
+| `requires` | 当前模块依赖的模块标识。启动时检查这些模块是否已注册。 |
+| `models` | 当前模块可读写的模型，省略时为空。参阅[模型与集合](./models.md)。 |
+| `operations` | 操作名到处理函数的映射。每次调用作为一个事务执行，没有普通操作时传 `{}`。 |
+| `actions` | 需要[分步提交](#module-actions)的操作。与 `operations` 共用操作名。 |
+| `observable` | 可供页面[订阅](#observable-operations)的读取操作名。 |
+| `background` | 宿主就绪后启动的[后台运行函数](#module-background)。 |
+| `snapshotModels` | 需要通过[快照接口](#snapshot-models)访问的模型标识，用于跨模块导入导出等场景。 |
+
+首次编写业务模块时，通常只需 `id`、`models` 和 `operations`。操作名以字母或数字开头，后续可用字母、数字、点、下划线和连字符。
+
+## Operation {#operation}
+
+```ts
+type Operation = (
+  input: unknown,
+  use: UseModel,
+  snapshot?: ModelSnapshot,
+) => Json | void | Promise<Json | void>
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `input` | 调用方传入的 JSON 值。使用客户端且省略输入时为 `null`，操作应自行校验业务字段。 |
+| `use` | 通过 `use(model)` 取得本模块的[集合](./models.md#use-model)。 |
+| `snapshot` | 已声明快照模型时使用的[快照接口](#snapshot-models)。普通业务读写使用 `use` 即可。 |
+
+返回值作为成功响应的 `data`；无返回值时为 `null`。调用期间的所有模型修改一起提交，成功回执在提交后返回。抛出错误会回滚本次修改；抛出 `InvalidDraft` 时向调用方返回 HTTP 400 和错误消息。
+
+不要将 `use` 或取得的集合保存到操作之外，当前事务结束后它们会失效。需要等待外部服务并分别记录等待前后的状态时，使用下面的 `actions`。
+
+## 声明可订阅的读取操作 {#observable-operations}
 
 `ProductModule.observable?: readonly string[]` 列出本模块可供页面订阅的操作名。每个名称须已在 `operations` 中注册。选择只读取本模块已保存模型的操作，核心会用 `null` 调用它。模型写入提交或整份替换后，正在等待的订阅可以取得当前结果。[订阅 HTTP 请求](./http/modules.md#observe)
 
-## 在一次调用中分步提交
+## 在一次调用中分步提交 {#module-actions}
 
 需要访问外部服务，并在访问前后分别保存资料时，可以把方法注册到 `ProductModule.actions`。
 
@@ -39,18 +89,13 @@ type ModuleAction = (input: unknown, context: ActionContext) => Json | void | Pr
 
 每次 `await context.transaction(use => …)` 单独提交一次，之后可在事务外等待外部回执。核心等本次操作发起的事务全部成功后才返回成功回执。如果后续步骤或事务失败，先前已提交的数据仍可查询。关闭资料目录时，核心中止 `signal` 并等待在途调用收尾。操作结束后，上下文失效。推送模块用这项能力先保存待确认记录，再将渠道的回执写回同一条记录。[推送渠道与调用方法](../extensions/push/api.md)
 
-## 为模块提供后台运行函数
+## 为模块提供后台运行函数 {#module-background}
 
 ```ts
 interface ModuleRuntime {
   readonly signal: AbortSignal
   transaction<T>(run: (use: UseModel) => T | Promise<T>): Promise<T>
   call(module: string, operation: string, input?: Json): Promise<Json | void>
-}
-
-interface ProductModule {
-  // 其余字段见产品声明
-  background?(runtime: ModuleRuntime): Promise<void>
 }
 ```
 

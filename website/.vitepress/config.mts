@@ -15,6 +15,7 @@ export default defineConfig({
       { text: '指南', link: '/guide/introduction', activeMatch: '^/guide/' },
       { text: '核心 API', link: '/api/framework', activeMatch: '^/api/' },
       { text: '扩展包', activeMatch: '^/extensions/', items: [
+        { text: '按用途选择扩展包', link: '/extensions/' },
         { text: 'Transfer · 导入与导出', link: '/extensions/transfer/' },
         { text: 'Tasks · 后台任务', link: '/extensions/tasks/' },
         { text: 'Theme · 主题选择', link: '/extensions/theme/' },
@@ -27,6 +28,7 @@ export default defineConfig({
         { text: '核心 API', items: [
           { text: '总览', link: '/api/framework' },
           { text: '产品声明', link: '/api/product-entry' },
+          { text: '模型与集合', link: '/api/models' },
         ] },
         { text: '方法', items: [
           { text: '前端模块调用', link: '/api/client' },
@@ -39,7 +41,17 @@ export default defineConfig({
           { text: '局域网访问', link: '/api/http/server-access' },
         ] },
       ],
+      '/extensions/': [
+        { text: '扩展包', items: [{ text: '按用途选择', link: '/extensions/' }] },
+        { text: '安装与接入', items: [
+          { text: 'Transfer · 导入与导出', link: '/extensions/transfer/' },
+          { text: 'Tasks · 后台任务', link: '/extensions/tasks/' },
+          { text: 'Theme · 主题选择', link: '/extensions/theme/' },
+          { text: 'Push · 推送渠道', link: '/extensions/push/' },
+        ] },
+      ],
       '/extensions/transfer/': [
+        { text: '扩展包总览', link: '/extensions/' },
         { text: 'Transfer', items: [
           { text: '安装与接入', link: '/extensions/transfer/' },
           { text: '方法与模块操作', link: '/extensions/transfer/api' },
@@ -47,6 +59,7 @@ export default defineConfig({
         ] },
       ],
       '/extensions/tasks/': [
+        { text: '扩展包总览', link: '/extensions/' },
         { text: 'Tasks', items: [
           { text: '安装与接入', link: '/extensions/tasks/' },
           { text: '方法与模块操作', link: '/extensions/tasks/api' },
@@ -54,6 +67,7 @@ export default defineConfig({
         ] },
       ],
       '/extensions/theme/': [
+        { text: '扩展包总览', link: '/extensions/' },
         { text: 'Theme', items: [
           { text: '安装与接入', link: '/extensions/theme/' },
           { text: '方法与模块操作', link: '/extensions/theme/api' },
@@ -61,6 +75,7 @@ export default defineConfig({
         ] },
       ],
       '/extensions/push/': [
+        { text: '扩展包总览', link: '/extensions/' },
         { text: 'Push', items: [
           { text: '安装与接入', link: '/extensions/push/' },
           { text: '渠道与调用方法', link: '/extensions/push/api' },
@@ -80,6 +95,7 @@ export default defineConfig({
             { text: '简介', link: '/guide/introduction' },
             { text: '快速上手', link: '/guide/quick-start' },
             { text: '接入产品', link: '/guide/product-entry' },
+            { text: '保存与读取资料', link: '/guide/save-data' },
             { text: '配置局域网访问', link: '/guide/lan-access' },
           ],
         },

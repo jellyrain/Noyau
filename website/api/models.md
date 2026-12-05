@@ -1,0 +1,173 @@
+# 模型与集合
+
+模型相关的函数和公开类型由 `@rain-noyau/extension-contract` 提供。模型声明要保存的字段，集合提供读写这些记录的方法。完整接入步骤见[保存与读取资料](../guide/save-data.md)。
+
+## defineModel() {#define-model}
+
+```ts
+type ModelFields = Readonly<Record<string, string | number | boolean | readonly string[]>>
+
+interface Model<F extends ModelFields = ModelFields> {
+  readonly name: string
+  readonly defaults: F
+}
+
+function defineModel<F extends ModelFields>(name: string, defaults: F): Model<F>
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `name` | 模块内的模型名称，以字母开头，后续可用字母、数字和下划线。同一模块内的名称不能重复，比较时忽略大小写。 |
+| `defaults` | 字段名称及默认值。支持字符串、有限数值、布尔值和字符串数组。字段名称遵循与模型名称相同的命名规则。 |
+
+返回模型声明。将它加入模块的 `models` 后，操作才能通过 `use(model)` 访问其记录。名称和字段在产品启动、注册模型时检查。
+
+```js
+const { defineModel } = require('@rain-noyau/extension-contract')
+
+const Note = defineModel('note', { title: '', archived: false, tags: [] })
+```
+
+同名模型可以分别注册到不同模块，各模块的记录相互独立。
+
+## use(model) {#use-model}
+
+`use` 由框架传给[模块操作](./product-entry.md#operation)或后台事务回调。
+
+```ts
+type UseModel = <F extends ModelFields>(model: Model<F>) => Collection<F>
+```
+
+传入当前模块注册的模型，返回对应的集合。集合只能在当前操作或事务内使用，结束后失效。
+
+以下集合方法中的 `F` 表示模型的默认字段，`Properties<F>` 表示对应的可写字段类型，`Saved<F>` 则在字段上增加只读的 `$ref`。
+
+::: details 字段与记录的完整类型
+`FieldValue` 和 `Properties` 是下面展开签名时使用的辅助类型，无需从包中导入。
+
+```ts
+type FieldValue<T> = T extends readonly string[] ? string[] :
+  T extends string ? string : T extends number ? number : boolean
+
+type Properties<F extends ModelFields> = { -readonly [K in keyof F]: FieldValue<F[K]> }
+type ObjectRef = { readonly $ref: string }
+type Saved<F extends ModelFields> = ObjectRef & Properties<F>
+```
+
+:::
+
+## collection.create(fields)
+
+```ts
+create(fields: Partial<Properties<F>>): Saved<F>
+```
+
+`fields` 是要保存的字段对象，省略的字段使用模型默认值。返回新记录及框架分配的 `$ref`。字段类型不符或包含未声明的字段时抛出 `InvalidDraft`。
+
+```js
+const saved = use(Note).create({ title: '第一条笔记', tags: ['工作'] })
+// saved 包含 $ref、title、archived: false 和 tags: ['工作']
+```
+
+`$ref` 用于之后定位同一条记录。自行声明的 `id` 字段是普通业务字段，仍按你声明的类型读写。
+
+## collection.get(where, options?)
+
+```ts
+type Where<F extends ModelFields> = {
+  [K in keyof F]?: F[K] extends readonly string[]
+    ? readonly string[] | { contains: string }
+    : FieldValue<F[K]>
+} & Partial<ObjectRef>
+
+interface GetOptions<F extends ModelFields> {
+  orderBy?: Partial<Record<keyof F, 'asc' | 'desc'>>
+  limit?: number
+  offset?: number
+}
+
+get(where: Where<F>, options?: GetOptions<F>): Saved<F>[]
+```
+
+返回符合条件的记录数组，没有匹配记录时返回 `[]`。
+
+| 参数 | 说明 |
+| --- | --- |
+| `where` | 必传的筛选对象。`{}` 匹配全部记录；多个字段须同时满足条件。 |
+| `options.orderBy` | 按字符串、数值或布尔字段升序（`asc`）或降序（`desc`）排列。默认按内部记录标识排序；需要业务顺序时应显式指定。 |
+| `options.limit` | 最多返回的记录数，须为非负安全整数。省略时不限制。 |
+| `options.offset` | 跳过的记录数，须为非负安全整数，默认为 `0`。 |
+
+字符串、数值和布尔字段按相等匹配。字符串数组可以按完整数组匹配，也可以用 `{ contains: '值' }` 匹配包含某个成员的记录。完整数组匹配会比较成员顺序和重复次数。
+
+```js
+const notes = use(Note)
+const all = notes.get({})
+const page = notes.get(
+  { archived: false, tags: { contains: '工作' } },
+  { orderBy: { title: 'asc' }, limit: 10, offset: 0 },
+)
+```
+
+查询返回的是记录值。直接修改返回对象的属性不会保存，保存修改请使用 `update()`。
+
+## collection.update(where, changes)
+
+```ts
+update(where: Where<F>, changes: Partial<Properties<F>>): number
+```
+
+`where` 与 `get()` 使用相同的筛选规则。`changes` 只包含要修改的字段，未传字段保留原值；字符串数组会整体替换。返回匹配的记录数，没有匹配记录时返回 `0`。
+
+```js
+const changed = use(Note).update({ archived: false }, { tags: ['待整理'] })
+```
+
+## collection.remove(where)
+
+```ts
+remove(where: Where<F>): number
+```
+
+删除符合条件的记录，返回删除数，没有匹配记录时返回 `0`。`where` 与 `get()` 使用相同的筛选规则；传 `{}` 会删除这个模型的全部记录。
+
+```js
+const removed = use(Note).remove({ archived: true })
+```
+
+## objectRef(value) {#object-ref}
+
+```ts
+function objectRef(value: unknown): ObjectRef
+```
+
+接收已创建或查询到的记录，返回只含 `$ref` 的条件对象，用于定位同一条记录。缺少有效 `$ref` 时抛出 `InvalidDraft`。
+
+```js
+const { objectRef } = require('@rain-noyau/extension-contract')
+
+const notes = use(Note)
+const saved = notes.create({ title: '初稿' })
+notes.update(objectRef(saved), { title: '定稿' })
+```
+
+## InvalidDraft
+
+```ts
+class InvalidDraft extends Error {}
+```
+
+在操作中抛出这个错误，可以拒绝无效输入。在普通 `operations` 操作中，本次模型修改全部回滚，HTTP 响应为 400，响应正文是错误消息。前端客户端会抛出对应的 `OperationError`。
+
+集合的类型校验也会抛出 `InvalidDraft`。业务层仍应检查自己的约束，例如标题不能为空。
+
+```js
+const { InvalidDraft } = require('@rain-noyau/extension-contract')
+
+function create(input, use) {
+  if (typeof input?.title !== 'string' || !input.title.trim()) {
+    throw new InvalidDraft('请输入标题')
+  }
+  return use(Note).create({ title: input.title })
+}
+```

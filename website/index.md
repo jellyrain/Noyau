@@ -12,6 +12,9 @@ hero:
     - theme: brand
       text: 快速上手
       link: /guide/quick-start
+    - theme: alt
+      text: 运行笔记示例
+      link: /examples/notes
 
 features:
   - title: 在桌面和浏览器中运行
@@ -22,8 +25,12 @@ features:
     details: 把构建好的页面和业务模块注册在一起。两个宿主都能加载这份入口。
     link: /guide/product-entry
     linkText: 接入自己的产品
-  - title: 在页面里调用业务操作
-    details: 用同一个客户端调用产品模块和当前端提供的内置模块。
-    link: /api/client
-    linkText: 查阅模块调用 API
+  - title: 保存资料，换端接着使用
+    details: 从页面提交内容，由业务模块保存到资料目录。退出当前运行端后，在另一端读回。
+    link: /guide/save-data
+    linkText: 保存第一段文字
+  - title: 按产品需要增加能力
+    details: 按需接入导入导出、后台任务、主题选择和推送渠道。
+    link: /extensions/
+    linkText: 选择扩展包
 ---

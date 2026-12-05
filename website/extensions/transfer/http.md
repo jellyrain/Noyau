@@ -7,7 +7,7 @@
 将匹配导出标记的资料写入包文件。正文可传 `null` 采用默认标记，传字符串数组选择标记，或传 `{ tags?: string[], passphrase?: string }`。选中的标记要求加密时，须传非空口令。标记或口令无效返回 400。
 
 ```json
-{ "tags": ["设置"] }
+{ "tags": ["设置"], "passphrase": "本次导出口令" }
 ```
 
 成功响应为 `{ data: number, version: string }`，其中 `data` 是写入的对象数。产品可通过 `requireEncryption` 为自己的标记指定加密要求。
