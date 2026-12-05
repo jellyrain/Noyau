@@ -29,6 +29,10 @@ const { data, version } = await response.json()
 | 400 | 请求正文无效，或模块拒绝输入 |
 | 403 | 当前入口或访客凭据无权调用 |
 | 404 | 找不到模块或操作 |
-| 405 | 已注册的业务操作需要 POST |
+| 405 | 请求方法不适用于此操作 |
 | 413 | 正文超过产品配置的 `maxDraftBytes` |
 | 415 | 请求正文的媒体类型不正确 |
+
+## GET /api/modules/:module/:operation {#observe}
+
+对模块列入 `observable` 的读取操作发起 GET，请求无需正文。响应含 `{ data, version, revision }`，其中 `revision` 是当前运行实例为模块分配的不透明标记。下一次请求可以用 `?since=<编码后的 revision>` 等待已提交的变更。标记过期时立即返回当前快照，标记仍有效且本轮等待结束时返回 HTTP 204。收到 204 后可以带原标记继续等待。[主题端点示例](../../extensions/theme/http.md)

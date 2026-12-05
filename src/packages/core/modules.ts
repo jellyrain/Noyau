@@ -1,9 +1,11 @@
 import type { Model, Operation, ProductModule } from '@rain-noyau/extension-contract';
+import { ModuleObservation } from './observation';
 
 const moduleId = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 
 export interface RegisteredModule {
   operations: Map<string, Operation>;
+  observation?: ModuleObservation;
   models: Set<Model>;
   snapshotModels: Set<string>;
   id: string;
@@ -30,7 +32,14 @@ export function registerModules(modules: readonly ProductModule[]) {
       names.add(model.name.toLowerCase());
       models.add(model);
     }
-    registry.set(module.id, { id: module.id, operations, models, snapshotModels: new Set(module.snapshotModels) });
+    const observable = new Set(module.observable);
+    for (const name of observable) {
+      if (!operations.has(name)) throw new Error('未注册的可订阅操作：' + module.id + '/' + name);
+    }
+    registry.set(module.id, {
+      id: module.id, operations, models, snapshotModels: new Set(module.snapshotModels),
+      observation: observable.size ? new ModuleObservation(observable) : undefined,
+    });
   }
   for (const module of modules) {
     for (const id of module.requires ?? []) {

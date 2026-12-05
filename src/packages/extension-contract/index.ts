@@ -72,6 +72,7 @@ export interface ProductModule {
   models?: readonly Model[];
   snapshotModels?: readonly string[];
   operations: Readonly<Record<string, Operation>>;
+  observable?: readonly string[];
   background?(runtime: ModuleRuntime): Promise<void>;
 }
 

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { InvalidDraft, NonEmptyDirectory, operationOutcomeHeader, type Model, type Operation, type ProductEntry } from '@rain-noyau/extension-contract';
 import { openDatabase } from './database';
 import { lockDirectory, type DirectoryLock } from './directory-lock';
-import { registerModules } from './modules';
+import { registerModules, type RegisteredModule } from './modules';
 import { inside, loadPages } from './pages';
 
 const { version } = require('../package.json') as { version: string };
@@ -57,7 +57,8 @@ function openSession(product: ProductEntry, directory: string, lock: DirectoryLo
   const servePage = loadPages(product.page, directory);
   const database = openDatabase(directory, [...registry.values()], lock);
 
-  async function dispatch(request: Request, pathname: string): Promise<Response> {
+  async function dispatch(request: Request, url: URL): Promise<Response> {
+    const { pathname } = url;
     const match = /^\/api\/modules\/([^/]+)\/([^/]+)$/.exec(pathname);
     if (!match) return new Response(null, { status: 404 });
     let id: string, name: string;
@@ -70,7 +71,20 @@ function openSession(product: ProductEntry, directory: string, lock: DirectoryLo
     const module = registry.get(id);
     const operation = module?.operations.get(name);
     if (!module || !operation) return new Response(null, { status: 404 });
+    const observation = module.observation;
+    if (request.method === 'GET' && observation?.operations.has(name)) {
+      const since = url.searchParams.get('since');
+      const signal = AbortSignal.any([request.signal, shutdown.signal]);
+      await observation.wait(since, signal);
+      if (signal.aborted) return new Response(null, { status: 503 });
+      if (since === observation.revision) return new Response(null, { status: 204 });
+      return enqueue(() => execute(module, operation, null, observation.revision));
+    }
     if (request.method !== 'POST') return new Response(null, { status: 405 });
+    return enqueue(() => submit(request, module, operation));
+  }
+
+  async function submit(request: Request, module: RegisteredModule, operation: Operation) {
     if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
       return new Response(null, { status: 415 });
     }
@@ -82,11 +96,15 @@ function openSession(product: ProductEntry, directory: string, lock: DirectoryLo
     } catch {
       return new Response(null, { status: 400 });
     }
+    return execute(module, operation, input);
+  }
+
+  async function execute(module: RegisteredModule, operation: Operation, input: unknown, revision?: string) {
     try {
       return await database.transaction(module, async (use, snapshot) => {
         const data = (await operation(input, use, snapshot)) ?? null;
-        return Response.json({ data, version }, { headers: { 'cache-control': 'no-store' } });
-      });
+        return Response.json({ data, version, revision }, { headers: { 'cache-control': 'no-store' } });
+      }, revision === undefined ? 'write' : 'read');
     } catch (error) {
       if (error instanceof NonEmptyDirectory) return rejectedOperation(409, error.message);
       if (error instanceof InvalidDraft) return rejectedOperation(400, error.message);
@@ -144,9 +162,10 @@ function openSession(product: ProductEntry, directory: string, lock: DirectoryLo
   }
   function handle(request: Request): Promise<Response> {
     if (closed) return Promise.resolve(rejectedOperation(503, '资料目录已停止受理操作'));
-    const { pathname } = new URL(request.url);
+    const url = new URL(request.url);
+    const { pathname } = url;
     if (pathname === '/api' || pathname.startsWith('/api/')) {
-      return enqueue(() => dispatch(request, pathname));
+      return track(dispatch(request, url));
     }
     return track(servePage(request, pathname));
   }

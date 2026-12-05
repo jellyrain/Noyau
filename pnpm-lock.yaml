@@ -53,6 +53,9 @@ importers:
       '@rain-noyau/extension-contract':
         specifier: workspace:0.1.0
         version: link:../../packages/extension-contract
+      '@rain-noyau/theme':
+        specifier: workspace:0.1.0
+        version: link:../../packages/theme
       '@rain-noyau/transfer':
         specifier: workspace:0.1.0
         version: link:../../packages/transfer
@@ -99,6 +102,12 @@ importers:
         version: 5.12.8
 
   src/packages/tasks:
+    dependencies:
+      '@rain-noyau/extension-contract':
+        specifier: workspace:0.1.0
+        version: link:../extension-contract
+
+  src/packages/theme:
     dependencies:
       '@rain-noyau/extension-contract':
         specifier: workspace:0.1.0

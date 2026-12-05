@@ -22,6 +22,10 @@ interface ProductEntry {
 
 [接入页面与业务模块](../guide/product-entry.md)
 
+## 声明可订阅的读取操作
+
+`ProductModule.observable?: readonly string[]` 列出本模块可供页面订阅的操作名。每个名称须已在 `operations` 中注册。选择只读取本模块已保存模型的操作，核心会用 `null` 调用它。模型写入提交或整份替换后，正在等待的订阅可以取得当前结果。[订阅 HTTP 请求](./http/modules.md#observe)
+
 ## 为模块提供后台运行函数
 
 ```ts
