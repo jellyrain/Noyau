@@ -78,6 +78,10 @@ pnpm --filter @noyau-example/desktop exec electron . --data-dir="$PWD/notes-targ
 
 也可以用 `pnpm serve ./notes-target 3211` 打开空目录，从本机产品页执行同样的导入。每次复验使用一个新的目标目录。手动导出可以直接运行，无需配置调度或推送。[Transfer 方法与模块操作](../extensions/transfer/api.md)
 
+## 切换主题 {#theme}
+
+在笔记工具栏打开「外观」，选中「护眼」。看到「主题选择已保存」后，编辑区、工具栏和外观弹窗都应使用护眼配色。同时打开的其他笔记页会自行切换。停止 Server 并用桌面 App 打开同一资料目录，页面应沿用「护眼」。[在自己的产品中接入主题](../extensions/theme/index.md)
+
 ## 换一种界面
 
 示例默认使用 Vue。关闭桌面 App 后，加上 `--ui=react` 就可以用 React 界面打开刚才的资料。

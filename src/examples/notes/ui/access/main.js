@@ -1,5 +1,8 @@
 import { callOperation } from '@rain-noyau/extension-contract/client';
 import '../editor.css';
+import { followTheme } from '../theme.js';
+
+followTheme();
 
 const form = document.querySelector('#access');
 const fields = form.querySelector('fieldset');

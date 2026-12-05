@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
-import { InvalidDraft, NonEmptyDirectory, operationOutcomeHeader, type Model, type Operation, type ProductEntry } from '@rain-noyau/extension-contract';
+import { InvalidDraft, NonEmptyDirectory, operationOutcomeHeader, type ActionContext, type Json, type Model, type Operation, type ProductEntry } from '@rain-noyau/extension-contract';
 import { openDatabase } from './database';
 import { lockDirectory, type DirectoryLock } from './directory-lock';
-import { registerModules } from './modules';
+import { registerModules, type RegisteredModule, type RegisteredOperation } from './modules';
 import { inside, loadPages } from './pages';
 
 const { version } = require('../package.json') as { version: string };
@@ -21,6 +21,15 @@ export function createCacheCleanup(models: readonly Model[]): Operation {
 
 function rejectedOperation(status: number, message: string) {
   return new Response(message, { status, headers: { [operationOutcomeHeader]: 'rejected' } });
+}
+
+async function storageFullError(error: unknown) {
+  if (error instanceof Error && 'errcode' in error && error.errcode === 13 /* SQLITE_FULL */) {
+    const { OperationError } = await import('@rain-noyau/extension-contract/client');
+    const failure = new OperationError(507, '资料目录空间不足', true);
+    failure.cause = error;
+    return failure;
+  }
 }
 
 export function openProduct(product: ProductEntry, directory: string) {
@@ -48,7 +57,8 @@ function openSession(product: ProductEntry, directory: string, lock: DirectoryLo
   const servePage = loadPages(product.page, directory);
   const database = openDatabase(directory, [...registry.values()], lock);
 
-  async function dispatch(request: Request, pathname: string): Promise<Response> {
+  async function dispatch(request: Request, url: URL): Promise<Response> {
+    const { pathname } = url;
     const match = /^\/api\/modules\/([^/]+)\/([^/]+)$/.exec(pathname);
     if (!match) return new Response(null, { status: 404 });
     let id: string, name: string;
@@ -61,7 +71,20 @@ function openSession(product: ProductEntry, directory: string, lock: DirectoryLo
     const module = registry.get(id);
     const operation = module?.operations.get(name);
     if (!module || !operation) return new Response(null, { status: 404 });
+    const observation = module.observation;
+    if (request.method === 'GET' && observation?.operations.has(name)) {
+      const since = url.searchParams.get('since');
+      const signal = AbortSignal.any([request.signal, shutdown.signal]);
+      await observation.wait(since, signal);
+      if (signal.aborted) return new Response(null, { status: 503 });
+      if (since === observation.revision) return new Response(null, { status: 204 });
+      return enqueue(() => execute(module, operation, null, observation.revision));
+    }
     if (request.method !== 'POST') return new Response(null, { status: 405 });
+    return schedule(operation, () => submit(request, module, operation));
+  }
+
+  async function submit(request: Request, module: RegisteredModule, operation: RegisteredOperation) {
     if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
       return new Response(null, { status: 415 });
     }
@@ -73,36 +96,116 @@ function openSession(product: ProductEntry, directory: string, lock: DirectoryLo
     } catch {
       return new Response(null, { status: 400 });
     }
+    return execute(module, operation, input);
+  }
+
+  async function invoke<T>(module: RegisteredModule, operation: RegisteredOperation, input: unknown,
+    finish: (value: Json | void) => T, mode: 'read' | 'write' = 'write') {
+    if ('transaction' in operation) {
+      const run = operation.transaction;
+      return database.transaction(module, async (use, snapshot) => finish(await run(input, use, snapshot)), mode);
+    }
+    let active = true;
+    let committed = false;
+    let settled: Promise<void> | undefined;
+    let failure: { error: unknown } | undefined;
+    const context: ActionContext = {
+      signal: shutdown.signal,
+      transaction(run) {
+        if (!active) return Promise.reject(new Error('模块操作已经结束'));
+        const result = enqueue(() => database.transaction(module, run));
+        // 事务按入队顺序结束，等待最后一次即可覆盖本次操作的所有提交。
+        settled = result.then(() => { committed = true; }, error => { failure ??= { error }; });
+        return result;
+      },
+    };
     try {
-      return await database.transaction(module, async (use, snapshot) => {
-        const data = (await operation(input, use, snapshot)) ?? null;
-        return Response.json({ data, version }, { headers: { 'cache-control': 'no-store' } });
-      });
+      let value;
+      try {
+        value = await operation.action(input, context);
+      } finally {
+        active = false;
+        await settled;
+      }
+      if (failure) throw failure.error;
+      return finish(value);
+    } catch (error) {
+      if (committed) throw new Error('模块操作已部分提交，请查询结果', { cause: error });
+      throw error;
+    }
+  }
+
+  async function execute(module: RegisteredModule, operation: RegisteredOperation, input: unknown, revision?: string) {
+    try {
+      return await invoke(module, operation, input, value => {
+        return Response.json({ data: value ?? null, version, revision }, { headers: { 'cache-control': 'no-store' } });
+      }, revision === undefined ? 'write' : 'read');
     } catch (error) {
       if (error instanceof NonEmptyDirectory) return rejectedOperation(409, error.message);
       if (error instanceof InvalidDraft) return rejectedOperation(400, error.message);
-      if (error instanceof Error && 'errcode' in error && error.errcode === 13 /* SQLITE_FULL */) {
-        return rejectedOperation(507, '资料目录空间不足');
-      }
+      const failure = await storageFullError(error);
+      if (failure) return rejectedOperation(failure.status, failure.message);
       throw error;
     }
   }
 
   let closed = false;
-  const pending = new Set<Promise<Response>>();
+  let started = false;
+  const shutdown = new AbortController();
+  const pending = new Set<Promise<unknown>>();
   let tail = Promise.resolve();
-  function handle(request: Request): Promise<Response> {
-    if (closed) return Promise.resolve(rejectedOperation(503, '资料目录已停止受理操作'));
-    const { pathname } = new URL(request.url);
-    let result: Promise<Response>;
-    if (pathname === '/api' || pathname.startsWith('/api/')) {
-      result = tail.then(() => dispatch(request, pathname));
-      tail = result.then(() => {}, () => {});
-    } else {
-      result = servePage(request, pathname);
-    }
+  function track<T>(result: Promise<T>) {
     pending.add(result);
     return result.finally(() => { pending.delete(result); });
+  }
+  function enqueue<T>(work: () => Promise<T>) {
+    const result = tail.then(work);
+    tail = result.then(() => {}, () => {});
+    return track(result);
+  }
+  function schedule<T>(operation: RegisteredOperation, work: () => Promise<T>) {
+    return 'transaction' in operation ? enqueue(work) : track(work());
+  }
+  function startBackground() {
+    if (started || closed) return;
+    started = true;
+    for (const module of product.modules) {
+      const run = module.background;
+      if (!run) continue;
+      const owner = registry.get(module.id)!;
+      let active = true;
+      void track(Promise.resolve().then(async () => {
+        if (closed) return;
+        await run({
+          signal: shutdown.signal,
+          async transaction(action) {
+            if (!active) throw new Error('模块后台运行已结束');
+            return enqueue(() => database.transaction(owner, action));
+          },
+          async call(id, name, input = null) {
+            if (!active || closed) throw new Error('资料目录已停止受理操作');
+            const target = registry.get(id);
+            const operation = target?.operations.get(name);
+            if (!target || !operation) throw new Error('未注册的模块操作：' + id + '/' + name);
+            const draft = structuredClone(input);
+            try {
+              return await schedule(operation, () => invoke(target, operation, draft, value => value));
+            } catch (error) {
+              throw (await storageFullError(error)) ?? error;
+            }
+          },
+        });
+      }).catch(error => console.error(module.id + ' 后台运行失败', error)).finally(() => { active = false; }));
+    }
+  }
+  function handle(request: Request): Promise<Response> {
+    if (closed) return Promise.resolve(rejectedOperation(503, '资料目录已停止受理操作'));
+    const url = new URL(request.url);
+    const { pathname } = url;
+    if (pathname === '/api' || pathname.startsWith('/api/')) {
+      return track(dispatch(request, url));
+    }
+    return track(servePage(request, pathname));
   }
   let closing: Promise<void> | undefined;
   function release() {
@@ -112,9 +215,10 @@ function openSession(product: ProductEntry, directory: string, lock: DirectoryLo
   function close() {
     if (closed) return closing;
     closed = true;
-    if (pending.size) closing = Promise.allSettled(pending).then(release);
+    shutdown.abort();
+    if (pending.size) closing = Promise.allSettled(pending).then(() => tail).then(release);
     else release();
     return closing;
   }
-  return { handle, maxDraftBytes, close };
+  return { handle, maxDraftBytes, startBackground, close };
 }

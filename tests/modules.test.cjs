@@ -53,6 +53,47 @@ function moduleFor(id, model) {
 const notes = moduleFor('notes', Note);
 const labels = { ...moduleFor('@example/labels', Label), requires: ['notes'] };
 
+test('分步操作结束时等待已发起的事务，部分提交后不能报告明确拒绝', async t => {
+  const writing = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const session = fixture(t).open({ modules: [{ ...notes, actions: {
+    save(_, { transaction }) {
+      void transaction(async use => {
+        writing.resolve();
+        await release.promise;
+        use(Note).create({ title: '第一步已保存' });
+      });
+      throw new InvalidDraft('后续步骤被拒绝');
+    },
+  } }] });
+  let settled = false;
+  const outcome = invoke(session, 'notes', 'save')
+    .then(response => response.status, error => error.message).finally(() => { settled = true; });
+  try {
+    await writing.promise;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, false);
+  } finally { release.resolve(); await outcome; }
+  assert.match(await outcome, /已部分提交/);
+  assert.equal((await data(session, 'notes', 'get', {}))[0].title, '第一步已保存');
+});
+
+test('可订阅操作通过 GET 读取时不能写入或整份替换资料', async t => {
+  const product = { ...notes, observable: ['create', 'replace'], operations: {
+    ...notes.operations,
+    create(_, use) { use(Note).create({ title: '订阅读取' }); },
+    replace(_, use, snapshot) { snapshot.replaceAll(); },
+  } };
+  const session = fixture(t).open({ modules: [product] });
+  await invoke(session, 'notes', 'create');
+  for (const name of product.observable) {
+    const result = await session.handle(new Request('http://product/api/modules/notes/' + name));
+    assert.equal(result.status, 400);
+    assert.match(await result.text(), /订阅读取不可修改资料/);
+  }
+  assert.equal((await data(session, 'notes', 'get', {})).length, 1);
+});
+
 async function data(session, module, op, input) {
   const response = await invoke(session, module, op, input);
   assert.equal(response.status, 200);
@@ -351,6 +392,7 @@ test('笔记通过业务条件增删改查，重开后按标签和更新时间�
       'delivery:state', 'delivery:state:queued:links', 'delivery:state:queued:values',
       'notes:note', 'notes:note:attachments:links', 'notes:note:attachments:values',
       'notes:note:tags:links', 'notes:note:tags:values',
+      'theme:selection',
     ]);
     const columns = db.prepare("SELECT name FROM pragma_table_info('notes:note')").all();
     assert.deepEqual(columns.map(column => column.name), ['id', 'title', 'body', 'updatedAt']);

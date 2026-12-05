@@ -8,6 +8,15 @@
       "path": "src/packages/core"
     },
     {
+      "path": "src/packages/push"
+    },
+    {
+      "path": "src/packages/tasks"
+    },
+    {
+      "path": "src/packages/theme"
+    },
+    {
       "path": "src/packages/transfer"
     },
     {

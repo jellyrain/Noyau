@@ -52,8 +52,11 @@ export async function serve(product: ProductEntry, directory: string, port = 321
       async handler(request, reply) {
         const url = new URL(requestOrigin(request) + request.url);
         if (url.pathname === '/_noyau/access' || url.pathname === '/_noyau/verify.js') return reply.code(404).send();
-        if (!localEntry(request)) {
+        const guest = !localEntry(request);
+        let verified = false;
+        if (guest) {
           const cookie = access.renewBrowser(request.socket.localPort!, request.headers.cookie);
+          verified = Boolean(cookie);
           if (cookie) reply.header('set-cookie', cookie);
           else if (!access.settings.lan || access.settings.requireKey) {
             if (access.settings.lan && verificationPage && (request.method === 'GET' || request.method === 'HEAD') &&
@@ -69,14 +72,22 @@ export async function serve(product: ProductEntry, directory: string, port = 321
           method: request.method,
           headers: { 'content-type': request.headers['content-type'] ?? '', accept: request.headers.accept ?? '' },
           body: request.method === 'POST' ? request.body : undefined,
+          signal: request.method === 'GET' ? request.signal : undefined,
         }));
+        if (guest && request.method === 'GET' && (!access.settings.lan || (access.settings.requireKey && !verified))) {
+          return reply.code(403).send('请从本机入口确认访问权限');
+        }
         return reply.send(response);
       },
     });
   });
   try {
     const url = await server.listen({ host: '127.0.0.1', port });
-    return { url, close: () => server.close() };
+    session.startBackground();
+    return { url, close() {
+      const draining = session.close();
+      return Promise.all([server.close(), draining]).then(() => {});
+    } };
   } catch (error) {
     await server.close();
     throw error;

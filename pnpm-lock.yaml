@@ -42,7 +42,7 @@ importers:
         specifier: workspace:0.1.0
         version: link:../notes
       '@rain-noyau/desktop':
-        specifier: workspace:0.4.0
+        specifier: workspace:0.5.0
         version: link:../../packages/desktop
       electron:
         specifier: 45.5.0
@@ -51,10 +51,13 @@ importers:
   src/examples/notes:
     dependencies:
       '@rain-noyau/extension-contract':
-        specifier: workspace:0.4.0
+        specifier: workspace:0.5.0
         version: link:../../packages/extension-contract
+      '@rain-noyau/theme':
+        specifier: workspace:0.5.0
+        version: link:../../packages/theme
       '@rain-noyau/transfer':
-        specifier: workspace:0.4.0
+        specifier: workspace:0.5.0
         version: link:../../packages/transfer
 
   src/examples/server:
@@ -63,22 +66,22 @@ importers:
         specifier: workspace:0.1.0
         version: link:../notes
       '@rain-noyau/server':
-        specifier: workspace:0.4.0
+        specifier: workspace:0.5.0
         version: link:../../packages/server
 
   src/packages/core:
     dependencies:
       '@rain-noyau/extension-contract':
-        specifier: workspace:0.4.0
+        specifier: workspace:0.5.0
         version: link:../extension-contract
 
   src/packages/desktop:
     dependencies:
       '@rain-noyau/core':
-        specifier: workspace:0.4.0
+        specifier: workspace:0.5.0
         version: link:../core
       '@rain-noyau/extension-contract':
-        specifier: workspace:0.4.0
+        specifier: workspace:0.5.0
         version: link:../extension-contract
       electron:
         specifier: 45.5.0
@@ -86,22 +89,40 @@ importers:
 
   src/packages/extension-contract: {}
 
+  src/packages/push:
+    dependencies:
+      '@rain-noyau/extension-contract':
+        specifier: workspace:0.5.0
+        version: link:../extension-contract
+
   src/packages/server:
     dependencies:
       '@rain-noyau/core':
-        specifier: workspace:0.4.0
+        specifier: workspace:0.5.0
         version: link:../core
       '@rain-noyau/extension-contract':
-        specifier: workspace:0.4.0
+        specifier: workspace:0.5.0
         version: link:../extension-contract
       fastify:
         specifier: 5.12.8
         version: 5.12.8
 
+  src/packages/tasks:
+    dependencies:
+      '@rain-noyau/extension-contract':
+        specifier: workspace:0.5.0
+        version: link:../extension-contract
+
+  src/packages/theme:
+    dependencies:
+      '@rain-noyau/extension-contract':
+        specifier: workspace:0.5.0
+        version: link:../extension-contract
+
   src/packages/transfer:
     dependencies:
       '@rain-noyau/extension-contract':
-        specifier: workspace:0.4.0
+        specifier: workspace:0.5.0
         version: link:../extension-contract
 
 packages:

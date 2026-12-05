@@ -51,4 +51,4 @@ module.exports = {
 
 退出正在运行的宿主，在项目根目录重新运行 `node server.cjs`。打开终端打印的地址，标题下方应出现「我的第一个应用」。停止 Server 后，用 `pnpm exec electron desktop.cjs` 打开桌面 App，也会看到相同的名称。
 
-如果你的前端已经使用构建工具，可以在前端项目目录运行 `pnpm add @rain-noyau/extension-contract@0.4.0`，再通过客户端调用同一操作。[查看 callOperation() 的用法](../api/client.md#call-operation)
+如果你的前端已经使用构建工具，可以在前端项目目录运行 `pnpm add @rain-noyau/extension-contract@0.5.0`，再通过客户端调用同一操作。[查看 callOperation() 的用法](../api/client.md#call-operation)

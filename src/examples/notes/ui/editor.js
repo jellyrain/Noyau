@@ -1,5 +1,6 @@
 import { callOperation, OperationError } from '@rain-noyau/extension-contract/client';
 import { objectRef } from '@rain-noyau/extension-contract';
+import { confirmAction } from './confirm.js';
 
 const pageSize = 20;
 export const localServer = location.protocol === 'http:' && location.hostname === '127.0.0.1';
@@ -26,7 +27,7 @@ export function subscribe(listener) {
 }
 
 const dirty = () => Object.keys(changedFields(original, draftFields(state))).length > 0;
-const mayLeave = () => !dirty() || window.confirm('放弃未保存的修改？');
+const mayLeave = () => !dirty() || confirmAction('放弃未保存的修改？', '放弃修改');
 
 function draftFields({ title, body, attachments }) {
   return { title, body, attachments };
@@ -100,7 +101,7 @@ export function toggleExportTag(tag, checked) {
 export async function transfer(operation, passwordInput) {
   if (!state.ready || state.busy || state.needsCheck) return;
   const importing = operation === 'import';
-  if (importing && !mayLeave()) return;
+  if (importing && !await mayLeave()) return;
   const options = {};
   if (passwordInput.value) options.passphrase = passwordInput.value;
   passwordInput.value = '';
@@ -112,7 +113,7 @@ export async function transfer(operation, passwordInput) {
       result = await callOperation('transfer', operation, options);
     } catch (error) {
       if (!importing || error.status !== 409) throw error;
-      if (!window.confirm('整份替换当前资料目录？旧笔记、设置和未完成任务都会移除，只保留导出包包含的资料。')) {
+      if (!await confirmAction('整份替换当前资料目录？旧笔记、设置和未完成任务都会移除，只保留导出包包含的资料。', '替换资料')) {
         update({ transferStatus: '已取消导入' });
         return;
       }
@@ -142,10 +143,10 @@ export async function loadMore() {
   }
 }
 
-export function newNote() {
+export async function newNote() {
   if (!state.ready || state.busy) return;
   if (state.needsCheck?.submission && !state.selected) show(null, '有未保存的修改', state);
-  else if (mayLeave()) show(null);
+  else if (await mayLeave()) show(null);
 }
 
 export async function selectNote(ref) {
@@ -153,7 +154,7 @@ export async function selectNote(ref) {
   if (!ref) return newNote();
   const target = state.notes.find(note => note.$ref === ref);
   const checking = state.needsCheck?.submission;
-  if (!target || (!checking && !mayLeave())) { update({}); return; }
+  if (!target || (!checking && !await mayLeave())) { update({}); return; }
   update({ busy: true, ready: false });
   try {
     const note = await read(target);
@@ -256,7 +257,7 @@ export function save() {
 }
 
 export async function removeNote() {
-  if (!state.ready || state.busy || !state.selected || !window.confirm('删除当前笔记？')) return;
+  if (!state.ready || state.busy || !state.selected || !await confirmAction('删除当前笔记？', '删除')) return;
   const target = state.selected;
   update({ busy: true, ready: false });
   try {

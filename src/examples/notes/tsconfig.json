@@ -12,6 +12,9 @@
       "path": "../../packages/extension-contract"
     },
     {
+      "path": "../../packages/theme"
+    },
+    {
       "path": "../../packages/transfer"
     }
   ]
