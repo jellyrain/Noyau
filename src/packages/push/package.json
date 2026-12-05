@@ -1,0 +1,21 @@
+{
+  "name": "@rain-noyau/push",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jellyrain/Noyau.git",
+    "directory": "src/packages/push"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": "./dist/index.js",
+    "./client": "./dist/client.mjs",
+    "./package.json": "./package.json"
+  },
+  "files": ["dist"],
+  "dependencies": {
+    "@rain-noyau/extension-contract": "workspace:0.1.0"
+  }
+}

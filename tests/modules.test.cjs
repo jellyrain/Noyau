@@ -53,6 +53,31 @@ function moduleFor(id, model) {
 const notes = moduleFor('notes', Note);
 const labels = { ...moduleFor('@example/labels', Label), requires: ['notes'] };
 
+test('分步操作结束时等待已发起的事务，部分提交后不能报告明确拒绝', async t => {
+  const writing = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const session = fixture(t).open({ modules: [{ ...notes, actions: {
+    save(_, { transaction }) {
+      void transaction(async use => {
+        writing.resolve();
+        await release.promise;
+        use(Note).create({ title: '第一步已保存' });
+      });
+      throw new InvalidDraft('后续步骤被拒绝');
+    },
+  } }] });
+  let settled = false;
+  const outcome = invoke(session, 'notes', 'save')
+    .then(response => response.status, error => error.message).finally(() => { settled = true; });
+  try {
+    await writing.promise;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, false);
+  } finally { release.resolve(); await outcome; }
+  assert.match(await outcome, /已部分提交/);
+  assert.equal((await data(session, 'notes', 'get', {}))[0].title, '第一步已保存');
+});
+
 test('可订阅操作通过 GET 读取时不能写入或整份替换资料', async t => {
   const product = { ...notes, observable: ['create', 'replace'], operations: {
     ...notes.operations,

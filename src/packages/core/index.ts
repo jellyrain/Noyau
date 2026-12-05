@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
-import { InvalidDraft, NonEmptyDirectory, operationOutcomeHeader, type Model, type Operation, type ProductEntry } from '@rain-noyau/extension-contract';
+import { InvalidDraft, NonEmptyDirectory, operationOutcomeHeader, type ActionContext, type Json, type Model, type Operation, type ProductEntry } from '@rain-noyau/extension-contract';
 import { openDatabase } from './database';
 import { lockDirectory, type DirectoryLock } from './directory-lock';
-import { registerModules, type RegisteredModule } from './modules';
+import { registerModules, type RegisteredModule, type RegisteredOperation } from './modules';
 import { inside, loadPages } from './pages';
 
 const { version } = require('../package.json') as { version: string };
@@ -81,10 +81,10 @@ function openSession(product: ProductEntry, directory: string, lock: DirectoryLo
       return enqueue(() => execute(module, operation, null, observation.revision));
     }
     if (request.method !== 'POST') return new Response(null, { status: 405 });
-    return enqueue(() => submit(request, module, operation));
+    return schedule(operation, () => submit(request, module, operation));
   }
 
-  async function submit(request: Request, module: RegisteredModule, operation: Operation) {
+  async function submit(request: Request, module: RegisteredModule, operation: RegisteredOperation) {
     if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
       return new Response(null, { status: 415 });
     }
@@ -99,11 +99,46 @@ function openSession(product: ProductEntry, directory: string, lock: DirectoryLo
     return execute(module, operation, input);
   }
 
-  async function execute(module: RegisteredModule, operation: Operation, input: unknown, revision?: string) {
+  async function invoke<T>(module: RegisteredModule, operation: RegisteredOperation, input: unknown,
+    finish: (value: Json | void) => T, mode: 'read' | 'write' = 'write') {
+    if ('transaction' in operation) {
+      const run = operation.transaction;
+      return database.transaction(module, async (use, snapshot) => finish(await run(input, use, snapshot)), mode);
+    }
+    let active = true;
+    let committed = false;
+    let settled: Promise<void> | undefined;
+    let failure: { error: unknown } | undefined;
+    const context: ActionContext = {
+      signal: shutdown.signal,
+      transaction(run) {
+        if (!active) return Promise.reject(new Error('模块操作已经结束'));
+        const result = enqueue(() => database.transaction(module, run));
+        // 事务按入队顺序结束，等待最后一次即可覆盖本次操作的所有提交。
+        settled = result.then(() => { committed = true; }, error => { failure ??= { error }; });
+        return result;
+      },
+    };
     try {
-      return await database.transaction(module, async (use, snapshot) => {
-        const data = (await operation(input, use, snapshot)) ?? null;
-        return Response.json({ data, version, revision }, { headers: { 'cache-control': 'no-store' } });
+      let value;
+      try {
+        value = await operation.action(input, context);
+      } finally {
+        active = false;
+        await settled;
+      }
+      if (failure) throw failure.error;
+      return finish(value);
+    } catch (error) {
+      if (committed) throw new Error('模块操作已部分提交，请查询结果', { cause: error });
+      throw error;
+    }
+  }
+
+  async function execute(module: RegisteredModule, operation: RegisteredOperation, input: unknown, revision?: string) {
+    try {
+      return await invoke(module, operation, input, value => {
+        return Response.json({ data: value ?? null, version, revision }, { headers: { 'cache-control': 'no-store' } });
       }, revision === undefined ? 'write' : 'read');
     } catch (error) {
       if (error instanceof NonEmptyDirectory) return rejectedOperation(409, error.message);
@@ -128,6 +163,9 @@ function openSession(product: ProductEntry, directory: string, lock: DirectoryLo
     tail = result.then(() => {}, () => {});
     return track(result);
   }
+  function schedule<T>(operation: RegisteredOperation, work: () => Promise<T>) {
+    return 'transaction' in operation ? enqueue(work) : track(work());
+  }
   function startBackground() {
     if (started || closed) return;
     started = true;
@@ -151,7 +189,7 @@ function openSession(product: ProductEntry, directory: string, lock: DirectoryLo
             if (!target || !operation) throw new Error('未注册的模块操作：' + id + '/' + name);
             const draft = structuredClone(input);
             try {
-              return await enqueue(() => database.transaction(target, (use, snapshot) => operation(draft, use, snapshot)));
+              return await schedule(operation, () => invoke(target, operation, draft, value => value));
             } catch (error) {
               throw (await storageFullError(error)) ?? error;
             }

@@ -26,6 +26,19 @@ interface ProductEntry {
 
 `ProductModule.observable?: readonly string[]` 列出本模块可供页面订阅的操作名。每个名称须已在 `operations` 中注册。选择只读取本模块已保存模型的操作，核心会用 `null` 调用它。模型写入提交或整份替换后，正在等待的订阅可以取得当前结果。[订阅 HTTP 请求](./http/modules.md#observe)
 
+## 在一次调用中分步提交
+
+需要访问外部服务，并在访问前后分别保存资料时，可以把方法注册到 `ProductModule.actions`。
+
+```ts
+type ActionContext = Pick<ModuleRuntime, 'signal' | 'transaction'>
+type ModuleAction = (input: unknown, context: ActionContext) => Json | void | Promise<Json | void>
+```
+
+`actions` 是操作名到 `ModuleAction` 的映射，与同模块的 `operations` 共用名称空间。页面通过 POST 调用，后台任务通过 `call()` 调用。可订阅的读取方法应注册在 `operations` 中。
+
+每次 `await context.transaction(use => …)` 单独提交一次，之后可在事务外等待外部回执。核心等本次操作发起的事务全部成功后才返回成功回执。如果后续步骤或事务失败，先前已提交的数据仍可查询。关闭资料目录时，核心中止 `signal` 并等待在途调用收尾。操作结束后，上下文失效。推送模块用这项能力先保存待确认记录，再将渠道的回执写回同一条记录。[推送渠道与调用方法](../extensions/push/api.md)
+
 ## 为模块提供后台运行函数
 
 ```ts
@@ -41,7 +54,7 @@ interface ProductModule {
 }
 ```
 
-扩展作者可通过可选的 `background` 声明后台工作。取得资料目录并完成宿主启动后，核心调用它一次。`transaction` 在本模块的模型上执行一次事务，返回提交后的结果。`call` 调用已注册的模块操作，默认输入为 `null`。每次调用都和页面操作共用事务队列，请在事务外发起下一次调用。
+扩展作者可通过可选的 `background` 声明后台工作。取得资料目录并完成宿主启动后，核心调用它一次。`transaction` 在本模块的模型上执行一次事务，返回提交后的结果。`call` 调用已注册的模块操作，默认输入为 `null`。页面与后台共用同一个事务队列。调用 `operations` 中的方法时，整个方法作为一次事务排队。调用 `actions` 中的方法时，每次 `transaction` 单独排队，等待外部服务期间其他操作仍可读写。请在事务外发起下一次调用。
 
 关闭时，核心中止 `signal` 并停止受理新的业务调用。后台函数应等待已发起的工作结束，按需用 `transaction` 记录收尾状态，然后结束自己的 Promise。后台函数结束时，运行上下文失效。
 

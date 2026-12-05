@@ -1,16 +1,15 @@
 const assert = require('node:assert/strict');
-const { execFile } = require('node:child_process');
 const { once } = require('node:events');
 const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { promisify } = require('node:util');
 const { setTimeout: delay } = require('node:timers/promises');
 const test = require('node:test');
 const { DataDirectoryInUseError, openProduct } = require('../src/packages/core');
 const { defineModel } = require('../src/packages/extension-contract');
 const { createTasksModule, every } = require('../src/packages/tasks');
 const { limitDatabasePages } = require('./fixtures/limited-storage.cjs');
+const { electron, runHostFixture } = require('./fixtures/run-host.cjs');
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'noyau-tasks-'));
@@ -33,21 +32,6 @@ async function read(session, module, operation, input = null) {
 const { createRequire } = require('node:module');
 const fromNotes = createRequire(require.resolve('../src/examples/notes/package.json'));
 const { OperationError } = fromNotes('@rain-noyau/extension-contract/client');
-const electron = createRequire(require.resolve('../src/examples/desktop/package.json'))('electron');
-const run = promisify(execFile);
-
-async function runHostFixture(host, file, args, interrupt = false) {
-  const command = [join(__dirname, 'fixtures', file), ...args];
-  if (host === electron && process.platform === 'linux') command.unshift('--no-sandbox');
-  let stdout;
-  if (interrupt) {
-    await assert.rejects(run(host, command, { timeout: 20000 }), error => {
-      stdout = error.stdout;
-      return !error.killed && typeof stdout === 'string' && /^{"/m.test(stdout);
-    });
-  } else ({ stdout } = await run(host, command, { timeout: 20000 }));
-  return JSON.parse(stdout.split(/\r?\n/).find(line => line.startsWith('{"')));
-}
 
 const Memo = defineModel('memo', { text: '', trigger: '' });
 const memos = { id: 'memos', models: [Memo], operations: {

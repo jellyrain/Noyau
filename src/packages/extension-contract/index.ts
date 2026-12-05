@@ -66,12 +66,16 @@ export interface ModuleRuntime {
   call(module: string, operation: string, input?: Json): Promise<Json | void>;
 }
 
+export type ActionContext = Pick<ModuleRuntime, 'signal' | 'transaction'>;
+export type ModuleAction = (input: unknown, context: ActionContext) => Json | void | Promise<Json | void>;
+
 export interface ProductModule {
   id: string;
   requires?: readonly string[];
   models?: readonly Model[];
   snapshotModels?: readonly string[];
   operations: Readonly<Record<string, Operation>>;
+  actions?: Readonly<Record<string, ModuleAction>>;
   observable?: readonly string[];
   background?(runtime: ModuleRuntime): Promise<void>;
 }

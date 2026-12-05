@@ -89,6 +89,12 @@ importers:
 
   src/packages/extension-contract: {}
 
+  src/packages/push:
+    dependencies:
+      '@rain-noyau/extension-contract':
+        specifier: workspace:0.1.0
+        version: link:../extension-contract
+
   src/packages/server:
     dependencies:
       '@rain-noyau/core':
