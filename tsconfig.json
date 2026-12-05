@@ -11,6 +11,9 @@
       "path": "src/packages/tasks"
     },
     {
+      "path": "src/packages/theme"
+    },
+    {
       "path": "src/packages/transfer"
     },
     {

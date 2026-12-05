@@ -4,12 +4,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { InvalidDraft, NonEmptyDirectory, type Collection, type Model, type ModelFields, type ModelSnapshot, type UseModel } from '@rain-noyau/extension-contract';
 import { createCollection, type StoredModel } from './collection';
 import type { RegisteredModule } from './modules';
+import type { ModuleObservation } from './observation';
 import { directoryLockFiles, type DirectoryLock } from './directory-lock';
 
 function openStorage(directory: string, modules: readonly RegisteredModule[]) {
   const db = new DatabaseSync(join(directory, 'noyau.sqlite'), { enableForeignKeyConstraints: true });
   const collections = new Map<RegisteredModule, Map<Model, StoredModel>>();
-  const sources = new Map<string, StoredModel>();
+  const sources = new Map<string, { collection: StoredModel; owner: RegisteredModule }>();
   try {
     db.exec('PRAGMA synchronous = FULL; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE');
     for (const module of modules) {
@@ -17,7 +18,7 @@ function openStorage(directory: string, modules: readonly RegisteredModule[]) {
       for (const model of module.models) {
         const collection = createCollection(db, module.id, model);
         registered.set(model, collection);
-        sources.set(module.id + ':' + model.name, collection);
+        sources.set(module.id + ':' + model.name, { collection, owner: module });
       }
       collections.set(module, registered);
     }
@@ -47,24 +48,37 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
     return openStorage(directory, modules);
   }
   let live: ReturnType<typeof openStorage> | undefined = reopen();
-  async function transaction<Result>(module: RegisteredModule, run: (use: UseModel, snapshot: ModelSnapshot) => Result | Promise<Result>) {
+  async function transaction<Result>(module: RegisteredModule, run: (use: UseModel, snapshot: ModelSnapshot) => Result | Promise<Result>,
+    mode: 'read' | 'write' = 'write') {
     const original = live ??= reopen();
     let current = original;
     let active = true;
+    const changed = new Set<ModuleObservation>();
+    function markChanged(owner: RegisteredModule) {
+      if (owner.observation) changed.add(owner.observation);
+    }
     function checkActive(storage = current) {
       if (!active || !current.db.isTransaction) throw new Error('模块操作已经结束');
       if (storage !== current) throw new Error('资料目录已替换');
+    }
+    function checkWritable(storage = current) {
+      checkActive(storage);
+      if (mode === 'read') throw new InvalidDraft('订阅读取不可修改资料');
     }
     function use<F extends ModelFields>(model: Model<F>): Collection<F> {
       checkActive();
       const storage = current;
       const stored = storage.collections.get(module)?.get(model);
       if (!stored) throw new Error('本模块未注册模型：' + model.name);
+      function writing() {
+        checkWritable(storage);
+        markChanged(module);
+      }
       return {
-        create(fields) { checkActive(storage); return stored.create(fields) as ReturnType<Collection<F>['create']>; },
+        create(fields) { writing(); return stored.create(fields) as ReturnType<Collection<F>['create']>; },
         get(where, options) { checkActive(storage); return stored.get(where, options) as ReturnType<Collection<F>['get']>; },
-        update(where, changes) { checkActive(storage); return stored.update(where, changes); },
-        remove(where) { checkActive(storage); return stored.remove(where); },
+        update(where, changes) { writing(); return stored.update(where, changes); },
+        remove(where) { writing(); return stored.remove(where); },
       };
     }
     function source(name: string) {
@@ -75,7 +89,7 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
       *read(model) {
         checkActive();
         const storage = current;
-        const rows = source(model).scan();
+        const rows = source(model).collection.scan();
         while (true) {
           checkActive(storage);
           const next = rows.next();
@@ -85,12 +99,12 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
         }
       },
       restoreIntoEmpty() {
-        checkActive();
+        checkWritable();
         if (current.directoryHasData()) throw new NonEmptyDirectory('请在空资料目录中导入，或确认整份替换');
         return inserter();
       },
       replaceAll() {
-        checkActive();
+        checkWritable();
         if (current !== original) throw new Error('本次操作已开始替换资料目录');
         try {
           current = openStorage(lock.beginReplacement(), modules);
@@ -108,7 +122,9 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
       const storage = current;
       return ({ model, ref, fields }) => {
         checkActive(storage);
-        source(model).restore(ref, fields);
+        const { collection, owner } = source(model);
+        collection.restore(ref, fields);
+        markChanged(owner);
       };
     }
     original.db.exec('BEGIN');
@@ -122,7 +138,9 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
         live = undefined;
         lock.markReady();
         live = reopen();
+        modules.forEach(markChanged);
       } else original.db.exec('COMMIT');
+      for (const observation of changed) observation.changed();
       return result;
     } catch (error) {
       if (live && original.db.isTransaction) original.db.exec('ROLLBACK');

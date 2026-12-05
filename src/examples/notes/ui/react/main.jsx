@@ -2,10 +2,13 @@ import React, { useEffect, useRef, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { edit, load, loadMore, localServer, newNote, recover, removeNote, save, selectAttachments, selectNote, snapshot, subscribe, toggleExportTag, transfer } from '../editor.js';
 import '../editor.css';
+import { mountThemePicker } from '../theme.js';
 
 function Editor() {
   const state = useSyncExternalStore(subscribe, snapshot);
   const passwordInput = useRef(null);
+  const themePicker = useRef(null);
+  useEffect(() => mountThemePicker(themePicker.current), []);
   useEffect(() => { void load(); }, []);
   return (
     <main>
@@ -19,6 +22,7 @@ function Editor() {
         <button disabled={!state.ready || state.busy} onClick={newNote}>新建</button>
         <button disabled={!state.selected || !state.ready || state.busy} onClick={removeNote}>删除</button>
         {localServer && <a href="/access/index.html" target="_blank" rel="noopener">局域网访问</a>}
+        <div ref={themePicker} />
       </nav>
       <form onSubmit={event => { event.preventDefault(); void save(); }}>
         <fieldset disabled={!state.ready}>

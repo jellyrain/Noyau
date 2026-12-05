@@ -21,5 +21,6 @@ aside: false
 | 开发任务 | 请求入口 |
 | --- | --- |
 | 调用业务模块 | [POST /api/modules/:module/:operation](./http/modules.md#call-operation) |
+| 订阅模块的读取结果 | [GET /api/modules/:module/:operation](./http/modules.md#observe) |
 | 读取或更新访问设置 | [GET /api/server/access](./http/server-access.md#get-access) · [POST /api/server/access](./http/server-access.md#set-access) |
 | 分享地址、签发 key 和验证访客 | [GET /api/server/urls](./http/server-access.md#urls) · [POST /api/server/key](./http/server-access.md#key) · [POST /api/server/verify](./http/server-access.md#verify) |

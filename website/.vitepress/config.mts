@@ -17,6 +17,7 @@ export default defineConfig({
       { text: '扩展包', activeMatch: '^/extensions/', items: [
         { text: 'Transfer · 导入与导出', link: '/extensions/transfer/' },
         { text: 'Tasks · 后台任务', link: '/extensions/tasks/' },
+        { text: 'Theme · 主题选择', link: '/extensions/theme/' },
       ] },
       { text: '示例', link: '/examples/notes', activeMatch: '^/examples/' },
     ],
@@ -49,6 +50,13 @@ export default defineConfig({
           { text: '安装与接入', link: '/extensions/tasks/' },
           { text: '方法与模块操作', link: '/extensions/tasks/api' },
           { text: 'HTTP 端点', link: '/extensions/tasks/http' },
+        ] },
+      ],
+      '/extensions/theme/': [
+        { text: 'Theme', items: [
+          { text: '安装与接入', link: '/extensions/theme/' },
+          { text: '方法与模块操作', link: '/extensions/theme/api' },
+          { text: 'HTTP 端点', link: '/extensions/theme/http' },
         ] },
       ],
       '/examples/': [

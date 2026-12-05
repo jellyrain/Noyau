@@ -1,9 +1,14 @@
 <script setup>
 import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { mountThemePicker } from '../theme.js';
 import { edit, load, loadMore, localServer, newNote, recover, removeNote, save, selectAttachments, selectNote, snapshot, subscribe, toggleExportTag, transfer } from '../editor.js';
 
 const state = shallowRef(snapshot());
 const passwordInput = ref(null);
+const themePicker = ref(null);
+let stopTheme;
+onMounted(() => { stopTheme = mountThemePicker(themePicker.value); });
+onUnmounted(() => stopTheme());
 const unsubscribe = subscribe(() => { state.value = snapshot(); });
 onMounted(load);
 onUnmounted(unsubscribe);
@@ -21,6 +26,7 @@ onUnmounted(unsubscribe);
       <button :disabled="!state.ready || state.busy" @click="newNote">新建</button>
       <button :disabled="!state.selected || !state.ready || state.busy" @click="removeNote">删除</button>
       <a v-if="localServer" href="/access/index.html" target="_blank" rel="noopener">局域网访问</a>
+      <div ref="themePicker"></div>
     </nav>
     <form @submit.prevent="save">
       <fieldset :disabled="!state.ready">

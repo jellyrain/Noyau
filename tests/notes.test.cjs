@@ -48,6 +48,7 @@ function checkFrameworkVersions(runtime, t) {
     coreContract: fromCore('@rain-noyau/extension-contract/package.json').version,
     productContract: fromNotes('@rain-noyau/extension-contract/package.json').version,
     transfer: fromNotes('@rain-noyau/transfer/package.json').version,
+    theme: fromNotes('@rain-noyau/theme/package.json').version,
   };
   t.diagnostic(JSON.stringify({ runtime, expected, versions }));
   assert.match(expected, /^\d+\.\d+\.\d+$/);
@@ -111,6 +112,86 @@ async function save(page, title, body) {
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await page.getByText('已保存', { exact: true }).waitFor();
 }
+
+test('主题选择在成功回执后确认，强退换端和新开、重连的产品页沿用已保存的样式', { timeout: 60000 }, async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'noyau-theme-handoff-'));
+  let desktop, server, browser;
+  t.after(async () => {
+    await browser?.close();
+    await server?.close();
+    await desktop?.close();
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  async function appearance(page) {
+    await page.getByRole('button', { name: '外观', exact: true }).click();
+    return page.getByRole('dialog', { name: '主题' });
+  }
+  async function colors(page, id) {
+    await page.waitForFunction(id => document.documentElement.dataset.theme === id, id);
+    return page.evaluate(() => ['textarea', 'nav button', 'dialog'].map(selector =>
+      getComputedStyle(document.querySelector(selector)).backgroundColor));
+  }
+  desktop = await openDesktopPage(directory, 'vue');
+  const picker = await appearance(desktop.page);
+  const light = await colors(desktop.page, 'light');
+  await picker.getByLabel('深色').check();
+  await picker.getByText('主题选择已保存').waitFor();
+  const dark = await colors(desktop.page, 'dark');
+  dark.forEach((color, i) => assert.notEqual(color, light[i]));
+  await desktop.crash();
+  desktop = undefined;
+
+  server = await startServer(directory, 'react');
+  browser = await chromium.launch({ channel: 'chrome' });
+  const first = await browser.newPage({ colorScheme: 'light' });
+  const second = await browser.newPage();
+  await Promise.all([first.goto(server.url), second.goto(server.url)]);
+  const firstPicker = await appearance(first);
+  assert.deepEqual(await colors(first, 'dark'), dark);
+  await colors(second, 'dark');
+
+  const offline = await browser.newPage();
+  const disconnected = Promise.withResolvers();
+  await offline.route('**/api/modules/theme/current?since=*', async route => {
+    await route.abort('internetdisconnected');
+    disconnected.resolve();
+  });
+  await offline.goto(server.url);
+  await colors(offline, 'dark');
+  await disconnected.promise;
+  await offline.context().setOffline(true);
+  await offline.unroute('**/api/modules/theme/current?since=*');
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  await first.route('**/api/modules/theme/select', async route => {
+    const response = await route.fetch();
+    await release.promise;
+    await route.fulfill({ response });
+  });
+  await firstPicker.getByLabel('护眼').check();
+  const eyeCare = await colors(second, 'eye-care');
+  eyeCare.forEach((color, i) => assert.notEqual(color, dark[i]));
+  assert.equal(await firstPicker.getByText('主题选择已保存').count(), 0);
+  release.resolve();
+  await firstPicker.getByText('主题选择已保存').waitFor();
+  assert.equal(await offline.evaluate(() => document.documentElement.dataset.theme), 'dark');
+  await offline.context().setOffline(false);
+  assert.deepEqual(await colors(offline, 'eye-care'), eyeCare);
+  const fresh = await browser.newPage();
+  await fresh.goto(server.url);
+  assert.deepEqual(await colors(fresh, 'eye-care'), eyeCare);
+  const secondPicker = await appearance(second);
+  await secondPicker.getByLabel('浅色').check();
+  await colors(first, 'light');
+  await secondPicker.getByLabel('护眼').check();
+  await colors(first, 'eye-care');
+  assert.equal(await firstPicker.getByText('主题选择已保存').count(), 0);
+  await killAndWait(server.child);
+  server = undefined;
+  desktop = await openDesktopPage(directory, 'vue');
+  await appearance(desktop.page);
+  assert.deepEqual(await colors(desktop.page, 'eye-care'), eyeCare);
+});
 
 async function interceptSaveReceipts(page, receive) {
   await page.exposeFunction('receiveSaveReceipt', receive);
@@ -361,8 +442,8 @@ async function editAndReopen(runtime, ui, open, t, reopen = open) {
       await page.getByLabel('正文').fill('只改选中的笔记');
       await page.getByRole('button', { name: '保存', exact: true }).click();
       await page.getByText('已保存', { exact: true }).waitFor();
-      page.once('dialog', dialog => dialog.accept());
       await page.getByRole('button', { name: '删除', exact: true }).click();
+      await page.getByRole('dialog', { name: '删除当前笔记？' }).getByRole('button', { name: '删除' }).click();
       await page.getByText('已删除', { exact: true }).waitFor();
       await selector.selectOption({ label: '首条笔记' });
       await page.waitForFunction(() => document.querySelector('textarea')?.value === '原文 A');
@@ -411,14 +492,11 @@ test('桌面主窗口和本机产品页各自从空目录导入加密包，读�
       await save(page, '目标旧标题', '目标旧正文');
       for (const confirmed of [false, true]) {
         await page.getByLabel('导入导出口令').fill('跨端试读口令');
-        let warning;
-        page.once('dialog', dialog => {
-          warning = dialog.message();
-          return confirmed ? dialog.accept() : dialog.dismiss();
-        });
         await page.getByRole('button', { name: '从文件导入' }).click();
+        const dialog = page.getByRole('dialog', { name: /整份替换当前资料目录/ });
+        assert.match(await dialog.textContent(), /未完成任务/);
+        await dialog.getByRole('button', { name: confirmed ? '替换资料' : '取消' }).click();
         await page.getByText(confirmed ? '已导入 1 条记录' : '已取消导入', { exact: true }).waitFor();
-        assert.match(warning, /未完成任务/);
         assert.equal(await page.getByLabel('导入导出口令').inputValue(), '');
         await page.waitForFunction(title => document.getElementById('title').value === title, confirmed ? '跨端笔记' : '目标旧标题');
       }
