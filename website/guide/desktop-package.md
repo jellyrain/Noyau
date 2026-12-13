@@ -40,13 +40,19 @@ console.table(manifest)
 | --- | --- | --- |
 | Windows x64，兼容目标为 Windows 10 22H2 起 | `.zip`、`.exe` | 解压后双击 `hello/hello.exe`，或运行安装包后双击桌面上的 `hello` 快捷方式 |
 | Windows 11 ARM64 | `.zip`、`.exe` | 与 Windows x64 相同 |
-| Ubuntu 24.04 x64、ARM64 | `.tar.gz` | 解压后在文件管理器中打开 `hello/hello` |
+| Ubuntu 24.04 x64、ARM64 | `.tar.gz` | 管理员解压后，普通用户在文件管理器中打开 `/opt/hello/hello` |
 
 每个入口都应打开显示「你好，Noyau！」的窗口。Windows 安装版默认装到当前用户的 `%LOCALAPPDATA%\Programs\hello`。已有同名目录或快捷方式时，安装程序会提示并停止。只交付免安装版时，在上面的选项里加上 `formats: ['zip']`。
 
 ## 核对最终文件
 
 在 Windows x64 上，输出目录中应有 `hello-1.0.0-desktop-windows-x64.zip`、`hello-1.0.0-desktop-windows-x64.exe` 和 `manifest.json`。清单为每个文件记录实际使用的 Noyau 版本及 SHA-256。用 PowerShell 的 `Get-FileHash dist/hello-1.0.0/* -Algorithm SHA256` 或 Ubuntu 的 `sha256sum dist/hello-1.0.0/*.tar.gz` 核对摘要。
+
+Ubuntu 24.04 上，Electron 的沙箱助手 `chrome-sandbox` 需要由 root 持有并保留模式 `4755`。确认归档来源可信、摘要相符且 `/opt/hello` 尚不存在后，在项目根目录让管理员执行以下命令。解压完成后，用普通用户从文件管理器打开程序。
+
+```sh
+sudo tar --extract --gzip --keep-old-files --same-permissions --directory /opt --file dist/hello-1.0.0/*.tar.gz
+```
 
 在本地 Windows 11 x64、Windows 11 ARM64 或对应架构的 Ubuntu 24.04 上，分别验收每个准备交付的文件。用自己的产品保存一条可识别的内容，关闭窗口，从同一入口重新打开，核对读回值。免安装版和安装版分别记录文件名、摘要、入口和实测结果。
 

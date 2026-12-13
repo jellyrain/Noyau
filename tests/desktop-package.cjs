@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { execFileSync, spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { createHash } = require('node:crypto');
-const { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } = require('node:fs');
 const { machine, tmpdir, version: osVersion } = require('node:os');
 const { join, relative, resolve } = require('node:path');
 const test = require('node:test');
@@ -18,7 +18,7 @@ test('最小笔记从桌面发布包的图形入口保存，关闭重开后读�
   const root = mkdtempSync(join(tmpdir(), 'noyau package '));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
   const output = process.argv[2] ? resolve(process.argv[2]) : join(root, 'out');
-  execFileSync(process.execPath, [join(example, 'pack.cjs'), output], { stdio: 'inherit' });
+  if (windows) execFileSync(process.execPath, [join(example, 'pack.cjs'), output], { stdio: 'inherit' });
   const manifest = JSON.parse(readFileSync(join(output, 'manifest.json')));
   const formats = windows ? ['zip', 'exe'] : ['tar.gz'];
   assert.deepEqual(manifest.map(item => item.format), formats);
@@ -41,15 +41,25 @@ async function verifyPackage(root, output, item) {
     product: 'notes', version, runtime: 'desktop', platform, arch: process.arch, format, file, noyauVersion,
     sha256: createHash('sha256').update(readFileSync(archive)).digest('hex'),
   });
-  const bundle = format === 'exe' ? join(root, 'Programs/notes') : join(root, 'notes');
+  let bundle;
   let executablePath;
   if (format === 'exe') {
     const desktop = join(root, 'Desktop');
     execFileSync(archive, ['--install', join(root, 'Programs'), desktop]);
+    bundle = join(root, 'Programs/notes');
     executablePath = join(desktop, 'notes.lnk');
-  } else {
+  } else if (format === 'zip') {
     execFileSync('tar', ['-xf', archive, '-C', root]);
-    executablePath = join(bundle, windows ? 'notes.exe' : 'notes');
+    bundle = join(root, 'notes');
+    executablePath = join(bundle, 'notes.exe');
+  } else {
+    bundle = '/opt/notes';
+    executablePath = join(bundle, 'notes');
+    const sandbox = statSync(join(bundle, 'chrome-sandbox'));
+    assert.equal(sandbox.uid, 0);
+    assert.equal(sandbox.mode & 0o7777, 0o4755);
+    assert.notEqual(process.getuid(), 0);
+    execFileSync('tar', ['--compare', '--gzip', '--file', archive, '--directory', join(bundle, '..')]);
   }
   const product = JSON.parse(readFileSync(join(bundle, 'resources/app/package.json')));
   assert.equal(product.productName, item.product);
@@ -66,7 +76,7 @@ async function verifyPackage(root, output, item) {
         const actual = { title: await title.inputValue(), body: await body.inputValue() };
         assert.deepEqual(actual, expected);
         const system = windows ? osVersion() : readFileSync('/etc/os-release', 'utf8').match(/^PRETTY_NAME="(.*)"$/m)[1];
-        return { ...item, system, entry: relative(root, executablePath), expected, actual };
+        return { ...item, system, entry: windows ? relative(root, executablePath) : executablePath, expected, actual };
       }
       await title.fill(expected.title);
       await body.fill(expected.body);

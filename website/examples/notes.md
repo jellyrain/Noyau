@@ -45,10 +45,19 @@ pnpm serve
 
 ## 验收桌面发布包 {#desktop-package}
 
-完成本页的「准备示例」后，在仓库根目录运行下面的命令。每次指定一个新目录。Ubuntu 无图形桌面时，可在命令前加 `xvfb-run -a`。
+完成本页的「准备示例」后，在仓库根目录运行下面的命令。每次指定一个新输出目录。Windows 上运行以下命令即可构建并验收两种格式。
 
 ```sh
 node tests/desktop-package.cjs dist/desktop
+```
+
+Ubuntu 24.04 上先构建并核对归档。确认摘要与 `dist/desktop/manifest.json` 一致且 `/opt/notes` 尚不存在后，由管理员解压以保留 Electron 沙箱助手的权限。最后一条命令由普通用户运行。在已有图形桌面上可以省略 `xvfb-run -a`。
+
+```sh
+node src/examples/desktop/pack.cjs dist/desktop
+sha256sum dist/desktop/*.tar.gz
+sudo tar --extract --gzip --keep-old-files --same-permissions --directory /opt --file dist/desktop/*.tar.gz
+xvfb-run -a node tests/desktop-package.cjs dist/desktop
 ```
 
 Windows 会生成并分别验收免安装版和安装版，Ubuntu 会验收解压后的程序。测试从图形入口启动最小笔记，把最终文件名写入标题，把「从图形入口重开」写入正文。看到「已保存」后关闭窗口，再从同一入口打开并核对这两个值。安装版在临时目录中安装和创建快捷方式。

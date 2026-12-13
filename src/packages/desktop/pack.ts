@@ -20,8 +20,8 @@ interface DesktopPackageOptions {
 
 const windows = process.platform === 'win32';
 const target = windows
-  ? { platform: 'windows', suffix: '.exe', formats: ['zip', 'exe'], archive: 'payload.zip', tar: '-acf' } as const
-  : { platform: 'ubuntu', suffix: '', formats: ['tar.gz'], archive: 'payload.tar.gz', tar: '-czf' } as const;
+  ? { platform: 'windows', suffix: '.exe', formats: ['zip', 'exe'], archive: 'payload.zip' } as const
+  : { platform: 'ubuntu', suffix: '', formats: ['tar.gz'], archive: 'payload.tar.gz' } as const;
 
 function checkElectron(executable: string) {
   const fd = openSync(executable, 'r');
@@ -70,7 +70,9 @@ function stage(options: DesktopPackageOptions, directory: string) {
   checkElectron(join(dist, executable));
   const bundle = join(directory, product);
   cpSync(dist, bundle, { recursive: true });
-  renameSync(join(bundle, executable), join(bundle, product + target.suffix));
+  const launcher = join(bundle, product + target.suffix);
+  if (product !== 'electron' && existsSync(launcher)) throw new Error('产品标识与 Electron 运行文件重名：' + product);
+  renameSync(join(bundle, executable), launcher);
   if (windows) renameSync(join(bundle, 'electron_wer.dll'), join(bundle, product + '_wer.dll'));
   rmSync(join(bundle, 'resources/default_app.asar'), { force: true });
   const app = join(bundle, 'resources/app');
@@ -88,6 +90,20 @@ function stage(options: DesktopPackageOptions, directory: string) {
   const { noyauVersion, electronVersion } = copyDependencies(project, app);
   if (readFileSync(join(dist, 'version'), 'utf8').trim() !== electronVersion) throw new Error('Electron 版本与桌面框架不匹配');
   return { product, version, noyauVersion };
+}
+
+function archiveProduct(content: string, product: string, payload: string) {
+  if (windows) {
+    execFileSync('tar', ['-acf', payload, '-C', content, product]);
+    return;
+  }
+  const archive = join(dirname(payload), 'payload.tar');
+  const sandbox = product + '/chrome-sandbox';
+  const owner = ['--owner=0', '--group=0', '-C', content];
+  // 只给 Electron 自带的沙箱助手保留 setuid，清除产品和依赖中的特殊权限。
+  execFileSync('tar', ['-cf', archive, ...owner, '--mode=u-s,g-s,go-w', '--exclude=' + sandbox, product]);
+  execFileSync('tar', ['-rf', archive, ...owner, '--mode=4755', sandbox]);
+  execFileSync('gzip', [archive]);
 }
 
 function buildInstaller(directory: string, product: string, output: string) {
@@ -118,7 +134,7 @@ export function packDesktop(options: DesktopPackageOptions) {
     const content = join(directory, 'content');
     const meta = { ...stage(options, content), runtime: 'desktop', platform: target.platform, arch } as const;
     const payload = join(directory, target.archive);
-    execFileSync('tar', [target.tar, payload, '-C', content, product]);
+    archiveProduct(content, product, payload);
     const artifacts = join(directory, 'artifacts');
     mkdirSync(artifacts);
     const manifest = formats.map(format => {

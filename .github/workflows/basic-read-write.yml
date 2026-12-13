@@ -55,7 +55,10 @@ jobs:
         run: node tests/desktop-package.cjs dist/desktop ${{ matrix.arch }}
       - name: 从解压后的图形入口重开笔记
         if: runner.os == 'Linux'
-        run: xvfb-run -a node tests/desktop-package.cjs dist/desktop ${{ matrix.arch }}
+        run: |
+          node src/examples/desktop/pack.cjs dist/desktop
+          sudo tar --extract --gzip --keep-old-files --same-permissions --directory /opt --file dist/desktop/*.tar.gz
+          xvfb-run -a node tests/desktop-package.cjs dist/desktop ${{ matrix.arch }}
       - uses: actions/upload-artifact@v4
         if: matrix.os != 'windows-2025'
         with:
