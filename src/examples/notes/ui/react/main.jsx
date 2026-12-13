@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { edit, load, loadMore, localServer, newNote, recover, removeNote, save, selectAttachments, selectNote, snapshot, subscribe, toggleExportTag, transfer } from '../editor.js';
+import { edit, installUpdate, load, loadMore, localServer, newNote, recover, removeNote, save, selectAttachments, selectNote, snapshot, subscribe, toggleExportTag, transfer } from '../editor.js';
 import '../editor.css';
 import { mountThemePicker } from '../theme.js';
 
@@ -12,7 +12,7 @@ function Editor() {
   useEffect(() => { void load(); }, []);
   return (
     <main>
-      <header><h1>笔记</h1><small aria-label="框架版本">{state.version && 'Noyau ' + state.version}</small></header>
+      <header><h1>笔记 {state.desktopVersion}</h1><small aria-label="框架版本">{state.version && 'Noyau ' + state.version}</small></header>
       <nav aria-label="笔记操作">
         <select aria-label="选择笔记" value={state.selected?.$ref ?? ''} disabled={!state.ready || state.busy} onChange={event => selectNote(event.target.value)}>
           <option value="">新笔记</option>
@@ -23,7 +23,9 @@ function Editor() {
         <button disabled={!state.selected || !state.ready || state.busy} onClick={removeNote}>删除</button>
         {localServer && <a href="/access/index.html" target="_blank" rel="noopener">局域网访问</a>}
         <div ref={themePicker} />
+        {state.desktopVersion && <button disabled={!state.canSave || state.busy} onClick={installUpdate}>安装更新</button>}
       </nav>
+      {state.updateStatus && <p role="status">{state.updateStatus}</p>}
       <form onSubmit={event => { event.preventDefault(); void save(); }}>
         <fieldset disabled={!state.ready}>
           <label htmlFor="title">标题</label>

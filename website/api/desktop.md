@@ -37,6 +37,7 @@ function packDesktop(options: {
   files?: readonly string[]
   output: string
   formats?: readonly Format[]
+  upgrade?: { directory: string }
 }): Array<{
   product: string
   version: string
@@ -55,5 +56,25 @@ function packDesktop(options: {
 - `entry` 是 Electron 主进程入口。`files` 列出附带的文件和目录，默认为空数组。两者都用相对项目目录的路径，目录会递归复制。请直接指定实际文件，避开符号链接、资料目录和输出目录。
 - `output` 是尚未创建的输出目录。它和 `project` 的相对路径均从调用脚本时的工作目录解析。
 - `formats` 默认选择本机的全部格式。Windows 可选 `zip`、`exe` 中的一种或两种。Linux 构建机生成面向 Ubuntu 24.04 的 `tar.gz`。清单中的 `platform` 表示交付目标，验收时请在对应架构的目标系统上运行最终文件。
+- `upgrade` 可选。设置后，`entry` 指向下方的产品工厂。用相对用户主目录的路径指定 `directory`，例如 `.noyau/notes`。第一次启动时入口会绑定实际资料目录。省略 `upgrade` 时仍直接运行原来的 Electron 入口。
 
 返回值与输出目录中的 `manifest.json` 内容相同。每项包含产品标识和版本、运行端、平台、架构、格式、文件名、实际框架版本及最终文件的 SHA-256 十六进制摘要。依赖缺失、框架版本不一致、平台或格式不受支持、输出目录已存在或打包失败时抛出错误。
+
+## 支持升级的桌面包 {#desktop-update}
+
+启用 `upgrade` 后，`entry` 使用 CommonJS 导出一个同步函数。框架会打开主窗口，产品只需返回带有[首次启动声明](./product-entry.md#launch-product)的产品入口。
+
+```ts
+type UpdateFile = { version: string; file: string; sha256: string }
+
+function createProduct(directory: string, desktop: {
+  format: 'zip' | 'exe' | 'tar.gz'
+  update?(folder: string, item: UpdateFile): void
+}): ProductEntry & { upgrade: UpgradeDeclaration }
+```
+
+- `directory` 是资料目录的实际路径。`format` 是当前安装使用的发布格式。
+- `update(folder, item)` 由运行中的 App 调用。`folder` 是本地更新包所在的目录，`item` 是可信发布清单中与当前产品、平台、架构和格式匹配的条目。调用前请由产品确认来源和版本。不要直接采用页面传入的文件路径或摘要。
+- 只有运行中的 App 会收到 `update`。在程序切换前，框架还会调用工厂读取新旧声明，此时省略 `update`。请将发起升级等操作放进事件处理函数，避免在创建产品入口时打开窗口或修改资料。`upgrade.version` 须与应用自身的 `package.json` 一致。
+
+文件名、版本或 SHA-256 校验失败时，`update` 抛出错误，App 仍可使用。校验通过后返回 `undefined`，请求正常退出。框架在退出后再次校验缓存中的副本，切换应用文件并打开候选程序。调用返回时仍需等待首次启动确认。[接入桌面升级](../guide/desktop-package.md#upgrade)

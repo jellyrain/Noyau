@@ -59,7 +59,7 @@ export async function runDesktop(product: HostProduct, directory: string, option
     await window.loadURL(pageUrl);
     const mainWindow = window;
     await session.startHost({
-      async report(message) { await dialog.showMessageBox({ type: 'warning', message }); },
+      report(message) { void dialog.showMessageBox({ type: 'warning', message }); },
       confirmUpgrade: () => options?.confirmUpgrade?.(mainWindow),
       active: () => !mainWindow.isDestroyed(),
       read: (path, body) => mainWindow.webContents.executeJavaScript(`

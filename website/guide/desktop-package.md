@@ -57,3 +57,70 @@ sudo tar --extract --gzip --keep-old-files --same-permissions --directory /opt -
 在本地 Windows 11 x64、Windows 11 ARM64 或对应架构的 Ubuntu 24.04 上，分别验收每个准备交付的文件。用自己的产品保存一条可识别的内容，关闭窗口，从同一入口重新打开，核对读回值。免安装版和安装版分别记录文件名、摘要、入口和实测结果。
 
 [用最小笔记自动复验](../examples/notes.md#desktop-package) · [打包 API](../api/desktop.md#pack-desktop)
+
+## 让用户从 App 安装更新 {#upgrade}
+
+如果要让用户在升级中断后仍能双击原来的图标，请从第一份发布包开始保留固定入口。新旧版都使用相同的产品标识、资料目录、平台、架构、发布格式和 Electron 版本。固定入口会切换产品代码、页面和运行依赖。更换 Electron 运行时需要单独部署。
+
+以本页的 `hello` 为例。在 `pack.cjs` 的 `packDesktop()` 选项中加上 `upgrade: { directory: '.hello-noyau' }`。将 `desktop.cjs` 改成下面的工厂函数。原来的问候页面没有业务记录，示例通过产品的读取操作确认空结果。有数据的产品请读取实际记录，并在 `confirm` 中核对迁移后的预期值。
+
+```js [desktop.cjs]
+const { dialog } = require('electron')
+const { readFileSync } = require('node:fs')
+const { dirname } = require('node:path')
+const product = require('./product.cjs')
+const { version } = require('./package.json')
+
+module.exports = (directory, { format, update }) => ({
+  ...product,
+  modules: [...product.modules, {
+    id: 'hello',
+    observable: ['read'],
+    operations: { read() { return [] } },
+    actions: {
+      async install() {
+        const { filePaths } = await dialog.showOpenDialog({
+          title: '选择来自可信来源的 manifest.json',
+          filters: [{ name: '发布清单', extensions: ['json'] }],
+        })
+        if (!filePaths.length) return '已取消'
+        const items = JSON.parse(readFileSync(filePaths[0], 'utf8'))
+        const item = items.find(file => file.product === 'hello' && file.format === format)
+        if (!item) return '未找到对应格式的更新包'
+        update(dirname(filePaths[0]), item)
+        return '正在升级'
+      },
+    },
+  }],
+  upgrade: {
+    version, timeoutMs: 30000,
+    read: { module: 'hello', operation: 'read' },
+    confirm(actual, previous) {
+      return Array.isArray(actual) && actual.length === 0 && previous.length === 0
+    },
+  },
+})
+```
+
+在 `ui/index.html` 的 `</body>` 前加入一个按钮。在 1.0.0 打包后，把问候语和 `package.json` 的产品版本一起改为 1.1.0，另选新输出目录，再运行 `node pack.cjs`。
+
+```html
+<button id="install">安装更新</button>
+<output id="result"></output>
+<script>
+  document.querySelector('#install').onclick = async () => {
+    const res = await fetch('/api/modules/hello/install', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: 'null',
+    })
+    document.querySelector('#result').textContent = res.ok ? (await res.json()).data : '升级失败'
+  }
+</script>
+```
+
+从旧版图标打开 1.0.0，点击「安装更新」，选择自己构建的 1.1.0 目录中的 `manifest.json`。把清单和更新包放在一起。分发时请通过可信渠道取得清单，SHA-256 可以核对文件内容，无法确认清单的来源。
+
+校验通过后，旧版完成在途写入并退出。固定入口切换程序，自动打开显示新问候语的窗口。关闭后再双击原图标，仍应看到 1.1.0 的问候语。
+
+- Windows 免安装版在原目录切换程序，安装版继续使用原桌面快捷方式。
+- Ubuntu 保留 `/opt/hello/hello` 和管理员安装的沙箱助手。普通用户首次打开时，框架在该用户的应用数据目录中建立可更新的程序副本。后续升级无需改写 `/opt`。
+- 切换中断时，原图标会打开旧版和原资料，显示恢复结果。确认[升级成功](./upgrade.md)后清理中断，原图标会打开新版和配套资料，继续清理旧程序和更新包缓存。

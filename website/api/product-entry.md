@@ -95,6 +95,7 @@ interface ProductLauncher {
   installation: string
   directory: string
   command(program: string, directory: string, upgradeId?: string): readonly [string, ...string[]]
+  updateOnExit?(request: unknown): ProductLauncher['update']
   update?: {
     load(program: string, directory: string): ProductEntry & { upgrade: UpgradeDeclaration }
     download(cache: string): void | Promise<void>
@@ -109,6 +110,7 @@ function launchProduct(options: ProductLauncher): Promise<number>
 - `directory` 是与该安装目录配对的资料目录，二者不能互相包含。首次普通启动可以创建资料目录。后续启动使用同一实际路径。
 - `command` 返回可执行文件及其参数。直接启动 Electron 或 Node.js 进程，保留与固定入口的进程间通信。把传入的实际程序目录、资料目录和可选的 `upgradeId` 交给程序。候选程序须将标识传给 [runDesktop()](./desktop.md#run-desktop) 或 [serve()](./server.md#serve)。正常启动与恢复旧程序时省略标识。
 - 仅在用户要求升级时传入 `update`。`load` 分别从旧程序和候选程序目录加载共享产品入口，只读取声明。框架取得资料目录独占权，记录程序版本、实际目录、资料版本及读取结果。`download` 将安装包存入框架缓存，`unpack` 核对并将完整程序解包到候选目录。两个回调完成后框架切换程序。准备失败请抛出错误。
+- `updateOnExit` 用于从运行中的 App 发起升级。设置后，子进程可用 `process.send({ update: request })` 请求升级。子进程以退出码 0 结束后，框架将最后一份请求传给回调。返回与 `update` 相同的配置即可开始升级，返回 `undefined` 则结束。异常退出会丢弃请求。使用[支持升级的桌面包](./desktop.md#desktop-update)时，框架已经接好这个回调。
 - `version` 是当前产品的程序版本。新旧版本须不同。`timeoutMs` 是新版首次启动的最长等待时间，取 1 至 2147483647 之间的整数毫秒。无需迁移时从候选进程启动起计时，需要迁移时从迁移完成起计时。
 - `read` 指定本版产品在 `observable` 中声明的读取操作，省略的 `input` 按 `null` 处理。旧版读取结果作为 `previous`，新版从主窗口或本机接口取得的结果作为 `actual`。产品在 `confirm` 中按迁移规则核对两者，只有返回 `true` 才确认就绪。可以接受正常读到的空结果。读取出错请抛出错误。
 

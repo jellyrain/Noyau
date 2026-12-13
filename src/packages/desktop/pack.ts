@@ -1,13 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import {
   closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync,
   realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { copyDependencies, dependency, readPackage } from './dependencies';
-
-type Format = 'zip' | 'exe' | 'tar.gz';
+import { copyDependencies, dependency } from './dependencies';
+import { fileName, platform, productVersion, readPackage, sha256, type Format } from './artifact';
 
 interface DesktopPackageOptions {
   project: string;
@@ -16,12 +14,13 @@ interface DesktopPackageOptions {
   files?: readonly string[];
   output: string;
   formats?: readonly Format[];
+  upgrade?: { directory: string };
 }
 
 const windows = process.platform === 'win32';
 const target = windows
-  ? { platform: 'windows', suffix: '.exe', formats: ['zip', 'exe'], archive: 'payload.zip' } as const
-  : { platform: 'ubuntu', suffix: '', formats: ['tar.gz'], archive: 'payload.tar.gz' } as const;
+  ? { suffix: '.exe', formats: ['zip', 'exe'], archive: 'payload.zip' } as const
+  : { suffix: '', formats: ['tar.gz'], archive: 'payload.tar.gz' } as const;
 
 function checkElectron(executable: string) {
   const fd = openSync(executable, 'r');
@@ -41,22 +40,11 @@ function writeJson(path: string, value: object) {
   writeFileSync(path, JSON.stringify(value, null, 2) + '\n');
 }
 
-function sha256(path: string) {
-  const hash = createHash('sha256');
-  const buffer = Buffer.allocUnsafe(1024 * 1024);
-  const fd = openSync(path, 'r');
-  try {
-    let size;
-    while ((size = readSync(fd, buffer)) > 0) hash.update(buffer.subarray(0, size));
-    return hash.digest('hex');
-  } finally { closeSync(fd); }
-}
-
 function stage(options: DesktopPackageOptions, directory: string) {
   const { product, entry, files = [] } = options;
   const project = realpathSync(options.project);
   const { name = product, version, type, imports, exports } = readPackage(project);
-  if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.test(version)) throw new Error('请在 package.json 中指定产品版本');
+  if (!productVersion.test(version)) throw new Error('请在 package.json 中指定产品版本');
   const sources = [entry, ...files].map(file => {
     const path = relative(project, resolve(project, file));
     if (!path || isAbsolute(file) || isAbsolute(path) || path.split(sep).some(part => part === '..' || part === 'node_modules')) {
@@ -75,8 +63,9 @@ function stage(options: DesktopPackageOptions, directory: string) {
   renameSync(join(bundle, executable), launcher);
   if (windows) renameSync(join(bundle, 'electron_wer.dll'), join(bundle, product + '_wer.dll'));
   rmSync(join(bundle, 'resources/default_app.asar'), { force: true });
-  const app = join(bundle, 'resources/app');
-  mkdirSync(app);
+  const root = join(bundle, 'resources/app');
+  const app = options.upgrade ? join(root, 'current') : root;
+  mkdirSync(app, { recursive: true });
   for (const path of sources) {
     cpSync(join(project, path), join(app, path), {
       recursive: true,
@@ -89,6 +78,21 @@ function stage(options: DesktopPackageOptions, directory: string) {
   writeJson(join(app, 'package.json'), { name, productName: product, version, type, imports, exports, main: entry });
   const { noyauVersion, electronVersion } = copyDependencies(project, app);
   if (readFileSync(join(dist, 'version'), 'utf8').trim() !== electronVersion) throw new Error('Electron 版本与桌面框架不匹配');
+  if (options.upgrade) {
+    const { directory } = options.upgrade;
+    if (!directory || isAbsolute(directory) || directory.split(/[\\/]/).includes('..')) {
+      throw new Error('请指定用户主目录下的相对资料目录');
+    }
+    for (const name of ['core', 'extension-contract']) {
+      const path = join('node_modules', '@rain-noyau', name);
+      cpSync(join(app, path), join(root, path), { recursive: true });
+    }
+    cpSync(join(__dirname, 'launcher.js'), join(root, 'launcher.cjs'));
+    for (const file of ['update.js', 'artifact.js']) cpSync(join(__dirname, file), join(root, file));
+    writeJson(join(root, 'package.json'), {
+      name, productName: product, version, main: 'launcher.cjs', directory, electronVersion, platform, arch: process.arch,
+    });
+  }
   return { product, version, noyauVersion };
 }
 
@@ -132,13 +136,13 @@ export function packDesktop(options: DesktopPackageOptions) {
   const directory = mkdtempSync(join(dirname(output), '.noyau-pack-'));
   try {
     const content = join(directory, 'content');
-    const meta = { ...stage(options, content), runtime: 'desktop', platform: target.platform, arch } as const;
+    const meta = { ...stage(options, content), runtime: 'desktop', platform, arch } as const;
     const payload = join(directory, target.archive);
     archiveProduct(content, product, payload);
     const artifacts = join(directory, 'artifacts');
     mkdirSync(artifacts);
     const manifest = formats.map(format => {
-      const file = `${product}-${meta.version}-desktop-${meta.platform}-${meta.arch}.${format}`;
+      const file = fileName({ product, format }, meta.version);
       const path = join(artifacts, file);
       if (format === 'exe') buildInstaller(directory, product, path);
       else cpSync(payload, path);
