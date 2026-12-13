@@ -16,7 +16,9 @@
   },
   "files": [
     "dist",
-    "Installer.cs"
+    "Installer.cs",
+    "Launcher.cs",
+    "launcher.c"
   ],
   "dependencies": {
     "@rain-noyau/core": "workspace:0.1.0",

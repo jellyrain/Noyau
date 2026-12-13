@@ -52,13 +52,17 @@ jobs:
         run: xvfb-run -a pnpm test
       - name: 从安装快捷方式和免安装版入口重开笔记
         if: runner.os == 'Windows'
-        run: node tests/desktop-package.cjs dist/desktop ${{ matrix.arch }}
+        run: |
+          curl.exe -fsSL --retry 3 https://github.com/electron/electron/releases/download/v44.10.2/electron-v44.10.2-win32-${{ matrix.arch }}.zip -o electron-44.zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tests/desktop-package.cjs dist/desktop ${{ matrix.arch }} electron-44.zip
       - name: 从解压后的图形入口重开笔记
         if: runner.os == 'Linux'
         run: |
-          node src/examples/desktop/pack.cjs dist/desktop
+          curl -fsSL --retry 3 https://github.com/electron/electron/releases/download/v44.10.2/electron-v44.10.2-linux-${{ matrix.arch }}.zip -o electron-44.zip
+          node tests/fixtures/pack-previous.cjs dist/desktop electron-44.zip
           sudo tar --extract --gzip --keep-old-files --same-permissions --directory /opt --file dist/desktop/*.tar.gz
-          xvfb-run -a node tests/desktop-package.cjs dist/desktop ${{ matrix.arch }}
+          xvfb-run -a node tests/desktop-package.cjs dist/desktop ${{ matrix.arch }} electron-44.zip
       - uses: actions/upload-artifact@v4
         if: matrix.os != 'windows-2025'
         with:

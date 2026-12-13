@@ -103,6 +103,6 @@ launchProduct({
 
 桌面 App 沿用同一份产品声明。使用 [packDesktop() 生成支持升级的桌面包](./desktop-package.md#upgrade)时，框架会在主窗口调用相同的读取操作，回档后首次打开时显示恢复结果。自行提供固定入口时，让 `command` 直接启动 Electron，在主进程调用 `runDesktop(product, directory, { upgradeId })`。
 
-升级前请将用户另存的安装包放在 `current` 和 `.noyau-upgrade` 之外。成功记录写入前强退，重开会恢复旧程序与原资料。写入后即使清理中断，重开也会保留新版和最新保存，并继续清理回退副本、临时目录和框架缓存。
+升级前请将用户另存的安装包放在 `current` 和 `.noyau-upgrade` 之外。自行提供固定入口并在每次启动时调用 `launchProduct()` 时，成功记录写入前强退，重开会恢复旧程序与原资料。写入后即使清理中断，重开也会保留新版和最新保存，并继续清理回退副本、临时目录和框架缓存。`packDesktop()` 生成的图形入口只在用户发起更新时运行升级程序，支持新版首次启动失败时自动回退。
 
 [查看 launchProduct() 参数与返回值](../api/product-entry.md#launch-product)

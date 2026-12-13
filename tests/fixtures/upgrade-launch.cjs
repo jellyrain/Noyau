@@ -44,6 +44,9 @@ launchProduct({
   },
   update: ['保存', '重开', '另一产品'].includes(mode) ? undefined : {
     load: program => product(program, fs.readFileSync(join(program, 'page', 'index.html'), 'utf8'), mode),
+    inspect: ['迁移前阻塞', '慢迁移'].includes(mode) ? async () => ({
+      dataVersion: 2, timeoutMs: 1500, startupTimeoutMs: mode === '迁移前阻塞' ? 500 : 1500,
+    }) : undefined,
     download(cache) {
       fs.writeFileSync(join(cache, '新版安装包'), '2.0');
       if (mode === '下载') interrupt();

@@ -46,7 +46,7 @@ console.table(manifest)
 
 ## 核对最终文件
 
-在 Windows x64 上，输出目录中应有 `hello-1.0.0-desktop-windows-x64.zip`、`hello-1.0.0-desktop-windows-x64.exe` 和 `manifest.json`。清单为每个文件记录实际使用的 Noyau 版本及 SHA-256。用 PowerShell 的 `Get-FileHash dist/hello-1.0.0/* -Algorithm SHA256` 或 Ubuntu 的 `sha256sum dist/hello-1.0.0/*.tar.gz` 核对摘要。
+在 Windows x64 上，输出目录中应有 `hello-1.0.0-desktop-windows-x64.zip`、`hello-1.0.0-desktop-windows-x64.exe` 和 `manifest.json`。清单为每个文件记录实际使用的 Noyau 和 Electron 版本及 SHA-256。用 PowerShell 的 `Get-FileHash dist/hello-1.0.0/* -Algorithm SHA256` 或 Ubuntu 的 `sha256sum dist/hello-1.0.0/*.tar.gz` 核对摘要。
 
 Ubuntu 24.04 上，Electron 的沙箱助手 `chrome-sandbox` 需要由 root 持有并保留模式 `4755`。确认归档来源可信、摘要相符且 `/opt/hello` 尚不存在后，在项目根目录让管理员执行以下命令。解压完成后，用普通用户从文件管理器打开程序。
 
@@ -60,7 +60,9 @@ sudo tar --extract --gzip --keep-old-files --same-permissions --directory /opt -
 
 ## 让用户从 App 安装更新 {#upgrade}
 
-如果要让用户在升级中断后仍能双击原来的图标，请从第一份发布包开始保留固定入口。新旧版都使用相同的产品标识、资料目录、平台、架构、发布格式和 Electron 版本。固定入口会切换产品代码、页面和运行依赖。更换 Electron 运行时需要单独部署。
+要让用户从原图标打开更新后的产品，请为新旧版指定相同的产品标识和资料目录，并交付同一平台、架构和格式的更新包。两版可以使用不同的 Electron。每版产品都用自己包里的 Electron 和 Noyau 运行，用户无需另装 Node.js。
+
+启用升级后，打包时还要编译图形入口。Windows 的两种格式都使用系统自带的 .NET Framework 编译器，Ubuntu 使用 `cc`。解压后可在 `hello/current` 下看到完整的 Electron 和产品文件。如果旧包把 `current` 放在 `resources/app` 里，请先重新打包并部署一次，保留原资料目录。旧入口无法替换自身的 Electron。
 
 以本页的 `hello` 为例。在 `pack.cjs` 的 `packDesktop()` 选项中加上 `upgrade: { directory: '.hello-noyau' }`。将 `desktop.cjs` 改成下面的工厂函数。原来的问候页面没有业务记录，示例通过产品的读取操作确认空结果。有数据的产品请读取实际记录，并在 `confirm` 中核对迁移后的预期值。
 
@@ -119,8 +121,8 @@ module.exports = (directory, { format, update }) => ({
 
 从旧版图标打开 1.0.0，点击「安装更新」，选择自己构建的 1.1.0 目录中的 `manifest.json`。把清单和更新包放在一起。分发时请通过可信渠道取得清单，SHA-256 可以核对文件内容，无法确认清单的来源。
 
-校验通过后，旧版完成在途写入并退出。固定入口切换程序，自动打开显示新问候语的窗口。关闭后再双击原图标，仍应看到 1.1.0 的问候语。
+校验通过后，旧版完成在途写入并退出。更新程序会一起切换 Electron、产品代码、页面和依赖，自动打开显示新问候语的窗口。关闭后再双击原图标，仍应看到 1.1.0 的问候语。要核对实际使用的 Electron 版本，可以在主进程读取 `process.versions.electron`，与新清单的 `electronVersion` 比较。
 
-- Windows 免安装版在原目录切换程序，安装版继续使用原桌面快捷方式。
+- Windows 免安装版在原目录切换程序，安装版继续使用原桌面快捷方式。升级时需要为旧版临时副本和解压后的更新包留出磁盘空间。
 - Ubuntu 保留 `/opt/hello/hello` 和管理员安装的沙箱助手。普通用户首次打开时，框架在该用户的应用数据目录中建立可更新的程序副本。后续升级无需改写 `/opt`。
-- 切换中断时，原图标会打开旧版和原资料，显示恢复结果。确认[升级成功](./upgrade.md)后清理中断，原图标会打开新版和配套资料，继续清理旧程序和更新包缓存。
+- 新版首次启动失败或 `confirm` 返回 `false` 时，更新程序会恢复原来的程序、Electron 和资料，自动打开旧版并显示失败原因。升级期间请让更新程序正常运行到结束。

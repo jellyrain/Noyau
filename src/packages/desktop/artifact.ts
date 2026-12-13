@@ -12,6 +12,8 @@ interface Package {
   name?: string;
   version: string;
   main?: string;
+  entry?: string;
+  directory?: string;
   productName?: string;
   platform?: string;
   arch?: string;

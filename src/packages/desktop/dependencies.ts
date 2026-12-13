@@ -49,5 +49,5 @@ export function copyDependencies(project: string, app: string) {
   }
 
   copy(project, app, new Map());
-  return { noyauVersion: installed.version, electronVersion: installed.peerDependencies?.electron };
+  return installed.version;
 }

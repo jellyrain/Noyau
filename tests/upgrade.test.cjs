@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
-const { openProduct } = require('../src/packages/core');
+const { bindProductDirectory, openProduct } = require('../src/packages/core');
 const { serve } = require('../src/packages/server');
 const { electron, runHostFixture } = require('./fixtures/run-host.cjs');
 const { install } = require('./fixtures/upgrade-program.cjs');
@@ -16,6 +16,19 @@ function fixture(t) {
   fs.writeFileSync(join(page, 'index.html'), '笔记');
   return { root, page, directory: join(root, '资料') };
 }
+
+test('图形入口直接打开当前程序时仍绑定原资料目录，不能换目录或重建丢失的目录', t => {
+  const { root, directory } = fixture(t);
+  const app = join(root, 'app');
+  fs.mkdirSync(app);
+  assert.equal(bindProductDirectory(app, directory), directory);
+  assert.equal(bindProductDirectory(app, join(directory, '..', '资料')), directory);
+  assert.throws(() => bindProductDirectory(app, root), /分别存放/);
+  assert.throws(() => bindProductDirectory(app, join(root, 'page')), /原资料目录/);
+  fs.renameSync(directory, join(root, '移走'));
+  assert.throws(() => bindProductDirectory(app, directory), { code: 'ENOENT' });
+  assert.equal(fs.existsSync(directory), false);
+});
 
 test('资料版本相同也须暂停写入和后台任务，未从本机接口读回不能确认升级成功', async t => {
   const { page, directory } = fixture(t);
@@ -79,6 +92,9 @@ for (const [name, host] of [['Server', process.execPath], ['桌面', electron]])
   test(name + ' 只对迁移完成后的首次启动计时，进程阻塞超过产品声明时限也会回档', async t => {
     const app = installation(t, host);
     await app.run('保存');
+    const blocked = await app.run('迁移前阻塞');
+    assert.equal(blocked.version, '1.0');
+    assert.match(blocked.report, /资料迁移.*超时/);
     const failed = await app.run('超时');
     assert.equal(failed.version, '1.0');
     assert.match(failed.report, /首次启动.*超时/);
