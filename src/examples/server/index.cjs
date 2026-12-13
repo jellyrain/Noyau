@@ -8,9 +8,10 @@ const { positionals, values } = parseArgs({
 const [directory = defaultDirectory, port = '3210'] = positionals;
 serve(createNotesProduct(values.ui, directory, values['onebot-config']), directory, Number(port)).then(server => {
   let closing;
-  const stop = () => { closing ??= server.close(); };
+  const stop = () => { closing ??= server.close().then(() => console.log('已停服')); };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
+  console.log(`notes ${require('./package.json').version} · Node.js ${process.versions.node} · ${process.arch}`);
   console.log(server.url);
 }).catch(error => {
   console.error(error);

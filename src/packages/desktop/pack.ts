@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { readPackage } from './artifact';
 import { bundleDesktop, type DesktopPackageOptions } from './bundle';
-import { dependency } from './dependencies';
+import { dependency } from '@rain-noyau/core/dist/pack';
 
 export function packDesktop(options: DesktopPackageOptions) {
   const project = realpathSync(options.project);

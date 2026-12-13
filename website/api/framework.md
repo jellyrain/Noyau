@@ -16,6 +16,7 @@ aside: false
 | 在页面调用操作 | [callOperation()](./client.md#call-operation) |
 | 管理独立 Server 的访问设置 | [system 模块操作](./system-access.md) |
 | 启动桌面 App 或独立 Server | [runDesktop()](./desktop.md#run-desktop) · [serve()](./server.md#serve) |
+| 生成发布包 | [packDesktop()](./desktop.md#pack-desktop) · [packServer()](./server.md#pack-server) |
 | 清理缓存或声明快照模型 | [createCacheCleanup()](./product-entry.md#create-cache-cleanup) · [快照模型](./product-entry.md#snapshot-models) |
 
 ## HTTP 端点
