@@ -42,11 +42,12 @@ interface ProductEntry {
 ### openProduct()
 
 ```ts
-function openProduct(product: ProductEntry, directory: string, options?: MigrationOptions): ProductSession
+function openProduct(product: HostProduct, directory: string, options?: MigrationOptions): ProductSession
 
 interface MigrationOptions {
   retryMigration?: boolean
   upgrading?: boolean
+  upgradeId?: string
 }
 ```
 
@@ -58,6 +59,62 @@ interface MigrationOptions {
 `session.close(reason?: unknown): void | Promise<void>` 停止受理操作并释放资料目录。有在途操作时，返回的 Promise 会等它们收尾。请使用 `await session.close()` 等待关闭完成。随升级迁移还在等待确认时，正常关闭会恢复起始资料，并将传入的 `reason` 记录为失败原因。如果进程强退，下一端接管时继续恢复。
 
 [用 v1 笔记验证迁移和恢复](../guide/migration.md)
+
+### session.startHost()
+
+```ts
+session.startHost(host: {
+  report(message: string): void | Promise<void>
+  confirmUpgrade?(): void | Promise<void>
+  read(path: string, body: string): Promise<Json>
+  active(): boolean
+}): Promise<void>
+```
+
+内置运行端已调用此方法。自行接入固定入口的宿主将收到的 `upgradeId` 传入 `openProduct`，在主窗口加载或本机接口开始监听后调用一次 `startHost`。如果需要报告上次回档，`report` 接收恢复提示，显示或记入日志后返回。`read` 将给出的相对路径和 JSON 正文作为 POST 请求发给当前运行端，返回成功响应的 `data`，请求失败时抛出错误。`active` 返回当前窗口或监听是否仍然可用。
+
+有 `upgradeId` 时，核心将读回结果交给产品声明的 `upgrade.confirm`。自行切换程序并使用 `upgrading: true` 时，通过 `confirmUpgrade` 完成读回和确认。成功启动后台工作后，Promise 兑现为 `undefined`。启动失败时 Promise 拒绝，宿主应调用 `session.close(error)` 并退出。
+
+## launchProduct() {#launch-product}
+
+从 `@rain-noyau/core` 导入。在产品的固定入口调用，每次运行一个桌面 App 或独立 Server。[升级与回档示例](../guide/upgrade.md)
+
+```ts
+interface HostProduct extends ProductEntry {
+  upgrade?: UpgradeDeclaration
+}
+
+interface UpgradeDeclaration {
+  version: string
+  timeoutMs: number
+  read: { module: string; operation: string; input?: Json }
+  confirm(actual: Json, previous: Json): boolean | Promise<boolean>
+}
+
+interface ProductLauncher {
+  installation: string
+  directory: string
+  command(program: string, directory: string, upgradeId?: string): readonly [string, ...string[]]
+  update?: {
+    load(program: string, directory: string): ProductEntry & { upgrade: UpgradeDeclaration }
+    download(cache: string): void | Promise<void>
+    unpack(cache: string, candidate: string): void | Promise<void>
+  }
+}
+
+function launchProduct(options: ProductLauncher): Promise<number>
+```
+
+- `installation` 是该产品独用、可写的安装目录。固定入口放在 `current` 外，当前程序放在 `current` 内。`.noyau-upgrade` 由框架管理，用户另存的安装包请放在这两个目录之外。
+- `directory` 是与该安装目录配对的资料目录，二者不能互相包含。首次普通启动可以创建资料目录。后续启动使用同一实际路径。
+- `command` 返回可执行文件及其参数。直接启动 Electron 或 Node.js 进程，保留与固定入口的进程间通信。把传入的实际程序目录、资料目录和可选的 `upgradeId` 交给程序。候选程序须将标识传给 [runDesktop()](./desktop.md#run-desktop) 或 [serve()](./server.md#serve)。正常启动与恢复旧程序时省略标识。
+- 仅在用户要求升级时传入 `update`。`load` 分别从旧程序和候选程序目录加载共享产品入口，只读取声明。框架取得资料目录独占权，记录程序版本、实际目录、资料版本及读取结果。`download` 将安装包存入框架缓存，`unpack` 核对并将完整程序解包到候选目录。两个回调完成后框架切换程序。准备失败请抛出错误。
+- `version` 是当前产品的程序版本。新旧版本须不同。`timeoutMs` 是新版首次启动的最长等待时间，取 1 至 2147483647 之间的整数毫秒。无需迁移时从候选进程启动起计时，需要迁移时从迁移完成起计时。
+- `read` 指定本版产品在 `observable` 中声明的读取操作，省略的 `input` 按 `null` 处理。旧版读取结果作为 `previous`，新版从主窗口或本机接口取得的结果作为 `actual`。产品在 `confirm` 中按迁移规则核对两者，只有返回 `true` 才确认就绪。可以接受正常读到的空结果。读取出错请抛出错误。
+
+返回的 Promise 在程序退出后兑现为退出码。升级失败时，固定入口自动恢复并运行旧程序，返回恢复后程序的退出码。无法取得独占权、找不到原目录或无法安全恢复时，Promise 拒绝。程序和资料沿用同一条成功记录。已成功的升级在退出时清理旧程序和安装包缓存，清理中断后下次启动继续。
+
+自行管理程序切换时，仍可向运行端传入 `confirmUpgrade` 回调。此时运行端要求在回调完成前通过主窗口或本机接口成功调用可订阅的读取操作。即使资料版本不变，确认期间也暂停业务写入和任务。该回调只管理本次会话的确认，固定入口的程序回档和超时处理使用上面的 `upgradeId`。
 
 ## 声明可订阅的读取操作
 

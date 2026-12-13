@@ -1,10 +1,9 @@
 import { app, BrowserWindow, dialog, protocol } from 'electron';
-import { DataDirectoryInUseError, MigrationRecoveryError, openProduct, type HostMigrationOptions } from '@rain-noyau/core';
-import type { ProductEntry } from '@rain-noyau/extension-contract';
+import { DataDirectoryInUseError, MigrationRecoveryError, openProduct, type HostMigrationOptions, type HostProduct } from '@rain-noyau/core';
 
 const pageUrl = 'noyau://product/';
 
-export async function runDesktop(product: ProductEntry, directory: string, options?: HostMigrationOptions<BrowserWindow>) {
+export async function runDesktop(product: HostProduct, directory: string, options?: HostMigrationOptions<BrowserWindow>) {
   protocol.registerSchemesAsPrivileged([{
     scheme: 'noyau',
     privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
@@ -12,9 +11,9 @@ export async function runDesktop(product: ProductEntry, directory: string, optio
   await app.whenReady();
   let session: ReturnType<typeof openProduct>;
   try {
-    session = openProduct(product, directory, { retryMigration: options?.retryMigration, upgrading: !!options?.confirmUpgrade });
+    session = openProduct(product, directory, { ...options, upgrading: !!options?.confirmUpgrade });
   } catch (error) {
-    if (error instanceof DataDirectoryInUseError || error instanceof MigrationRecoveryError) {
+    if (!options?.upgradeId && (error instanceof DataDirectoryInUseError || error instanceof MigrationRecoveryError)) {
       await dialog.showMessageBox({ type: 'warning', message: error.message });
     }
     throw error;
@@ -58,11 +57,20 @@ export async function runDesktop(product: ProductEntry, directory: string, optio
       if (!event.url.startsWith(pageUrl)) event.preventDefault();
     });
     await window.loadURL(pageUrl);
-    if (options?.confirmUpgrade) {
-      await options.confirmUpgrade(window);
-      session.confirmUpgrade();
-    }
-    session.startBackground();
+    const mainWindow = window;
+    await session.startHost({
+      async report(message) { await dialog.showMessageBox({ type: 'warning', message }); },
+      confirmUpgrade: () => options?.confirmUpgrade?.(mainWindow),
+      active: () => !mainWindow.isDestroyed(),
+      read: (path, body) => mainWindow.webContents.executeJavaScript(`
+        fetch(${JSON.stringify(path)}, {
+          method: 'POST', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(body)}
+        }).then(async response => {
+          if (!response.ok) throw new Error('主窗口读回失败：' + response.status)
+          return (await response.json()).data
+        })
+      `),
+    });
     return window;
   } catch (error) {
     try { await session.close(error); } finally {

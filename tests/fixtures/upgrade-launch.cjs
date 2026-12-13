@@ -1,0 +1,55 @@
+const fs = require('node:fs');
+const { join } = require('node:path');
+const { install, product } = require('./upgrade-program.cjs');
+const [root, host, mode] = process.argv.slice(-3);
+const installation = join(root, 'app');
+const directory = join(root, '资料');
+
+function interrupt() {
+  fs.writeSync(1, JSON.stringify({ interrupted: mode }) + '\n');
+  process.kill(process.pid, 'SIGKILL');
+}
+
+if (mode === '程序替换') {
+  const rename = fs.renameSync;
+  fs.renameSync = (from, to) => {
+    rename(from, to);
+    if (from === join(installation, 'current')) interrupt();
+  };
+}
+if (['资料迁移', '确认后中断'].includes(mode)) {
+  const { spawn } = require('node:child_process');
+  require('node:child_process').spawn = (...args) => {
+    const child = spawn(...args);
+    child.once('exit', () => process.kill(process.pid, 'SIGKILL'));
+    return child;
+  };
+}
+if (mode === '清理') {
+  const remove = fs.rmSync;
+  fs.rmSync = (path, options) => {
+    remove(path, options);
+    if (path === join(installation, '.noyau-upgrade', 'previous')) process.kill(process.pid, 'SIGKILL');
+  };
+}
+
+const { launchProduct } = require('../../src/packages/core');
+launchProduct({
+  installation, directory,
+  command(program, data, id) {
+    if (id && mode === '缺少可执行文件') return [join(program, 'missing')];
+    const args = [join(program, 'main.cjs'), data, mode, id ?? '-'];
+    if (process.platform === 'linux' && host !== process.execPath) args.unshift('--no-sandbox');
+    return [host, ...args];
+  },
+  update: ['保存', '重开', '另一产品'].includes(mode) ? undefined : {
+    load: program => product(program, fs.readFileSync(join(program, 'page', 'index.html'), 'utf8'), mode),
+    download(cache) {
+      fs.writeFileSync(join(cache, '新版安装包'), '2.0');
+      if (mode === '下载') interrupt();
+    },
+    unpack(cache, candidate) {
+      install(candidate, fs.readFileSync(join(cache, '新版安装包'), 'utf8'));
+    },
+  },
+}).then(code => { process.exitCode = code; }).catch(error => { console.error(error); process.exitCode = 1; });

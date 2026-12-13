@@ -1,0 +1,210 @@
+import { spawn } from 'node:child_process';
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import type { ProductEntry } from '@rain-noyau/extension-contract';
+import { openDatabase } from './database';
+import { directoryLockFiles, lockDirectory, type DirectoryLock } from './directory-lock';
+import { syncDirectories, syncTree } from './durability';
+import { migrationJournal, openMigratedData } from './migration';
+import { registerModules } from './modules';
+import { inside } from './pages';
+import { checkTimeout, requireDatabase, upgradeJournal, type UpgradeDeclaration } from './upgrade';
+
+type InstalledProduct = ProductEntry & { upgrade: UpgradeDeclaration };
+
+export interface ProductLauncher {
+  installation: string;
+  directory: string;
+  command(program: string, directory: string, upgradeId?: string): readonly [string, ...string[]];
+  update?: {
+    load(program: string, directory: string): InstalledProduct;
+    download(cache: string): void | Promise<void>;
+    unpack(cache: string, candidate: string): void | Promise<void>;
+  };
+}
+
+async function baseline(product: InstalledProduct, directory: string, lock: DirectoryLock, storedVersion: unknown) {
+  const dataVersion = product.migration?.version ?? 1;
+  const fresh = storedVersion === undefined && readdirSync(directory).every(name => directoryLockFiles.has(name));
+  if (!fresh) requireDatabase(directory);
+  if (!product.upgrade.version || (!fresh && (storedVersion ?? 1) !== dataVersion)) throw new Error('请核对升级前的程序和资料版本');
+  const { module, operation, input } = product.upgrade.read;
+  const registry = registerModules(product.modules);
+  const owner = registry.get(module);
+  const read = owner?.operations.get(operation);
+  if (!owner?.observation?.operations.has(operation) || !read || !('transaction' in read)) {
+    throw new Error('请在 observable 中声明升级时读取的操作');
+  }
+  const { data: db } = openMigratedData(product, directory, lock, {}, () => openDatabase(directory, [...registry.values()], lock));
+  try {
+    const value = await db.transaction(owner, (use, snapshot) => read.transaction(input ?? null, use, snapshot), 'read');
+    return { directory, version: product.upgrade.version, dataVersion, expected: JSON.stringify(value ?? null) };
+  } finally { db.close(); }
+}
+
+interface Candidate {
+  id: string;
+  timeoutMs?: number;
+}
+
+function run([file, ...args]: readonly string[], candidate?: Candidate) {
+  return new Promise<number>((resolve, reject) => {
+    const child = spawn(file, args, { stdio: candidate ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit' });
+    let timeout: NodeJS.Timeout | undefined;
+    let expired = false;
+    function startTimeout(ms: number) {
+      timeout = setTimeout(() => {
+        expired = true;
+        child.kill('SIGKILL');
+      }, ms);
+    }
+    if (candidate?.timeoutMs) startTimeout(candidate.timeoutMs);
+    child.on('message', (message: { upgradeId?: string; timeoutMs?: number }) => {
+      if (!candidate || message?.upgradeId !== candidate.id) return;
+      if (!message.timeoutMs) clearTimeout(timeout);
+      else if (!timeout) startTimeout(message.timeoutMs);
+    });
+    child.once('error', error => {
+      clearTimeout(timeout);
+      reject(error);
+    });
+    child.once('exit', code => {
+      clearTimeout(timeout);
+      if (expired) reject(new Error('首次启动超时'));
+      else resolve(code ?? 1);
+    });
+  });
+}
+
+function reservedDirectory(path: string) {
+  if (!existsSync(path)) mkdirSync(path, { mode: 0o700 });
+  if (!lstatSync(path).isDirectory()) throw new Error('升级工作目录不能是链接：' + path);
+  return path;
+}
+
+function bindDirectory(options: ProductLauncher, installation: string, exclusive: DirectoryLock) {
+  const binding = exclusive.journal;
+  binding.exec('CREATE TABLE IF NOT EXISTS product (directory TEXT NOT NULL)');
+  const bound = binding.prepare('SELECT directory FROM product').get();
+  if (!bound && !options.update) mkdirSync(options.directory, { recursive: true });
+  const directory = realpathSync.native(options.directory);
+  if (inside(installation, directory) || inside(directory, installation)) throw new Error('程序和资料目录须分别存放');
+  if (!bound) binding.prepare('INSERT INTO product VALUES (?)').run(directory);
+  else if (bound.directory !== directory) throw new Error('请打开原资料目录：' + bound.directory);
+  return directory;
+}
+
+function programFiles(installation: string, workspace: string) {
+  const program = join(installation, 'current');
+  const cache = join(workspace, 'packages');
+  const candidate = join(workspace, 'candidate');
+  const rollback = join(workspace, 'previous');
+  function remove(path: string) {
+    rmSync(path, { recursive: true, force: true, maxRetries: 3 });
+  }
+  return {
+    program, candidate,
+    check() {
+      if (existsSync(rollback)) throw new Error('找不到回退程序对应的升级记录');
+      if (!lstatSync(program).isDirectory()) throw new Error('当前程序须为独立目录');
+    },
+    async prepare(update: NonNullable<ProductLauncher['update']>) {
+      await update.download(reservedDirectory(cache));
+      await update.unpack(cache, reservedDirectory(candidate));
+      if (!lstatSync(candidate).isDirectory()) throw new Error('候选程序须为独立目录');
+      syncTree(candidate);
+      syncDirectories(workspace, installation);
+    },
+    replace() {
+      renameSync(program, rollback);
+      syncDirectories(workspace, installation);
+      renameSync(candidate, program);
+      syncDirectories(installation, workspace);
+    },
+    restore() {
+      if (existsSync(rollback)) {
+        if (!lstatSync(rollback).isDirectory()) throw new Error('回退程序不可用');
+        if (existsSync(program)) renameSync(program, candidate);
+        renameSync(rollback, program);
+        syncDirectories(installation, workspace);
+      }
+      remove(candidate);
+      syncDirectories(workspace);
+    },
+    cleanup() {
+      if (!lstatSync(program).isDirectory()) throw new Error('升级后的程序不可用');
+      for (const path of [rollback, cache, candidate]) remove(path);
+      syncDirectories(workspace);
+    },
+  };
+}
+
+function openInstallation(installation: string, workspace: string, directory: string) {
+  const files = programFiles(installation, workspace);
+  function recover(lock: DirectoryLock, cause?: string) {
+    const journal = upgradeJournal(lock);
+    const row = journal.current();
+    if (row && (row.installation !== installation || row.directory !== directory)) throw new Error('请从上次升级的原入口恢复');
+    lock.recover();
+    const migration = migrationJournal(directory, lock);
+    const dataVersion = migration.record()?.version;
+    if (row?.phase === '成功') {
+      files.cleanup();
+      journal.clear();
+    } else if (row && row.phase !== '已恢复') {
+      if (dataVersion !== row.dataVersion) throw new Error('回档后的资料版本与原程序不符');
+      files.restore();
+      journal.restored(cause ? row.phase + '，' + cause : String(row.phase));
+    }
+    files.check();
+    return { restored: !!row && row.phase !== '成功', dataVersion };
+  }
+
+  async function prepare(update?: ProductLauncher['update']) {
+    const lock = lockDirectory(directory, () => {});
+    try {
+      const { restored, dataVersion } = recover(lock);
+      if (!update || restored) return;
+      const current = update.load(files.program, directory);
+      const source = await baseline(current, directory, lock, dataVersion);
+      const journal = upgradeJournal(lock);
+      const id = journal.begin({ installation, ...source });
+      try {
+        await files.prepare(update);
+        const next = update.load(files.candidate, directory);
+        const migrating = (next.migration?.version ?? 1) !== source.dataVersion;
+        checkTimeout(next.upgrade.timeoutMs);
+        journal.phase('程序替换');
+        files.replace();
+        journal.phase(migrating ? '资料迁移' : '首次启动');
+        return { id, timeoutMs: migrating ? undefined : next.upgrade.timeoutMs };
+      } catch (error) {
+        recover(lock, String(error));
+      }
+    } finally { lock.close(); }
+  }
+  return {
+    program: files.program, prepare,
+    finish(cause?: string) {
+      const lock = lockDirectory(directory, () => {});
+      try { return recover(lock, cause).restored; } finally { lock.close(); }
+    },
+  };
+}
+
+export async function launchProduct(options: ProductLauncher) {
+  const installation = realpathSync.native(options.installation);
+  const workspace = reservedDirectory(join(installation, '.noyau-upgrade'));
+  const exclusive = lockDirectory(workspace, () => {});
+  try {
+    const directory = bindDirectory(options, installation, exclusive);
+    const app = openInstallation(installation, workspace, directory);
+    const start = (candidate?: Candidate) => run(options.command(app.program, directory, candidate?.id), candidate);
+    const candidate = await app.prepare(options.update);
+    if (!candidate) return await start();
+    let code = 1;
+    let cause;
+    try { code = await start(candidate); } catch (error) { cause = String(error); }
+    return app.finish(cause) ? await start() : code;
+  } finally { exclusive.close(); }
+}

@@ -1,17 +1,27 @@
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
-import { InvalidDraft, NonEmptyDirectory, operationOutcomeHeader, type ActionContext, type Json, type Model, type Operation, type ProductEntry } from '@rain-noyau/extension-contract';
+import { InvalidDraft, NonEmptyDirectory, operationOutcomeHeader, type ActionContext, type Json, type Model, type Operation } from '@rain-noyau/extension-contract';
 import { openDatabase } from './database';
 import { lockDirectory, type DirectoryLock } from './directory-lock';
 import { registerModules, type RegisteredModule, type RegisteredOperation } from './modules';
 import { inside, loadPages } from './pages';
 import { openMigratedData, type MigrationOptions } from './migration';
+import { firstLaunch, recoveryReport, requireDatabase, type HostProduct } from './upgrade';
 
 const { version } = require('../package.json') as { version: string };
 
 export { DataDirectoryInUseError } from './directory-lock';
 export { loadPages } from './pages';
+export { launchProduct, type ProductLauncher } from './launcher';
+export type { HostProduct, UpgradeDeclaration } from './upgrade';
 export { MigrationRecoveryError, type MigrationOptions, type HostMigrationOptions } from './migration';
 export type ProductSession = ReturnType<typeof openProduct>;
+
+export interface HostStartup {
+  report(message: string): void | Promise<void>;
+  confirmUpgrade?(): void | Promise<void>;
+  read(path: string, body: string): Promise<Json>;
+  active(): boolean;
+}
 
 export function createCacheCleanup(models: readonly Model[]): Operation {
   const cacheModels = new Set(models);
@@ -35,8 +45,8 @@ async function storageFullError(error: unknown) {
   }
 }
 
-export function openProduct(product: ProductEntry, directory: string, options: MigrationOptions = {}) {
-  mkdirSync(directory, { recursive: true });
+export function openProduct(product: HostProduct, directory: string, options: MigrationOptions = {}) {
+  if (!options.upgradeId && !options.upgrading) mkdirSync(directory, { recursive: true });
   const actualDirectory = realpathSync.native(directory);
   const lock = lockDirectory(actualDirectory, () => {
     for (const page of [product.page, product.verificationPage]) {
@@ -53,17 +63,23 @@ export function openProduct(product: ProductEntry, directory: string, options: M
   }
 }
 
-function openSession(product: ProductEntry, directory: string, lock: DirectoryLock, options: MigrationOptions) {
+function openSession(product: HostProduct, directory: string, lock: DirectoryLock, options: MigrationOptions) {
   const maxDraftBytes = product.maxDraftBytes ?? 1024 * 1024;
   if (!Number.isSafeInteger(maxDraftBytes) || maxDraftBytes < 1) throw new RangeError('maxDraftBytes 须为正整数');
   lock.recover();
+  const launch = options.upgradeId ? firstLaunch(product, directory, lock, options.upgradeId) : undefined;
+  const report = launch ? undefined : recoveryReport(product, directory, lock);
+  if (launch) options = { upgrading: true, retryMigration: true };
   const migration = openMigratedData(product, directory, lock, options, () => {
+    if (options.upgrading) requireDatabase(directory);
+    launch?.start();
     const registry = registerModules(product.modules);
     const servePage = loadPages(product.page, directory);
     return { registry, servePage, ...openDatabase(directory, [...registry.values()], lock) };
   });
   const database = migration.data;
   const { registry, servePage } = database;
+  let readBack = false;
 
   async function dispatch(request: Request, url: URL): Promise<Response> {
     const { pathname } = url;
@@ -146,9 +162,11 @@ function openSession(product: ProductEntry, directory: string, lock: DirectoryLo
 
   async function execute(module: RegisteredModule, operation: RegisteredOperation, input: unknown, revision?: string) {
     try {
-      return await invoke(module, operation, input, value => {
+      const response = await invoke(module, operation, input, value => {
         return Response.json({ data: value ?? null, version, revision }, { headers: { 'cache-control': 'no-store' } });
       }, revision === undefined && !migration.awaitingConfirmation ? 'write' : 'read');
+      if (migration.awaitingConfirmation && (!launch || launch.matches(module, operation))) readBack = true;
+      return response;
     } catch (error) {
       if (error instanceof NonEmptyDirectory) return rejectedOperation(409, error.message);
       if (error instanceof InvalidDraft) return rejectedOperation(400, error.message);
@@ -233,7 +251,23 @@ function openSession(product: ProductEntry, directory: string, lock: DirectoryLo
   }
   function confirmUpgrade() {
     if (closed) throw new Error('资料目录已关闭');
+    if (launch) throw new Error('请在运行端完成首次启动读回');
     migration.confirm();
   }
-  return { handle, maxDraftBytes, startBackground, close, confirmUpgrade, migrationFailure: migration.failure };
+  async function startHost(host: HostStartup) {
+    if (report) {
+      await host.report(report.message);
+      report.acknowledge();
+    }
+    if (migration.awaitingConfirmation) {
+      if (launch) await launch.verify(host.read);
+      else if (host.confirmUpgrade) await host.confirmUpgrade();
+      else throw new Error('须由产品确认就绪');
+      if (!readBack) throw new Error('首次启动未从原资料目录读回产品数据');
+      if (closed || !host.active()) throw new Error('首次启动提前退出');
+      migration.confirm(launch?.commit);
+    }
+    startBackground();
+  }
+  return { handle, maxDraftBytes, startHost, startBackground, close, confirmUpgrade, migrationFailure: migration.failure };
 }
