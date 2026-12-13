@@ -61,6 +61,14 @@ test('旧程序和候选程序退出后文件短暂占用，释放后应继续�
   assert.equal((await app.run('短暂占用程序')).version, '2.0');
 });
 
+test('新版拒绝就绪时，更新包缓存被占用也能恢复旧版并提供服务', async t => {
+  const app = installation(t, process.execPath);
+  await app.run('保存');
+  const { report, ...restored } = await app.run('缓存占用');
+  assert.match(report, /首次启动.*已恢复程序/);
+  assert.deepEqual(restored, { version: '1.0', notes: ['升级前'] });
+});
+
 test('自行切换程序的宿主已经读回资料，仍须由产品确认就绪', async t => {
   const { page, directory } = fixture(t);
   const product = { page, modules: [{ id: 'notes', observable: ['read'], operations: { read() { return []; } } }] };

@@ -35,11 +35,14 @@ if (['资料迁移', '确认后中断'].includes(mode)) {
     return child;
   };
 }
-if (mode === '清理') {
+if (mode === '清理' || mode === '缓存占用') {
   const remove = fs.rmSync;
   fs.rmSync = (path, options) => {
+    if (mode === '缓存占用' && path === join(installation, '.noyau-upgrade', 'packages')) {
+      throw Object.assign(new Error('更新包仍在使用'), { code: 'EPERM' });
+    }
     remove(path, options);
-    if (path === join(installation, '.noyau-upgrade', 'previous')) process.kill(process.pid, 'SIGKILL');
+    if (mode === '清理' && path === join(installation, '.noyau-upgrade', 'previous')) process.kill(process.pid, 'SIGKILL');
   };
 }
 

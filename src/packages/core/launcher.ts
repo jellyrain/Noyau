@@ -174,7 +174,6 @@ function programFiles(installation: string, workspace: string) {
         syncDirectories(installation, workspace);
       }
       remove(candidate);
-      remove(cache);
       syncDirectories(workspace);
     },
     cleanup() {
