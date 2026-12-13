@@ -124,5 +124,5 @@ module.exports = (directory, { format, update }) => ({
 校验通过后，旧版完成在途写入并退出。更新程序会一起切换 Electron、产品代码、页面和依赖，自动打开显示新问候语的窗口。关闭后再双击原图标，仍应看到 1.1.0 的问候语。要核对实际使用的 Electron 版本，可以在主进程读取 `process.versions.electron`，与新清单的 `electronVersion` 比较。
 
 - Windows 免安装版在原目录切换程序，安装版继续使用原桌面快捷方式。升级时需要为旧版临时副本和解压后的更新包留出磁盘空间。
-- Ubuntu 保留 `/opt/hello/hello` 和管理员安装的沙箱助手。普通用户首次打开时，框架在该用户的应用数据目录中建立可更新的程序副本。后续升级无需改写 `/opt`。
+- Ubuntu 保留 `/opt/hello/hello` 和管理员安装的 `/opt/hello/current/chrome-sandbox`。请将程序解压到上文指定的无空格路径。普通用户首次打开时，框架在该用户的应用数据目录中建立可更新的程序副本。用户目录可以包含空格，后续升级无需改写 `/opt`。
 - 新版首次启动失败或 `confirm` 返回 `false` 时，更新程序会恢复原来的程序、Electron 和资料，自动打开旧版并显示失败原因。升级期间请让更新程序正常运行到结束。

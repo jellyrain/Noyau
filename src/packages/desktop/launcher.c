@@ -27,7 +27,7 @@ int main(int argc, char **argv) {
     const char *config = getenv("XDG_CONFIG_HOME");
     const char *home = getenv("HOME");
     if (!home) return 1;
-    char *installation, *request;
+    char *installation, *request, *sandbox;
     char *args[argc + 4];
     int count = 1;
     for (int i = 1; i < argc; i++) if (strncmp(argv[i], "--noyau-", 8)) args[count++] = argv[i];
@@ -38,7 +38,9 @@ int main(int argc, char **argv) {
         asprintf(&args[count++], "--noyau-request=%s", request) < 0 ||
         asprintf(&args[0], "%s/current/%s", access(installation, F_OK) ? root : installation, product) < 0)
         return 1;
-    if (access(request, F_OK) == 0) return 1;
+    // Chromium 按空格拆分沙箱命令，直接使用管理员安装的助手路径。
+    if (asprintf(&sandbox, "%s/current/chrome-sandbox", root) < 0 ||
+        setenv("CHROME_DEVEL_SANDBOX", sandbox, 1) != 0 || access(request, F_OK) == 0) return 1;
     args[count] = NULL;
     int code = run(args);
     args[count] = "--noyau-worker";

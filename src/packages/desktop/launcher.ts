@@ -1,5 +1,5 @@
 import {
-  cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
+  cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -19,7 +19,6 @@ function installForUser(installation: string) {
     const current = join(staging, 'current');
     const sandbox = join(source, 'chrome-sandbox');
     cpSync(source, current, { recursive: true, filter: path => path !== sandbox });
-    symlinkSync(sandbox, join(current, 'chrome-sandbox'));
     renameSync(staging, installation);
   } finally { rmSync(staging, { recursive: true, force: true }); }
 }

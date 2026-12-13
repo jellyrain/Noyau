@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { copyFileSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { launchProduct, type CandidateInfo, type HostProduct, type ProductLauncher, type UpgradeDeclaration } from '@rain-noyau/core';
 import { fileName, platform, productVersion, readPackage, sha256, type DesktopTarget, type Format } from './artifact';
@@ -94,7 +94,7 @@ export function installUpdate(options: UpdateOptions) {
 }
 
 function desktopUpdate({ folder, item }: UpdateRequest, options: UpdateOptions, args: string[]): ProductLauncher['update'] {
-  const { target, installation, declaredDirectory } = options;
+  const { target, declaredDirectory } = options;
   let current: string;
   return {
     load(_program, data) {
@@ -118,9 +118,8 @@ function desktopUpdate({ folder, item }: UpdateRequest, options: UpdateOptions, 
       try {
         const program = unpackProgram(file, stage, target, item.version, declaredDirectory);
         for (const name of readdirSync(program)) {
-          if (platform === 'ubuntu' && name === 'chrome-sandbox') {
-            symlinkSync(realpathSync.native(join(installation, 'current', name)), join(candidate, name));
-          } else renameSync(join(program, name), join(candidate, name));
+          if (platform === 'ubuntu' && name === 'chrome-sandbox') continue;
+          renameSync(join(program, name), join(candidate, name));
         }
       } finally { rmSync(stage, { recursive: true, force: true, maxRetries: 3 }); }
     },
