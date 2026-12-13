@@ -22,27 +22,45 @@ jobs:
         run: git merge-base --is-ancestor origin/main HEAD
 
   notes:
-    name: ${{ matrix.os }} x64 · 最小笔记
+    name: ${{ matrix.os }} ${{ matrix.arch }} · 最小笔记
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, ubuntu-24.04]
+        include:
+          - { os: windows-2025, arch: x64 }
+          - { os: ubuntu-24.04, arch: x64 }
+          - { os: windows-11-arm, arch: arm64 }
+          - { os: ubuntu-24.04-arm, arch: arm64 }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
-          architecture: x64
+          architecture: ${{ matrix.arch }}
           package-manager-cache: false
       - uses: pnpm/action-setup@v5
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @noyau-example/desktop exec install-electron
       - run: pnpm build
       - name: Windows 主窗口和本机网页
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.arch == 'x64'
         run: pnpm test
       - name: Ubuntu 主窗口和本机网页
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.arch == 'x64'
         run: xvfb-run -a pnpm test
+      - name: 从安装快捷方式和免安装版入口重开笔记
+        if: runner.os == 'Windows'
+        run: node tests/desktop-package.cjs dist/desktop ${{ matrix.arch }}
+      - name: 从解压后的图形入口重开笔记
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node tests/desktop-package.cjs dist/desktop ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        if: matrix.os != 'windows-2025'
+        with:
+          name: notes-desktop-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/desktop/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
