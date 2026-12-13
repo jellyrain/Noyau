@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { ProductEntry } from '@rain-noyau/extension-contract';
 import { openDatabase } from './database';
 import { directoryLockFiles, lockDirectory, type DirectoryLock } from './directory-lock';
@@ -117,6 +118,18 @@ export function bindProductDirectory(path: string, directory: string) {
   finally { exclusive.close(); }
 }
 
+async function moveProgram(from: string, to: string) {
+  for (let attempt = 0; ; attempt++) {
+    try { return renameSync(from, to); }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      const busy = code === 'EBUSY' || (process.platform === 'win32' && (code === 'EPERM' || code === 'EACCES'));
+      if (!busy || attempt === 10) throw error;
+      await delay(50 * (attempt + 1));
+    }
+  }
+}
+
 function programFiles(installation: string, workspace: string) {
   const program = join(installation, 'current');
   const cache = join(workspace, 'packages');
@@ -138,17 +151,17 @@ function programFiles(installation: string, workspace: string) {
       syncTree(candidate);
       syncDirectories(workspace, installation);
     },
-    replace() {
-      renameSync(program, rollback);
+    async replace() {
+      await moveProgram(program, rollback);
       syncDirectories(workspace, installation);
-      renameSync(candidate, program);
+      await moveProgram(candidate, program);
       syncDirectories(installation, workspace);
     },
-    restore() {
+    async restore() {
       if (existsSync(rollback)) {
         if (!lstatSync(rollback).isDirectory()) throw new Error('回退程序不可用');
-        if (existsSync(program)) renameSync(program, candidate);
-        renameSync(rollback, program);
+        if (existsSync(program)) await moveProgram(program, candidate);
+        await moveProgram(rollback, program);
         syncDirectories(installation, workspace);
       }
       remove(candidate);
@@ -164,7 +177,7 @@ function programFiles(installation: string, workspace: string) {
 
 function openInstallation(installation: string, workspace: string, directory: string) {
   const files = programFiles(installation, workspace);
-  function recover(lock: DirectoryLock, cause?: string) {
+  async function recover(lock: DirectoryLock, cause?: string) {
     const journal = upgradeJournal(lock);
     const row = journal.current();
     if (row && (row.installation !== installation || row.directory !== directory)) throw new Error('请从上次升级的原入口恢复');
@@ -176,7 +189,7 @@ function openInstallation(installation: string, workspace: string, directory: st
       journal.clear();
     } else if (row && row.phase !== '已恢复') {
       if (dataVersion !== row.dataVersion) throw new Error('回档后的资料版本与原程序不符');
-      files.restore();
+      await files.restore();
       journal.restored(cause ? row.phase + '，' + cause : String(row.phase));
     }
     files.check();
@@ -192,7 +205,7 @@ function openInstallation(installation: string, workspace: string, directory: st
   async function prepare(update?: ProductLauncher['update']) {
     const lock = lockDirectory(directory, () => {});
     try {
-      const { restored, dataVersion } = recover(lock);
+      const { restored, dataVersion } = await recover(lock);
       if (!update || restored) return;
       const current = update.load(files.program, directory);
       const source = await baseline(current, directory, lock, dataVersion);
@@ -205,19 +218,19 @@ function openInstallation(installation: string, workspace: string, directory: st
         checkTimeout(next.timeoutMs);
         if (next.startupTimeoutMs !== undefined) checkTimeout(next.startupTimeoutMs);
         journal.phase('程序替换');
-        files.replace();
+        await files.replace();
         journal.phase(migrating ? '资料迁移' : '首次启动');
         return { id, timeoutMs: migrating ? next.startupTimeoutMs : next.timeoutMs };
       } catch (error) {
-        recover(lock, String(error));
+        await recover(lock, String(error));
       }
     } finally { lock.close(); }
   }
   return {
     program: files.program, prepare,
-    finish(cause?: string) {
+    async finish(cause?: string) {
       const lock = lockDirectory(directory, () => {});
-      try { return recover(lock, cause).restored; } finally { lock.close(); }
+      try { return (await recover(lock, cause)).restored; } finally { lock.close(); }
     },
   };
 }
@@ -240,7 +253,7 @@ export async function launchProduct(options: ProductLauncher) {
       if (candidate) {
         let cause;
         try { code = await start(candidate); } catch (error) { cause = String(error); }
-        if (app.finish(cause)) code = await start();
+        if (await app.finish(cause)) code = await start();
       } else code = await start();
       if (code !== 0 || request === undefined) return code;
       update = options.updateOnExit?.(request);

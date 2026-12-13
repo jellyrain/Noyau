@@ -1,6 +1,6 @@
 const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { mkdirSync, readFileSync } = require('node:fs');
+const { copyFileSync, mkdirSync, readFileSync } = require('node:fs');
 const { load, pkg, packFixture } = require('./desktop-update.cjs');
 const { join, resolve } = require('node:path');
 const assert = require('node:assert/strict');
@@ -23,7 +23,8 @@ function previous(output, archive) {
     if (process.platform === 'win32') execFileSync('tar', ['-xf', archive, '-C', dist]);
     else execFileSync('unzip', ['-q', archive, '-d', dist]);
     const { bundleDesktop } = require(join(load.resolve('@rain-noyau/desktop/pack'), '../bundle.js'));
-    return bundleDesktop(options, { dist, version });
+    copyFileSync(join(__dirname, 'notes-v1.cjs'), join(options.project, 'notes-v1.cjs'));
+    return bundleDesktop({ ...options, entry: 'notes-v1.cjs', files: ['product.cjs'] }, { dist, version });
   });
 }
 

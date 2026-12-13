@@ -45,7 +45,7 @@ async function main() {
   const worker = app.commandLine.hasSwitch('noyau-worker');
   if (inspect || worker) {
     app.commandLine.removeSwitch('remote-debugging-port');
-    app.setPath('userData', join(app.getPath('userData'), 'updater'));
+    app.setPath('userData', join(app.getPath('userData'), inspect ? 'inspection' : 'updater'));
     if (inspect) {
       const product = loadProduct(program, selected, format);
       const info = { dataVersion: product.migration?.version ?? 1, timeoutMs: product.upgrade.timeoutMs };

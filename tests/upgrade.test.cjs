@@ -55,6 +55,12 @@ function installation(t, host) {
     runHostFixture(process.execPath, 'upgrade-launch.cjs', [root, host, mode], interrupt) };
 }
 
+test('旧程序和候选程序退出后文件短暂占用，释放后应继续完成升级', async t => {
+  const app = installation(t, process.execPath);
+  await app.run('保存');
+  assert.equal((await app.run('短暂占用程序')).version, '2.0');
+});
+
 test('自行切换程序的宿主已经读回资料，仍须由产品确认就绪', async t => {
   const { page, directory } = fixture(t);
   const product = { page, modules: [{ id: 'notes', observable: ['read'], operations: { read() { return []; } } }] };

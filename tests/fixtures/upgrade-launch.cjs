@@ -1,5 +1,5 @@
 const fs = require('node:fs');
-const { join } = require('node:path');
+const { basename, join } = require('node:path');
 const { install, product } = require('./upgrade-program.cjs');
 const [root, host, mode] = process.argv.slice(-3);
 const installation = join(root, 'app');
@@ -15,6 +15,16 @@ if (mode === '程序替换') {
   fs.renameSync = (from, to) => {
     rename(from, to);
     if (from === join(installation, 'current')) interrupt();
+  };
+}
+if (mode === '短暂占用程序') {
+  const rename = fs.renameSync;
+  const busy = new Set(['current', 'candidate']);
+  fs.renameSync = (from, to) => {
+    if (busy.delete(basename(from))) {
+      throw Object.assign(new Error('文件仍在使用'), { code: 'EBUSY' });
+    }
+    rename(from, to);
   };
 }
 if (['资料迁移', '确认后中断'].includes(mode)) {

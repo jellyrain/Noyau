@@ -135,7 +135,8 @@ async function verifyUpgrade(root, result, updates) {
     { version: result.update.noyauVersion, first: after, saved: { ...after, title: '新版保存' }, stage: '新版保存后重开' },
   ];
   for (const { evidence, version, first, saved, stage } of cases) {
-    const app = await openEntry(executable, home, manifest, evidence);
+    const report = join(root, format + '-' + stage + '.txt');
+    const app = await openEntry(executable, home, manifest, evidence, report);
     let page = app.page;
     let code;
     try {
@@ -146,12 +147,14 @@ async function verifyUpgrade(root, result, updates) {
       ]);
       page = await app.reconnect();
       const actual = await readNote(page, version);
-      assert.deepEqual(actual, first);
+      const message = existsSync(report) ? readFileSync(report, 'utf8') : undefined;
+      assert.deepEqual(actual, first, message);
       if (evidence) {
+        assert.ok(existsSync(evidence), message ?? '新版未执行首次启动确认');
         const rejected = JSON.parse(readFileSync(evidence, 'utf8'));
         assert.equal(rejected.electronVersion, after.electronVersion);
         assert.equal(rejected.actual[0].body, after.body);
-        records.push({ stage: '首次启动失败后自动回退', rejected, expected: before, actual });
+        records.push({ stage: '首次启动失败后自动回退', rejected, message, expected: before, actual });
       } else {
         records.push({ stage: '首次启动成功', expected: after, actual });
         await page.getByLabel('标题', { exact: true }).fill('新版保存');
@@ -192,13 +195,14 @@ async function readDesktopInfo(page) {
   });
 }
 
-async function openEntry(entry, home, updates, evidence) {
+async function openEntry(entry, home, updates, evidence, report) {
   const profile = join(home, '.config/notes');
   const activePort = join(profile, 'DevToolsActivePort');
   rmSync(activePort, { force: true });
   const args = ['--remote-debugging-port=0'];
   if (updates) args.push('--update-manifest=' + updates);
   if (evidence) args.push('--reject-confirmation=' + evidence);
+  if (report) args.push('--upgrade-report=' + report);
   let child;
   if (windows) {
     args.push('--user-data-dir=' + profile);
