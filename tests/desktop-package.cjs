@@ -238,7 +238,11 @@ async function connect(child, activePort, timeout = 30000) {
   while (!endpoint) {
     if (child.exitCode !== null || child.signalCode || Date.now() > deadline) throw new Error('无法从图形入口启动：' + activePort);
     await delay(100);
-    if (existsSync(activePort)) [port, endpoint] = readFileSync(activePort, 'utf8').trim().split(/\r?\n/);
+    try {
+      [port, endpoint] = readFileSync(activePort, 'utf8').trim().split(/\r?\n/);
+    } catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 'EBUSY') throw error;
+    }
   }
   const browser = await chromium.connectOverCDP('ws://127.0.0.1:' + port + endpoint, { timeout: 30000 });
   const [context] = browser.contexts();
