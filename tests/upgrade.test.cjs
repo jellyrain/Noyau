@@ -9,7 +9,7 @@ const { electron, runHostFixture } = require('./fixtures/run-host.cjs');
 const { install } = require('./fixtures/upgrade-program.cjs');
 
 function fixture(t) {
-  const root = fs.mkdtempSync(join(tmpdir(), 'noyau-upgrade-'));
+  const root = fs.realpathSync.native(fs.mkdtempSync(join(tmpdir(), 'noyau-upgrade-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
   const page = join(root, 'page');
   fs.mkdirSync(page);
