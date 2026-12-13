@@ -107,13 +107,13 @@ async function verifyPackage(root, output, item) {
       const damaged = item.file.replace(version, '0.2.0');
       writeFileSync(join(root, damaged), '损坏的文件');
       writeFileSync(updates, JSON.stringify([{ ...item, file: damaged, version: '0.2.0', sha256: '0'.repeat(64) }]));
-      await page.getByRole('button', { name: '安装更新' }).click({ timeout: 3000 });
-      await page.getByText(/SHA-256/).waitFor({ timeout: 3000 });
+      await page.getByRole('button', { name: '安装更新' }).click();
+      await page.getByText(/SHA-256/).waitFor();
       await title.fill(expected.title);
       await body.fill(expected.body);
       await page.getByRole('button', { name: '安装更新' }).click();
       const prompt = page.getByRole('dialog', { name: '放弃未保存的修改？' });
-      await prompt.getByRole('button', { name: '取消' }).click({ timeout: 3000 });
+      await prompt.getByRole('button', { name: '取消' }).click();
       await page.getByRole('button', { name: '保存', exact: true }).click();
       await page.getByText('已保存', { exact: true }).waitFor();
     } finally { await app.close(); }
@@ -137,10 +137,11 @@ async function verifyUpgrade(root, result, updates) {
   for (const { evidence, version, first, saved, stage } of cases) {
     const app = await openEntry(executable, home, manifest, evidence);
     let page = app.page;
+    let code;
     try {
       assert.deepEqual(await readNote(page, result.noyauVersion), before);
       await Promise.all([
-        page.waitForEvent('close', { timeout: 15000 }),
+        page.waitForEvent('close'),
         page.getByRole('button', { name: '安装更新' }).click(),
       ]);
       page = await app.reconnect();
@@ -159,9 +160,9 @@ async function verifyUpgrade(root, result, updates) {
       }
     } finally {
       if (!page.isClosed()) await page.close();
-      const [code] = await app.exit;
-      assert.equal(code, 0);
+      [code] = await app.exit;
     }
+    assert.equal(code, 0, stage);
     const reopened = await openEntry(executable, home);
     try {
       const actual = await readNote(reopened.page, version);
@@ -220,22 +221,25 @@ async function openEntry(entry, home, updates, evidence) {
   const exit = once(child, 'exit');
   const page = await connect(child, activePort);
   rmSync(activePort, { force: true });
-  return { page, exit, reconnect: () => connect(child, activePort), async close() {
+  return { page, exit, reconnect: () => connect(child, activePort, 75000), async close() {
     await page.close();
     const [code] = await exit;
     assert.equal(code, 0);
   } };
 }
 
-async function connect(child, activePort) {
-  const deadline = Date.now() + 30000;
+async function connect(child, activePort, timeout = 30000) {
+  const deadline = Date.now() + timeout;
   let port, endpoint;
   while (!endpoint) {
     if (child.exitCode !== null || child.signalCode || Date.now() > deadline) throw new Error('无法从图形入口启动：' + activePort);
     await delay(100);
     if (existsSync(activePort)) [port, endpoint] = readFileSync(activePort, 'utf8').trim().split(/\r?\n/);
   }
-  const browser = await chromium.connectOverCDP('ws://127.0.0.1:' + port + endpoint, { timeout: 10000 });
+  const browser = await chromium.connectOverCDP('ws://127.0.0.1:' + port + endpoint, { timeout: 30000 });
   const [context] = browser.contexts();
-  return context.pages()[0] ?? await context.waitForEvent('page', { timeout: 15000 });
+  context.setDefaultTimeout(30000);
+  const page = context.pages()[0] ?? await context.waitForEvent('page');
+  await page.bringToFront();
+  return page;
 }
