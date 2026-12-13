@@ -22,6 +22,7 @@ export interface CandidateInfo {
 export interface ProductLauncher {
   installation: string;
   directory: string;
+  signal?: AbortSignal;
   command(program: string, directory: string, upgradeId?: string): readonly [string, ...string[]];
   updateOnExit?(request: unknown): ProductLauncher['update'];
   update?: {
@@ -56,9 +57,14 @@ interface Candidate {
   timeoutMs?: number;
 }
 
-function run([file, ...args]: readonly string[], candidate?: Candidate, requestUpdate?: (request: unknown) => void) {
+function run([file, ...args]: readonly string[], candidate?: Candidate, requestUpdate?: (request: unknown) => void, signal?: AbortSignal) {
   return new Promise<number>((resolve, reject) => {
-    const child = spawn(file, args, { stdio: candidate || requestUpdate ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit' });
+    const child = spawn(file, args, { stdio: candidate || requestUpdate || signal ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit' });
+    function stop() {
+      if (child.connected) child.send({ stop: true }, () => {});
+    }
+    signal?.addEventListener('abort', stop, { once: true });
+    child.once('close', () => signal?.removeEventListener('abort', stop));
     let timeout: NodeJS.Timeout | undefined;
     let expired = false;
     function startTimeout(ms: number) {
@@ -94,12 +100,14 @@ function reservedDirectory(path: string) {
   return path;
 }
 
-function bindDirectory(options: Pick<ProductLauncher, 'directory' | 'update'>, installation: string, exclusive: DirectoryLock) {
+function bindDirectory(options: Partial<Pick<ProductLauncher, 'directory' | 'update'>>, installation: string, exclusive: DirectoryLock) {
   const binding = exclusive.journal;
   binding.exec('CREATE TABLE IF NOT EXISTS product (directory TEXT NOT NULL)');
   const bound = binding.prepare('SELECT directory FROM product').get();
-  if (!bound && !options.update) mkdirSync(options.directory, { recursive: true });
-  const directory = realpathSync.native(options.directory);
+  const requested = options.directory ?? bound?.directory;
+  if (typeof requested !== 'string') throw new Error('请先用 serve 启动一次产品，确定原资料目录');
+  if (!bound && !options.update) mkdirSync(requested, { recursive: true });
+  const directory = realpathSync.native(requested);
   if (inside(installation, directory) || inside(directory, installation)) throw new Error('程序和资料目录须分别存放');
   if (!bound) binding.prepare('INSERT INTO product VALUES (?)').run(directory);
   else if (bound.directory !== directory) throw new Error('请打开原资料目录：' + bound.directory);
@@ -144,8 +152,9 @@ function programFiles(installation: string, workspace: string) {
       if (existsSync(rollback)) throw new Error('找不到回退程序对应的升级记录');
       if (!lstatSync(program).isDirectory()) throw new Error('当前程序须为独立目录');
     },
-    async prepare(update: NonNullable<ProductLauncher['update']>) {
+    async prepare(update: NonNullable<ProductLauncher['update']>, journal: ReturnType<typeof upgradeJournal>) {
       await update.download(reservedDirectory(cache));
+      journal.phase('解压更新包');
       await update.unpack(cache, reservedDirectory(candidate));
       if (!lstatSync(candidate).isDirectory()) throw new Error('候选程序须为独立目录');
       syncTree(candidate);
@@ -184,6 +193,12 @@ function openInstallation(installation: string, workspace: string, directory: st
     lock.recover();
     const migration = migrationJournal(directory, lock);
     const dataVersion = migration.record()?.version;
+    if (row?.phase === '已准备' && !cause) {
+      if (dataVersion !== row.dataVersion) throw new Error('升级前的资料版本与原程序不符');
+      requireDatabase(directory);
+      files.check();
+      return { restored: false, dataVersion, prepared: { id: String(row.id), ...journal.pending() } };
+    }
     if (row?.phase === '成功') {
       files.cleanup();
       journal.clear();
@@ -193,7 +208,7 @@ function openInstallation(installation: string, workspace: string, directory: st
       journal.restored(cause ? row.phase + '，' + cause : String(row.phase));
     }
     files.check();
-    return { restored: !!row && row.phase !== '成功', dataVersion };
+    return { restored: !!row && row.phase !== '成功', cleaned: row?.phase === '成功', dataVersion };
   }
 
   async function inspect(update: NonNullable<ProductLauncher['update']>): Promise<CandidateInfo> {
@@ -202,27 +217,42 @@ function openInstallation(installation: string, workspace: string, directory: st
     return { dataVersion: next.migration?.version ?? 1, timeoutMs: next.upgrade.timeoutMs };
   }
 
-  async function prepare(update?: ProductLauncher['update']) {
+  async function prepare(update?: ProductLauncher['update'], stageOnly = false) {
     const lock = lockDirectory(directory, () => {});
     try {
-      const { restored, dataVersion } = await recover(lock);
-      if (!update || restored) return;
-      const current = update.load(files.program, directory);
-      const source = await baseline(current, directory, lock, dataVersion);
+      const { restored, dataVersion, prepared, cleaned } = await recover(lock);
+      if (cleaned) console.log('上次升级成功，已继续清理回退程序和更新包缓存。');
+      if (stageOnly && (restored || prepared)) throw new Error('请先用原 serve 命令完成上次更新或恢复');
+      if (restored) return;
       const journal = upgradeJournal(lock);
-      const id = journal.begin({ installation, ...source });
+      let pending = prepared;
       try {
-        await files.prepare(update);
-        const next = await inspect(update);
-        const migrating = next.dataVersion !== source.dataVersion;
-        checkTimeout(next.timeoutMs);
-        if (next.startupTimeoutMs !== undefined) checkTimeout(next.startupTimeoutMs);
+        if (!pending) {
+          if (!update) return;
+          const current = update.load(files.program, directory);
+          const source = await baseline(current, directory, lock, dataVersion);
+          const id = journal.begin({ installation, ...source });
+          await files.prepare(update, journal);
+          journal.phase('检查候选程序');
+          const next = await inspect(update);
+          checkTimeout(next.timeoutMs);
+          if (next.startupTimeoutMs !== undefined) checkTimeout(next.startupTimeoutMs);
+          const migrating = next.dataVersion !== source.dataVersion;
+          const timeoutMs = migrating ? next.startupTimeoutMs : next.timeoutMs;
+          if (stageOnly) {
+            journal.prepared(migrating, timeoutMs);
+            return;
+          }
+          pending = { id, migrating, timeoutMs };
+        }
         journal.phase('程序替换');
         await files.replace();
-        journal.phase(migrating ? '资料迁移' : '首次启动');
-        return { id, timeoutMs: migrating ? next.startupTimeoutMs : next.timeoutMs };
+        journal.phase(pending.migrating ? '资料迁移' : '首次启动');
+        return pending;
       } catch (error) {
+        if (!journal.current()) throw error;
         await recover(lock, String(error));
+        if (stageOnly) throw error;
       }
     } finally { lock.close(); }
   }
@@ -235,6 +265,14 @@ function openInstallation(installation: string, workspace: string, directory: st
   };
 }
 
+export async function prepareProductUpdate(path: string, update: NonNullable<ProductLauncher['update']>) {
+  const { installation, workspace, exclusive } = lockInstallation(path);
+  try {
+    const directory = bindDirectory({ update }, installation, exclusive);
+    await openInstallation(installation, workspace, directory).prepare(update, true);
+  } finally { exclusive.close(); }
+}
+
 export async function launchProduct(options: ProductLauncher) {
   const { installation, workspace, exclusive } = lockInstallation(options.installation);
   try {
@@ -243,8 +281,9 @@ export async function launchProduct(options: ProductLauncher) {
     let request: unknown;
     const start = (candidate?: Candidate) => {
       request = undefined;
+      if (options.signal?.aborted) return 0;
       return run(options.command(app.program, directory, candidate?.id), candidate,
-        options.updateOnExit && (value => { request = value; }));
+        options.updateOnExit && (value => { request = value; }), options.signal);
     };
     let update = options.update;
     for (;;) {

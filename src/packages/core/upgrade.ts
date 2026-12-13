@@ -32,7 +32,19 @@ export function upgradeJournal({ journal }: DirectoryLock) {
         .run(id, source.installation, source.directory, source.version, source.dataVersion, source.expected);
       return id;
     },
-    phase: (name: '程序替换' | '资料迁移' | '首次启动' | '成功') => journal.prepare('UPDATE program_upgrade SET phase = ?').run(name),
+    prepared(migrating: boolean, timeoutMs?: number) {
+      // 旧桌面包按列顺序写入 program_upgrade，附加的启动参数单独保存。
+      journal.exec('CREATE TABLE IF NOT EXISTS pending_launch (id INTEGER PRIMARY KEY CHECK(id = 1), migrating INTEGER, timeoutMs INTEGER)');
+      journal.prepare('INSERT OR REPLACE INTO pending_launch VALUES (1, ?, ?)').run(Number(migrating), timeoutMs ?? null);
+      journal.exec("UPDATE program_upgrade SET phase = '已准备'");
+    },
+    pending() {
+      const row = journal.prepare('SELECT * FROM pending_launch WHERE id = 1').get();
+      if (!row) throw new Error('找不到待启动的候选程序记录');
+      return { migrating: !!row.migrating, timeoutMs: row.timeoutMs === null ? undefined : Number(row.timeoutMs) };
+    },
+    phase: (name: '解压更新包' | '检查候选程序' | '程序替换' | '资料迁移' | '首次启动' | '成功') =>
+      journal.prepare('UPDATE program_upgrade SET phase = ?').run(name),
     restored(failure: string) {
       journal.exec('UPDATE migration SET failure = NULL');
       journal.prepare("UPDATE program_upgrade SET failure = ?, phase = '已恢复', expected = NULL").run(failure);

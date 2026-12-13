@@ -75,4 +75,76 @@ tar -xzf hello-1.0.0-server-ubuntu-x64.tar.gz
 
 交付前，在每个目标环境解压实际准备交付的文件。用产品页保存一条容易辨认的内容，停服后再次运行同一条启动命令，核对读回值。Windows x64 的兼容目标从 Windows 10 22H2 起，最终文件在本地 Windows 11 x64 上验收。
 
+## 停服并更新 {#upgrade}
+
+要让部署者在原终端更新，请从第一版开始就启用 `upgrade`。下面给「你好，Noyau！」加上升级声明。示例允许空资料，首次启动时通过本机产品接口读取一个空列表。已有业务数据的产品应[读取升级前保存的内容](./upgrade.md)，并按迁移规则核对结果。
+
+新建 `release.cjs`，导出一个返回产品入口的函数。准备更新时框架也会调用这个函数，请不要在其中启动服务。
+
+```js [release.cjs]
+const product = require('./product.cjs')
+const { version } = require('./package.json')
+
+module.exports = () => ({
+  ...product,
+  modules: [{
+    id: 'greeting',
+    observable: ['list'],
+    operations: { list() { return [] } },
+  }],
+  upgrade: {
+    version, timeoutMs: 30000,
+    read: { module: 'greeting', operation: 'list' },
+    confirm(actual, previous) {
+      return Array.isArray(actual) && !actual.length && previous.length === 0
+    },
+  },
+})
+```
+
+用下面的脚本打包。先将 `package.json` 中的 `version` 设为 `1.0.0`，运行 `node pack.cjs`。再改为 `1.1.0`，重新运行同一条命令。
+
+```js [pack.cjs]
+const { packServer } = require('@rain-noyau/server/pack')
+const { version } = require('./package.json')
+
+packServer({
+  project: __dirname,
+  product: 'hello',
+  entry: 'release.cjs',
+  files: ['product.cjs', 'ui'],
+  upgrade: { directory: '.hello-noyau' },
+  output: 'dist/' + version,
+})
+```
+
+在 `dist` 下操作。只解压旧版到新目录，保留 `1.1.0` 中的压缩包及可信的 `manifest.json`。以下命令以 x64 为例，请逐条执行。
+
+```powershell [Windows PowerShell]
+Expand-Archive .\1.0.0\hello-1.0.0-server-windows-x64.zip -DestinationPath .
+.\hello\serve.cmd
+# 按 Ctrl+C，看到「已停服」并回到提示符后继续
+.\hello\update.cmd .\1.1.0\manifest.json
+.\hello\serve.cmd
+```
+
+```sh [Ubuntu]
+tar -xzf 1.0.0/hello-1.0.0-server-ubuntu-x64.tar.gz
+./hello/serve
+# 按 Ctrl+C，看到「已停服」并回到提示符后继续
+./hello/update 1.1.0/manifest.json
+./hello/serve
+```
+
+第一次启动会绑定用户主目录下的 `.hello-noyau`。停服时 Server 等待在途写入结束并释放目录。`update` 校验更新包的 SHA-256、目标平台和版本，再用包中的 Node.js 检查产品声明。命令返回时端口仍然关闭。最后一次 `serve` 才切换程序，日志应包含 `hello 1.1.0`、升级成功、实际资料目录和资料版本。此时打开原地址，仍能看到问候语。
+
+| 终端中的情况 | 接下来怎么做 |
+| --- | --- |
+| `update` 提示资料目录正在使用 | 关闭占用它的 Server 或桌面 App，再运行 `update`。 |
+| 更新失败或准备时中断 | 运行原 `serve` 命令，核对日志中的失败阶段、旧版和原资料。 |
+| 新版首次启动明确失败 | 保持终端打开，框架会自动恢复旧程序和升级前的资料并提供服务。 |
+| 首次启动时强退 | 再次运行原 `serve` 命令。记下成功前中断会恢复旧版，记下成功后中断会继续使用新版并清理回退副本和缓存。 |
+
+程序目录需要可写，并且与资料目录分开。请将下载的文件放在程序目录以外，保留原启动脚本和自带的 Node.js。后续更新会一起切换产品和它配套的 Node.js。回档时，即使更新包缓存仍被占用，旧版也能恢复服务。只有再次运行 `update` 才会重试，升级成功后框架会一并清理缓存。
+
 [用最小笔记自动复验](../examples/notes.md#server-package) · [packServer() API](../api/server.md#pack-server)

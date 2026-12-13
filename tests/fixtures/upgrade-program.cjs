@@ -28,7 +28,7 @@ function product(program, version, mode = process.argv.at(-2)) {
         assert.equal((await call('notes/save', '不应保存')).status, 503);
         assert.equal((await call('theme/select', 'dark')).status, 503);
         assert.equal(started, false);
-        if (mode === '拒绝') return false;
+        if (mode === '拒绝' || mode === '缓存占用') return false;
         if (mode === '提前退出') process.exit(0);
         if (mode === '超时') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
         confirmed = true;

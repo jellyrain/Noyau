@@ -9,9 +9,13 @@ Add-Type -Namespace Noyau -Name ConsoleSignal -MemberDefinition @'
 '@
 [void][Noyau.ConsoleSignal]::FreeConsole()
 if (![Noyau.ConsoleSignal]::AttachConsole($CommandId)) { throw 'AttachConsole failed' }
-$members = New-Object int[] 3
-if ([Noyau.ConsoleSignal]::GetConsoleProcessList($members, 3) -ne 3) { throw 'Expected an isolated console' }
-$server = $members | Where-Object { $_ -ne $PID -and $_ -ne $CommandId }
-if ((Get-Process -Id $server).Path -ne $NodePath) { throw 'Unexpected console process' }
+$members = New-Object int[] 4
+if ([Noyau.ConsoleSignal]::GetConsoleProcessList($members, 4) -ne 4) { throw 'Expected an isolated console' }
+$paths = @($NodePath, (Join-Path (Split-Path $NodePath) 'current\node.exe'))
+foreach ($member in $members) {
+  if ($member -ne $PID -and $member -ne $CommandId -and (Get-Process -Id $member).Path -notin $paths) {
+    throw 'Unexpected console process'
+  }
+}
 if (![Noyau.ConsoleSignal]::SetConsoleCtrlHandler([IntPtr]::Zero, $true)) { throw 'SetConsoleCtrlHandler failed' }
 if (![Noyau.ConsoleSignal]::GenerateConsoleCtrlEvent(0, 0)) { throw 'Ctrl+C failed' }

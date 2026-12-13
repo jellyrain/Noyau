@@ -4,6 +4,10 @@ const { createHash } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 
+exports.serverCommand = function (entry, args) {
+  return process.platform === 'win32' ? [process.env.ComSpec, ['/d', '/c', entry, ...args]] : [entry, args];
+};
+
 exports.unpackServer = function (output, root, { product, version, noyauVersion }) {
   const windows = process.platform === 'win32';
   const platform = windows ? 'windows' : 'ubuntu';

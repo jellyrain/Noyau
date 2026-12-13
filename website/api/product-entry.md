@@ -110,6 +110,7 @@ interface CandidateInfo {
 interface ProductLauncher {
   installation: string
   directory: string
+  signal?: AbortSignal
   command(program: string, directory: string, upgradeId?: string): readonly [string, ...string[]]
   updateOnExit?(request: unknown): ProductLauncher['update']
   update?: {
@@ -125,6 +126,7 @@ function launchProduct(options: ProductLauncher): Promise<number>
 
 - `installation` 是该产品独用、可写的安装目录。固定入口放在 `current` 外，当前程序放在 `current` 内。`.noyau-upgrade` 由框架管理，用户另存的安装包请放在这两个目录之外。
 - `directory` 是与该安装目录配对的资料目录，二者不能互相包含。首次普通启动可以创建资料目录。后续启动使用同一实际路径。
+- `signal` 用于前台停服。中止时，固定入口通过进程间通信向运行中的子进程发送 `{ stop: true }`，等待它退出，并停止拉起后续进程。子进程收到消息后应完成在途操作并退出。[支持升级的 Server 包](./server.md#commands)已处理这条消息。
 - `command` 返回可执行文件及其参数。直接启动 Electron 或 Node.js 进程，保留与固定入口的进程间通信。把传入的实际程序目录、资料目录和可选的 `upgradeId` 交给程序。候选程序须将标识传给 [runDesktop()](./desktop.md#run-desktop) 或 [serve()](./server.md#serve)。正常启动与恢复旧程序时省略标识。
 - 仅在用户要求升级时传入 `update`。`load` 分别从旧程序和候选程序目录加载共享产品入口，只读取声明。框架取得资料目录独占权，记录程序版本、实际目录、资料版本及读取结果。`download` 将安装包存入框架缓存，`unpack` 核对并将完整程序解包到候选目录。两个回调完成后框架切换程序。准备失败请抛出错误。
 - 如果候选程序需要另一版运行时，请提供 `update.inspect`。此时 `load` 只加载旧程序。`inspect` 接收候选程序目录和原资料目录，使用候选运行时读取声明并返回资料版本（未声明迁移时为 1）和首次启动时限（毫秒）。需要迁移时，可用 `startupTimeoutMs` 单独限制从进程启动到开始迁移的等待时间，单位为毫秒。省略时不限制这段时间。桌面包使用 30 秒，迁移耗时不计入两段时限。
