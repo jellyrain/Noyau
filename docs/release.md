@@ -1,5 +1,11 @@
 # 发布流程（`dev → main`）
 
+## 最小笔记的桌面包验收
+
+「双端基本读写」在 Windows 和 Ubuntu 运行桌面打包验收。Windows 11 ARM64、Ubuntu 24.04 x64 和 ARM64 的作业将验过的文件、清单和逐文件记录保留在对应的 `notes-desktop-*` 工作流产物中。Windows Server x64 用于日常检查，最终 Windows x64 文件在本地 Windows 11 x64 验收，兼容目标为 Windows 10 22H2。
+
+在已构建的仓库根目录按[最小笔记验收步骤](../website/examples/notes.md#desktop-package)操作，输出目录须为新路径。Ubuntu 24.04 上由管理员解压到 `/opt` 以保留 Electron 沙箱助手的权限，再由普通用户打开图形入口。核对每份文件的 SHA-256 和对应记录中的入口、预期值与实测值。交付时使用验过的原文件。最小笔记用于验收，框架的 npm 发布流程见下文。
+
 ## 准备发布清单
 
 框架发版和正式文档站上线都从已合入 `dev` 且验收通过的提交开始。先运行 `git fetch origin dev main`，再用 `git merge-base --is-ancestor origin/main origin/dev` 检查提交历史。退出码为 1 时先按「把正式版历史接回 dev」处理上一次发布。向用户提供以下清单，供用户修改或确认。
