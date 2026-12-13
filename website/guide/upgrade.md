@@ -101,7 +101,7 @@ launchProduct({
 | `node start.cjs update` | 用户明确重试。新版正常读回并确认，打印 `2.0 交接测试`。 |
 | `node start.cjs` | 仍打印 `2.0 交接测试`。 |
 
-桌面 App 沿用同一份产品声明。让 `command` 直接启动 Electron，在主进程调用 `runDesktop(product, directory, { upgradeId })`。框架会在主窗口调用相同的读取操作，回档后首次打开时显示恢复结果。
+桌面 App 沿用同一份产品声明。使用 [packDesktop() 生成支持升级的桌面包](./desktop-package.md#upgrade)时，框架会在主窗口调用相同的读取操作，回档后首次打开时显示恢复结果。自行提供固定入口时，让 `command` 直接启动 Electron，在主进程调用 `runDesktop(product, directory, { upgradeId })`。
 
 升级前请将用户另存的安装包放在 `current` 和 `.noyau-upgrade` 之外。成功记录写入前强退，重开会恢复旧程序与原资料。写入后即使清理中断，重开也会保留新版和最新保存，并继续清理回退副本、临时目录和框架缓存。
 

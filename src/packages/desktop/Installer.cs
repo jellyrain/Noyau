@@ -12,6 +12,11 @@ internal static class Installer
         var assembly = Assembly.GetExecutingAssembly();
         var product = assembly.GetManifestResourceNames()[0];
         bool interactive = args.Length == 0;
+        if (args.Length == 2 && args[0] == "--extract")
+        {
+            try { Extract(assembly, product, args[1]); return 0; }
+            catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }
+        }
         if (!interactive && (args.Length != 3 || args[0] != "--install")) return 2;
 
         var programs = interactive
@@ -35,6 +40,13 @@ internal static class Installer
         }
     }
 
+    private static void Extract(Assembly assembly, string product, string stage)
+    {
+        using (var stream = assembly.GetManifestResourceStream(product))
+        using (var archive = new ZipArchive(stream, ZipArchiveMode.Read))
+            archive.ExtractToDirectory(stage);
+    }
+
     private static void Install(Assembly assembly, string product, string target, string desktop)
     {
         var shortcut = Path.Combine(desktop, product + ".lnk");
@@ -46,9 +58,7 @@ internal static class Installer
         Directory.CreateDirectory(stage);
         try
         {
-            using (var stream = assembly.GetManifestResourceStream(product))
-            using (var archive = new ZipArchive(stream, ZipArchiveMode.Read))
-                archive.ExtractToDirectory(stage);
+            Extract(assembly, product, stage);
             Directory.CreateDirectory(desktop);
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true));
             dynamic link = shell.CreateShortcut(temporaryLink);
@@ -56,6 +66,7 @@ internal static class Installer
             link.WorkingDirectory = target;
             link.Save();
             var extracted = Path.Combine(stage, product);
+            File.WriteAllText(Path.Combine(extracted, ".noyau-installed"), "");
             Directory.Move(extracted, target);
             try { File.Move(temporaryLink, shortcut); }
             catch

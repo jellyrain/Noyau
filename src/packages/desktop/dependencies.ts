@@ -1,22 +1,7 @@
-import { cpSync, readFileSync, realpathSync } from 'node:fs';
+import { cpSync, realpathSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
 import { basename, dirname, join } from 'node:path';
-
-interface Package {
-  name?: string;
-  version: string;
-  type?: string;
-  imports?: object;
-  exports?: unknown;
-  dependencies?: Record<string, string>;
-  optionalDependencies?: Record<string, string>;
-  peerDependencies?: Record<string, string>;
-  peerDependenciesMeta?: Record<string, { optional?: boolean }>;
-}
-
-export function readPackage(directory: string): Package {
-  return JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'));
-}
+import { readPackage } from './artifact';
 
 export function dependency(directory: string, name: string, optional = false) {
   if (!/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(name)) throw new Error('无效的依赖包名：' + name);

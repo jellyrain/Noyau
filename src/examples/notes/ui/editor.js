@@ -30,6 +30,17 @@ export function subscribe(listener) {
 const dirty = () => Object.keys(changedFields(original, draftFields(state))).length > 0;
 const mayLeave = () => !dirty() || confirmAction('放弃未保存的修改？', '放弃修改');
 
+export async function installUpdate() {
+  if (!state.ready || state.busy || state.needsCheck || !await mayLeave()) return;
+  update({ busy: true, updateStatus: '' });
+  try {
+    const { data } = await callOperation('desktop', 'upgrade');
+    update({ updateStatus: data });
+  } catch {
+    update({ updateStatus: '请等待升级完成或重新打开应用。' });
+  } finally { update({ busy: false }); }
+}
+
 function draftFields({ title, body, attachments }) {
   return { title, body, attachments };
 }
@@ -60,6 +71,14 @@ async function refreshNotes() {
 export async function load() {
   if (state.busy || state.ready) return;
   update({ busy: true });
+  if (!localServer) {
+    try {
+      const { data } = await callOperation('desktop', 'info');
+      update({ desktopVersion: data.version });
+    } catch (error) {
+      if (error.status !== 404) update({ updateStatus: '无法读取桌面版本。' });
+    }
+  }
   try {
     await refreshNotes();
   } catch {

@@ -16,6 +16,7 @@ export interface ProductLauncher {
   installation: string;
   directory: string;
   command(program: string, directory: string, upgradeId?: string): readonly [string, ...string[]];
+  updateOnExit?(request: unknown): ProductLauncher['update'];
   update?: {
     load(program: string, directory: string): InstalledProduct;
     download(cache: string): void | Promise<void>;
@@ -47,9 +48,9 @@ interface Candidate {
   timeoutMs?: number;
 }
 
-function run([file, ...args]: readonly string[], candidate?: Candidate) {
+function run([file, ...args]: readonly string[], candidate?: Candidate, requestUpdate?: (request: unknown) => void) {
   return new Promise<number>((resolve, reject) => {
-    const child = spawn(file, args, { stdio: candidate ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit' });
+    const child = spawn(file, args, { stdio: candidate || requestUpdate ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit' });
     let timeout: NodeJS.Timeout | undefined;
     let expired = false;
     function startTimeout(ms: number) {
@@ -59,7 +60,8 @@ function run([file, ...args]: readonly string[], candidate?: Candidate) {
       }, ms);
     }
     if (candidate?.timeoutMs) startTimeout(candidate.timeoutMs);
-    child.on('message', (message: { upgradeId?: string; timeoutMs?: number }) => {
+    child.on('message', (message: { upgradeId?: string; timeoutMs?: number; update?: unknown }) => {
+      if (message?.update !== undefined) requestUpdate?.(message.update);
       if (!candidate || message?.upgradeId !== candidate.id) return;
       if (!message.timeoutMs) clearTimeout(timeout);
       else if (!timeout) startTimeout(message.timeoutMs);
@@ -199,12 +201,24 @@ export async function launchProduct(options: ProductLauncher) {
   try {
     const directory = bindDirectory(options, installation, exclusive);
     const app = openInstallation(installation, workspace, directory);
-    const start = (candidate?: Candidate) => run(options.command(app.program, directory, candidate?.id), candidate);
-    const candidate = await app.prepare(options.update);
-    if (!candidate) return await start();
-    let code = 1;
-    let cause;
-    try { code = await start(candidate); } catch (error) { cause = String(error); }
-    return app.finish(cause) ? await start() : code;
+    let request: unknown;
+    const start = (candidate?: Candidate) => {
+      request = undefined;
+      return run(options.command(app.program, directory, candidate?.id), candidate,
+        options.updateOnExit && (value => { request = value; }));
+    };
+    let update = options.update;
+    for (;;) {
+      const candidate = await app.prepare(update);
+      let code = 1;
+      if (candidate) {
+        let cause;
+        try { code = await start(candidate); } catch (error) { cause = String(error); }
+        if (app.finish(cause)) code = await start();
+      } else code = await start();
+      if (code !== 0 || request === undefined) return code;
+      update = options.updateOnExit?.(request);
+      if (!update) return code;
+    }
   } finally { exclusive.close(); }
 }
