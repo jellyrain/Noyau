@@ -4,10 +4,10 @@
 
 ## 在产品入口接入
 
-在 Noyau 源码工作区内，进入产品包所在的目录，添加与当前宿主版本一致的推送规范包和实现包。下例对应仓库中的开发版本。使用已发布的版本时，将 `workspace:0.1.0` 换成同时提供这两个包的正式版本号。
+在产品包所在目录安装与宿主版本一致的推送规范包和实现包。
 
 ```sh
-pnpm add --save-exact @rain-noyau/push@workspace:0.1.0 @rain-noyau/push-qq-onebot@workspace:0.1.0
+pnpm add --save-exact @rain-noyau/push@0.6.0 @rain-noyau/push-qq-onebot@0.6.0
 ```
 
 下面的产品入口从宿主环境读取服务地址和可选的 token。将创建的模块加入产品现有的 `modules`。凭据只传给宿主中的渠道实现。
