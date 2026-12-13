@@ -43,6 +43,20 @@ pnpm serve
 
 看到「已保存」后，回到终端按 `Ctrl+C` 停止 Server。再次运行 `pnpm desktop`，打开同一条笔记，正文应为「写于桌面，续于浏览器」。
 
+## 验收独立 Server 发布包 {#server-package}
+
+在已构建示例的仓库根目录运行下面的命令。每次使用一个新输出目录。验收脚本会打开无头浏览器，x64 使用 Chrome，Windows ARM64 使用 Edge。Ubuntu ARM64 上先在仓库根目录运行 `pnpm exec playwright-core install --only-shell chromium` 准备验收用的浏览器。运行 Server 本身无需浏览器或图形桌面。
+
+```sh
+node tests/server-package.cjs dist/server
+```
+
+脚本将压缩包解压到临时目录，用包里的 `serve.cmd` 或 `serve` 从前台启动。它在 `127.0.0.1` 产品页把文件名写入标题，把「从本机入口重开」写入正文，看到「已保存」后发送 `Ctrl+C`。等 Server 报告「已停服」并退出后，脚本重新启动 Server，在新的浏览器页面读回这两个值。
+
+在 `dist/server` 中，`manifest.json` 记录文件名、版本和 SHA-256。打开压缩包同名的 `.json` 记录，检查实际系统、两次访问地址以及 `expected` 和 `actual`。两组标题和正文应完全相同。
+
+只生成压缩包时，在仓库根目录运行 `node src/examples/server/pack.cjs dist/notes-server`。[核对摘要并解压](../guide/server-package.md)后，在解压位置运行 `.\notes\serve.cmd` 或 `./notes/serve`。默认使用当前用户主目录下的 `.noyau/notes` 和端口 `3210`。也可以在命令后依次指定资料目录和端口，例如 `./notes/serve ./notes-data 3211`。
+
 ## 验收桌面发布包 {#desktop-package}
 
 完成本页的「准备示例」后，在仓库根目录运行下面的命令。每次指定一个新输出目录。Windows 上运行以下命令即可构建并验收两种格式。

@@ -88,6 +88,7 @@ export default defineConfig({
             { text: '快速上手', link: '/guide/quick-start' },
             { text: '接入产品', link: '/guide/product-entry' },
             { text: '打包桌面 App', link: '/guide/desktop-package' },
+            { text: '打包独立 Server', link: '/guide/server-package' },
             { text: '迁移历史资料', link: '/guide/migration' },
           { text: '升级与回档', link: '/guide/upgrade' },
             { text: '配置局域网访问', link: '/guide/lan-access' },

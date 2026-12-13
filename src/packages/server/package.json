@@ -9,6 +9,11 @@
   },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": "./dist/index.js",
+    "./pack": "./dist/pack.js",
+    "./package.json": "./package.json"
+  },
   "files": [
     "dist"
   ],

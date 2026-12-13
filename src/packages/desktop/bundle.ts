@@ -1,18 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import {
-  closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync,
-  realpathSync, renameSync, rmSync, statSync, writeFileSync,
+  closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync,
 } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { copyDependencies } from './dependencies';
-import { fileName, platform, productVersion, readPackage, sha256, type Format } from './artifact';
+import { dirname, isAbsolute, join } from 'node:path';
+import { buildPackages, copyProduct, writeJson, type PackageOptions } from '@rain-noyau/core/dist/pack';
+import { fileName, platform, sha256, type Format } from './artifact';
 
-export interface DesktopPackageOptions {
-  project: string;
-  product: string;
-  entry: string;
-  files?: readonly string[];
-  output: string;
+export interface DesktopPackageOptions extends PackageOptions {
   formats?: readonly Format[];
   upgrade?: { directory: string };
 }
@@ -36,28 +30,13 @@ function checkElectron(executable: string) {
   } finally { closeSync(fd); }
 }
 
-function writeJson(path: string, value: object) {
-  writeFileSync(path, JSON.stringify(value, null, 2) + '\n');
-}
-
 interface ElectronRuntime {
   dist: string;
   version: string;
 }
 
 function stage(options: DesktopPackageOptions, directory: string, runtime: ElectronRuntime) {
-  const { product, entry, files = [] } = options;
-  const project = realpathSync(options.project);
-  const { name = product, version, type, imports, exports } = readPackage(project);
-  if (!productVersion.test(version)) throw new Error('请在 package.json 中指定产品版本');
-  const sources = [entry, ...files].map(file => {
-    const path = relative(project, resolve(project, file));
-    if (!path || isAbsolute(file) || isAbsolute(path) || path.split(sep).some(part => part === '..' || part === 'node_modules')) {
-      throw new Error('请用相对路径指定产品目录中的入口或资源：' + file);
-    }
-    return path;
-  });
-  if (!statSync(join(project, entry)).isFile()) throw new Error('桌面入口须为文件');
+  const { product, entry } = options;
   const { dist, version: electronVersion } = runtime;
   if (readFileSync(join(dist, 'version'), 'utf8').trim() !== electronVersion) throw new Error('Electron 版本与桌面框架不匹配');
   const executable = 'electron' + target.suffix;
@@ -73,28 +52,18 @@ function stage(options: DesktopPackageOptions, directory: string, runtime: Elect
   rmSync(join(bundle, 'resources/default_app.asar'), { force: true });
   const app = join(bundle, 'resources/app');
   mkdirSync(app, { recursive: true });
-  for (const path of sources) {
-    cpSync(join(project, path), join(app, path), {
-      recursive: true,
-      filter(source) {
-        if (realpathSync(source) !== source || source === directory) throw new Error('产品资源不能包含链接或打包临时目录：' + source);
-        return true;
-      },
-    });
-  }
-  const manifest = { name, productName: product, version, type, imports, exports, main: entry };
-  const noyauVersion = copyDependencies(project, app);
+  const { appPackage, noyauVersion } = copyProduct(options, directory, app, 'desktop');
   if (options.upgrade) {
     const { directory } = options.upgrade;
     if (!directory || isAbsolute(directory) || directory.split(/[\\/]/).includes('..')) {
       throw new Error('请指定用户主目录下的相对资料目录');
     }
     writeJson(join(app, 'package.json'), {
-      ...manifest, main: 'node_modules/@rain-noyau/desktop/dist/launcher.js', entry, electronVersion, directory, platform, arch: process.arch,
+      ...appPackage, main: 'node_modules/@rain-noyau/desktop/dist/launcher.js', entry, electronVersion, directory, platform, arch: process.arch,
     });
     buildLauncher(installation, product);
-  } else writeJson(join(app, 'package.json'), manifest);
-  return { product, version, noyauVersion, electronVersion };
+  } else writeJson(join(app, 'package.json'), appPackage);
+  return { product, version: appPackage.version, noyauVersion, electronVersion };
 }
 
 function archiveProduct(content: string, product: string, payload: string, upgrade: boolean) {
@@ -128,26 +97,15 @@ function buildLauncher(installation: string, product: string) {
 export function bundleDesktop(options: DesktopPackageOptions, runtime: ElectronRuntime) {
   const supported: readonly Format[] = target.formats;
   const { product, formats = supported } = options;
-  const { arch } = process;
-  if (!['win32', 'linux'].includes(process.platform) || (arch !== 'x64' && arch !== 'arm64')) {
-    throw new Error('桌面打包支持 Windows 和 Ubuntu 的 x64、ARM64');
-  }
-  if (typeof product !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(product)) throw new Error('无效的产品标识');
   if (!formats.length || formats.some(format => !supported.includes(format)) || formats.length !== new Set(formats).size) {
     throw new Error('请选择当前平台支持的桌面包格式，每种格式只能选择一次');
   }
-  const output = resolve(options.output);
-  if (existsSync(output)) throw new Error('输出目录已存在：' + output);
-  mkdirSync(dirname(output), { recursive: true });
-  const directory = mkdtempSync(join(dirname(output), '.noyau-pack-'));
-  try {
-    const content = join(directory, 'content');
+  return buildPackages(options, (content, artifacts, arch) => {
+    const directory = dirname(content);
     const meta = { ...stage(options, content, runtime), runtime: 'desktop', platform, arch } as const;
     const payload = join(directory, target.archive);
     archiveProduct(content, product, payload, !!options.upgrade);
-    const artifacts = join(directory, 'artifacts');
-    mkdirSync(artifacts);
-    const manifest = formats.map(format => {
+    return formats.map(format => {
       const file = fileName({ product, format }, meta.version);
       const path = join(artifacts, file);
       if (format === 'exe') compileWindows(directory, path, 'Installer.cs', [
@@ -156,8 +114,5 @@ export function bundleDesktop(options: DesktopPackageOptions, runtime: ElectronR
       else cpSync(payload, path);
       return { ...meta, format, file, sha256: sha256(path) };
     });
-    writeJson(join(artifacts, 'manifest.json'), manifest);
-    renameSync(artifacts, output);
-    return manifest;
-  } finally { rmSync(directory, { recursive: true, force: true, maxRetries: 3 }); }
+  });
 }

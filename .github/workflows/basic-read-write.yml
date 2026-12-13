@@ -44,6 +44,19 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @noyau-example/desktop exec install-electron
       - run: pnpm build
+      - name: 准备 Ubuntu ARM64 验收用的无头浏览器
+        if: runner.os == 'Linux' && matrix.arch == 'arm64'
+        run: pnpm exec playwright-core install --only-shell chromium
+      - name: 解压独立 Server，验证本机产品页保存、前台停服和重开读回
+        run: node tests/server-package.cjs dist/server ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        if: matrix.os != 'windows-2025'
+        with:
+          name: notes-server-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/server/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
       - name: Windows 主窗口和本机网页
         if: runner.os == 'Windows' && matrix.arch == 'x64'
         run: pnpm test
