@@ -66,7 +66,9 @@ exports.install = function (program, version) {
 exports.main = async function (program, version) {
   const [directory, mode, id] = process.argv.slice(-3);
   const entry = product(program, version);
-  if (version === '2.0' && mode === '启动前超时') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1200);
+  if (version === '2.0' && ['启动前超时', '迁移前阻塞'].includes(mode)) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1200);
+  }
   const options = { upgradeId: id === '-' || mode === '漏传标识' ? undefined : id };
   let host;
   async function request(path, input = null, url = '') {

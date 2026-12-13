@@ -6,7 +6,18 @@
 
 在已构建的仓库根目录按[最小笔记验收步骤](../website/examples/notes.md#desktop-package)操作，输出目录须为新路径。Ubuntu 24.04 上由管理员解压到 `/opt` 以保留 Electron 沙箱助手的权限，再由普通用户打开图形入口。核对每份文件的 SHA-256 和对应记录中的入口、预期值与实测值。交付时使用验过的原文件。最小笔记用于验收，框架的 npm 发布流程见下文。
 
-每种桌面格式都要用原图标复验程序切换中断和升级成功后清理中断。保留 `updates/` 中的候选文件和清单，核对逐文件记录中 `update` 的摘要以及 `interruptions` 中从原资料目录读回的版本和正文。恢复旧版、新版首次读回和续清后重开三项都应符合预期。
+每种格式都要验证新版首次启动失败时自动回退、再次升级成功和保存后从原图标重开。保留 `updates/` 中的候选文件和清单，核对逐文件记录中 `update` 的摘要及 `upgrade` 中的实测结果。回退后应使用旧 Electron 读到原内容，升级成功后应使用新 Electron 读到迁移结果和新写入。
+
+跨版本验收用 Electron 44.10.2 的官方发行归档构建旧版测试包，新版使用工作区锁定的 Electron。工作流按系统和架构下载旧归档，`tests/fixtures/pack-previous.cjs` 在解压前验证 SHA-256。更换基线时，同步更新工作流、测试版本及四份官方摘要。不要把旧版测试包作为正式产品交付。
+
+在 Windows 11 x64 上使用已构建的仓库，打开根目录的 PowerShell，指定一个未使用过的输出目录执行以下命令。归档只用于生成测试包，不会改动工作区安装的 Electron。
+
+```powershell
+curl.exe -fsSL --retry 3 --create-dirs https://github.com/electron/electron/releases/download/v44.10.2/electron-v44.10.2-win32-x64.zip -o dist/electron-44.zip
+node tests/desktop-package.cjs dist/desktop-cross x64 dist/electron-44.zip
+```
+
+检查 `dist/desktop-cross` 下的 `.zip.json` 和 `.exe.json`。两次回退读回的 `actual.electronVersion` 应为 `44.10.2`，首次启动成功与新版保存后重开的实测版本应等于 `update.electronVersion`。
 
 ## 准备发布清单
 

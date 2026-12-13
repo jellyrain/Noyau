@@ -81,6 +81,7 @@ export function firstLaunch(product: HostProduct, directory: string, lock: Direc
     throw new Error('请在 observable 中声明升级时读取的操作');
   }
   if (!process.connected) throw new Error('须由固定入口直接启动候选程序');
+  if (migrating) process.send!({ upgradeId: id, migrating: true });
   const path = '/api/modules/' + encodeURIComponent(read.module) + '/' + encodeURIComponent(read.operation);
   const body = JSON.stringify(read.input ?? null);
   let deadline: number;

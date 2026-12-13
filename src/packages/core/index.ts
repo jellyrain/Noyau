@@ -11,7 +11,7 @@ const { version } = require('../package.json') as { version: string };
 
 export { DataDirectoryInUseError } from './directory-lock';
 export { loadPages } from './pages';
-export { launchProduct, type ProductLauncher } from './launcher';
+export { bindProductDirectory, launchProduct, type CandidateInfo, type ProductLauncher } from './launcher';
 export type { HostProduct, UpgradeDeclaration } from './upgrade';
 export { MigrationRecoveryError, type MigrationOptions, type HostMigrationOptions } from './migration';
 export type ProductSession = ReturnType<typeof openProduct>;

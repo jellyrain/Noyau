@@ -1,4 +1,6 @@
 const { DatabaseSync } = require('node:sqlite');
+const { writeFileSync } = require('node:fs');
+const { app } = require('electron');
 const { join } = require('node:path');
 const notes = require('./product.cjs');
 
@@ -20,7 +22,15 @@ module.exports = (directory, desktop) => {
       } finally { db.close(); }
     },
   };
-  product.upgrade.confirm = (actual, previous) => actual.length === previous.length && actual.every((note, index) =>
-    note.title === previous[index].title && note.body === '新版正文：' + previous[index].body);
+  const reject = app.commandLine.getSwitchValue('reject-confirmation');
+  if (reject) app.commandLine.removeSwitch('remote-debugging-port');
+  product.upgrade.confirm = (actual, previous) => {
+    if (reject) {
+      writeFileSync(reject, JSON.stringify({ electronVersion: process.versions.electron, actual }));
+      return false;
+    }
+    return actual.length === previous.length && actual.every((note, index) =>
+      note.title === previous[index].title && note.body === '新版正文：' + previous[index].body);
+  };
   return product;
 };

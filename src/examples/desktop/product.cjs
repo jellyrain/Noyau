@@ -10,7 +10,7 @@ module.exports = function product(directory, { format, update }) {
     id: 'desktop',
     observable: ['info'],
     operations: {
-      info() { return { version, directory, dataVersion: product.migration?.version ?? 1, format }; },
+      info() { return { version, directory, dataVersion: product.migration?.version ?? 1, format, electronVersion: process.versions.electron }; },
     },
     actions: {
       async upgrade() {

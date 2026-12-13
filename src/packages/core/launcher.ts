@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { ProductEntry } from '@rain-noyau/extension-contract';
 import { openDatabase } from './database';
 import { directoryLockFiles, lockDirectory, type DirectoryLock } from './directory-lock';
@@ -12,6 +13,12 @@ import { checkTimeout, requireDatabase, upgradeJournal, type UpgradeDeclaration 
 
 type InstalledProduct = ProductEntry & { upgrade: UpgradeDeclaration };
 
+export interface CandidateInfo {
+  dataVersion: number;
+  timeoutMs: number;
+  startupTimeoutMs?: number;
+}
+
 export interface ProductLauncher {
   installation: string;
   directory: string;
@@ -19,6 +26,7 @@ export interface ProductLauncher {
   updateOnExit?(request: unknown): ProductLauncher['update'];
   update?: {
     load(program: string, directory: string): InstalledProduct;
+    inspect?(program: string, directory: string): Promise<CandidateInfo>;
     download(cache: string): void | Promise<void>;
     unpack(cache: string, candidate: string): void | Promise<void>;
   };
@@ -63,8 +71,10 @@ function run([file, ...args]: readonly string[], candidate?: Candidate, requestU
     child.on('message', (message: { upgradeId?: string; timeoutMs?: number; update?: unknown }) => {
       if (message?.update !== undefined) requestUpdate?.(message.update);
       if (!candidate || message?.upgradeId !== candidate.id) return;
-      if (!message.timeoutMs) clearTimeout(timeout);
-      else if (!timeout) startTimeout(message.timeoutMs);
+      if (!message.timeoutMs) {
+        clearTimeout(timeout);
+        timeout = undefined;
+      } else if (!timeout) startTimeout(message.timeoutMs);
     });
     child.once('error', error => {
       clearTimeout(timeout);
@@ -84,7 +94,7 @@ function reservedDirectory(path: string) {
   return path;
 }
 
-function bindDirectory(options: ProductLauncher, installation: string, exclusive: DirectoryLock) {
+function bindDirectory(options: Pick<ProductLauncher, 'directory' | 'update'>, installation: string, exclusive: DirectoryLock) {
   const binding = exclusive.journal;
   binding.exec('CREATE TABLE IF NOT EXISTS product (directory TEXT NOT NULL)');
   const bound = binding.prepare('SELECT directory FROM product').get();
@@ -94,6 +104,30 @@ function bindDirectory(options: ProductLauncher, installation: string, exclusive
   if (!bound) binding.prepare('INSERT INTO product VALUES (?)').run(directory);
   else if (bound.directory !== directory) throw new Error('请打开原资料目录：' + bound.directory);
   return directory;
+}
+
+function lockInstallation(path: string) {
+  const installation = realpathSync.native(path);
+  const workspace = reservedDirectory(join(installation, '.noyau-upgrade'));
+  return { installation, workspace, exclusive: lockDirectory(workspace, () => {}) };
+}
+
+export function bindProductDirectory(path: string, directory: string) {
+  const { installation, exclusive } = lockInstallation(path);
+  try { return bindDirectory({ directory }, installation, exclusive); }
+  finally { exclusive.close(); }
+}
+
+async function moveProgram(from: string, to: string) {
+  for (let attempt = 0; ; attempt++) {
+    try { return renameSync(from, to); }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      const busy = code === 'EBUSY' || (process.platform === 'win32' && (code === 'EPERM' || code === 'EACCES'));
+      if (!busy || attempt === 10) throw error;
+      await delay(50 * (attempt + 1));
+    }
+  }
 }
 
 function programFiles(installation: string, workspace: string) {
@@ -117,17 +151,17 @@ function programFiles(installation: string, workspace: string) {
       syncTree(candidate);
       syncDirectories(workspace, installation);
     },
-    replace() {
-      renameSync(program, rollback);
+    async replace() {
+      await moveProgram(program, rollback);
       syncDirectories(workspace, installation);
-      renameSync(candidate, program);
+      await moveProgram(candidate, program);
       syncDirectories(installation, workspace);
     },
-    restore() {
+    async restore() {
       if (existsSync(rollback)) {
         if (!lstatSync(rollback).isDirectory()) throw new Error('回退程序不可用');
-        if (existsSync(program)) renameSync(program, candidate);
-        renameSync(rollback, program);
+        if (existsSync(program)) await moveProgram(program, candidate);
+        await moveProgram(rollback, program);
         syncDirectories(installation, workspace);
       }
       remove(candidate);
@@ -143,7 +177,7 @@ function programFiles(installation: string, workspace: string) {
 
 function openInstallation(installation: string, workspace: string, directory: string) {
   const files = programFiles(installation, workspace);
-  function recover(lock: DirectoryLock, cause?: string) {
+  async function recover(lock: DirectoryLock, cause?: string) {
     const journal = upgradeJournal(lock);
     const row = journal.current();
     if (row && (row.installation !== installation || row.directory !== directory)) throw new Error('请从上次升级的原入口恢复');
@@ -155,17 +189,23 @@ function openInstallation(installation: string, workspace: string, directory: st
       journal.clear();
     } else if (row && row.phase !== '已恢复') {
       if (dataVersion !== row.dataVersion) throw new Error('回档后的资料版本与原程序不符');
-      files.restore();
+      await files.restore();
       journal.restored(cause ? row.phase + '，' + cause : String(row.phase));
     }
     files.check();
     return { restored: !!row && row.phase !== '成功', dataVersion };
   }
 
+  async function inspect(update: NonNullable<ProductLauncher['update']>): Promise<CandidateInfo> {
+    if (update.inspect) return update.inspect(files.candidate, directory);
+    const next = update.load(files.candidate, directory);
+    return { dataVersion: next.migration?.version ?? 1, timeoutMs: next.upgrade.timeoutMs };
+  }
+
   async function prepare(update?: ProductLauncher['update']) {
     const lock = lockDirectory(directory, () => {});
     try {
-      const { restored, dataVersion } = recover(lock);
+      const { restored, dataVersion } = await recover(lock);
       if (!update || restored) return;
       const current = update.load(files.program, directory);
       const source = await baseline(current, directory, lock, dataVersion);
@@ -173,31 +213,30 @@ function openInstallation(installation: string, workspace: string, directory: st
       const id = journal.begin({ installation, ...source });
       try {
         await files.prepare(update);
-        const next = update.load(files.candidate, directory);
-        const migrating = (next.migration?.version ?? 1) !== source.dataVersion;
-        checkTimeout(next.upgrade.timeoutMs);
+        const next = await inspect(update);
+        const migrating = next.dataVersion !== source.dataVersion;
+        checkTimeout(next.timeoutMs);
+        if (next.startupTimeoutMs !== undefined) checkTimeout(next.startupTimeoutMs);
         journal.phase('程序替换');
-        files.replace();
+        await files.replace();
         journal.phase(migrating ? '资料迁移' : '首次启动');
-        return { id, timeoutMs: migrating ? undefined : next.upgrade.timeoutMs };
+        return { id, timeoutMs: migrating ? next.startupTimeoutMs : next.timeoutMs };
       } catch (error) {
-        recover(lock, String(error));
+        await recover(lock, String(error));
       }
     } finally { lock.close(); }
   }
   return {
     program: files.program, prepare,
-    finish(cause?: string) {
+    async finish(cause?: string) {
       const lock = lockDirectory(directory, () => {});
-      try { return recover(lock, cause).restored; } finally { lock.close(); }
+      try { return (await recover(lock, cause)).restored; } finally { lock.close(); }
     },
   };
 }
 
 export async function launchProduct(options: ProductLauncher) {
-  const installation = realpathSync.native(options.installation);
-  const workspace = reservedDirectory(join(installation, '.noyau-upgrade'));
-  const exclusive = lockDirectory(workspace, () => {});
+  const { installation, workspace, exclusive } = lockInstallation(options.installation);
   try {
     const directory = bindDirectory(options, installation, exclusive);
     const app = openInstallation(installation, workspace, directory);
@@ -214,7 +253,7 @@ export async function launchProduct(options: ProductLauncher) {
       if (candidate) {
         let cause;
         try { code = await start(candidate); } catch (error) { cause = String(error); }
-        if (app.finish(cause)) code = await start();
+        if (await app.finish(cause)) code = await start();
       } else code = await start();
       if (code !== 0 || request === undefined) return code;
       update = options.updateOnExit?.(request);
