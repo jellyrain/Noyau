@@ -38,6 +38,8 @@ node tests/desktop-package.cjs dist/desktop-cross x64 dist/electron-44.zip
 - 面向使用者的手册位于 `website/`，随对应的框架改动合入 `main`。首次发布文档前，在仓库 Settings → Pages → Build and deployment 将 Source 设为 **GitHub Actions**。合入后由「项目文档」工作流部署。
 - Windows 和 Ubuntu 验收项目、预期的 npm 包版本及 GitHub Release 标签 `vX.Y.Z`。
 
+标出本次将首次通过 OIDC 直接发布的包，包括上次通过 npm 待审区首发的包。发布 PR 验收通过、准备合并时，逐包[核对发布授权](#核对-npm-发布授权)。
+
 ## 确认后提 PR
 
 用户修改清单时更新清单。确认后，从清单中的 `dev` 提交切临时发布分支。仅在该分支移除清单中排除的已跟踪文件。`dev` 继续跟踪这些文件。开 PR 前用 `git merge-base --is-ancestor <选定的-dev-提交> HEAD` 核对来源，并用 `git ls-tree -r --name-only HEAD -- docs AGENTS.md GLOSSARY.md` 核对默认排除项，默认情况下输出应为空。
@@ -58,7 +60,13 @@ node tests/desktop-package.cjs dist/desktop-cross x64 dist/electron-44.zip
 
 新包首发使用仓库 Secret `NPM_STAGE_TOKEN` 上传到 npm 待审区。维护者在 npm 的 Staged Packages 批准后，CI 下载公开的包并核对校验值。等待审批超时或作业中断时，在原运行中选择 **Re-run failed jobs** 以复用已验收的文件。
 
-后续版本在各包设置中将 GitHub 仓库 `jellyrain/Noyau` 的 `release.yml` 配置为 Trusted Publisher，并允许 `npm publish`。CI 用 OIDC 直接发布这些包。
+### 核对 npm 发布授权
+
+后续版本由 GitHub Actions 通过 OIDC 直接发布。每个包单独授权。按 [npm 的过期规则](https://github.blog/changelog/2026-10-02-unvalidated-npm-trusted-publishing-configurations-now-expire/)，新建 Trusted Publisher 后，必须在 **48 小时内**通过这条授权成功发布一次。验证成功后，即使长期没有发版，授权也不会因闲置过期。使用 `NPM_STAGE_TOKEN` 上传并由维护者批准的首发无法验证这条授权。
+
+等到该包下一版准备合并时，再打开 npm 包页面的 **Settings → Trusted Publisher**。已有有效授权的包保留原配置。缺少授权时，选择 **Add trusted publisher → GitHub Actions**，所有者填 `jellyrain`，仓库填 `Noyau`，工作流文件名填 `release.yml`，Environment 留空，允许 `npm publish`。
+
+如果 `submit` 作业在 `npm publish` 时报 `ENEEDAUTH`，从失败命令确认包名，检查该包及同批首次直接发布的其他包。遇到 `Expired` 时，只删除已过期的授权记录，按上述步骤重建。回到原工作流运行，选择 **Re-run failed jobs**。CI 会复用已验收的文件，跳过版本和校验值都一致的包，继续发布剩余包。
 
 ## 把正式版历史接回 dev
 
