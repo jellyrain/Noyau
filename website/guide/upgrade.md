@@ -2,7 +2,7 @@
 
 假设笔记产品的旧版已保存「交接测试」。升级时，新版要从原资料目录读回这条笔记。即使主窗口已经打开或 Server 已经监听端口，在产品确认就绪且核心记下成功之前，业务写入都会收到 `503`。请在升级成功后重新提交。后台任务也会等到此时才启动。
 
-下面用独立 Server 复验一次失败和一次成功。在已接入 `@rain-noyau/core`、`@rain-noyau/extension-contract` 和 `@rain-noyau/server` 的项目中新建一个空目录，在里面保存以下两个文件。
+使用独立 Server 发布包时，可以直接[在同一个终端停服并更新](./server-package.md#upgrade)。下面演示如何自行提供固定入口，复验一次失败和一次成功。在已接入 `@rain-noyau/core`、`@rain-noyau/extension-contract` 和 `@rain-noyau/server` 的项目中新建一个空目录，在里面保存以下两个文件。
 
 ## 声明首次启动时要读取的内容
 

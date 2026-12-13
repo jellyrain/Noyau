@@ -47,7 +47,7 @@ jobs:
       - name: 准备 Ubuntu ARM64 验收用的无头浏览器
         if: runner.os == 'Linux' && matrix.arch == 'arm64'
         run: pnpm exec playwright-core install --only-shell chromium
-      - name: 解压独立 Server，验证本机产品页保存、前台停服和重开读回
+      - name: 解压独立 Server，验证本机保存、前台停服、更新和中断恢复
         run: node tests/server-package.cjs dist/server ${{ matrix.arch }}
       - uses: actions/upload-artifact@v4
         if: matrix.os != 'windows-2025'

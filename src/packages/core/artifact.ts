@@ -12,6 +12,7 @@ interface Package {
   platform?: string;
   arch?: string;
   electronVersion?: string;
+  nodeVersion?: string;
   type?: string;
   imports?: object;
   exports?: unknown;

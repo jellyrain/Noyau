@@ -2,9 +2,9 @@
 
 ## 最小笔记的独立 Server 包验收
 
-「双端基本读写」在四个目标环境分别构建并解压独立 Server 包。Ubuntu 作业在运行桌面测试前验收，不使用 Xvfb。Windows 11 ARM64、Ubuntu 24.04 x64 和 ARM64 的压缩包、清单和逐文件记录保存在 `notes-server-*` 工作流产物中。Windows Server x64 只做日常检查。
+「双端基本读写」在四个目标环境分别构建并解压独立 Server 包。Ubuntu 上只有占用资料目录的桌面 App 使用 Xvfb，Server 全程在无图形界面的终端运行。Windows 11 ARM64、Ubuntu 24.04 x64 和 ARM64 的压缩包、清单和逐文件记录保存在 `notes-server-*` 工作流产物中。Windows Server x64 只做日常检查。
 
-最终 Windows x64 包在本地 Windows 11 x64 上验收。使用已构建的仓库和 Chrome，在仓库根目录运行 `node tests/server-package.cjs dist/server x64`，每次指定一个新的输出目录。按[最小笔记验收步骤](../website/examples/notes.md#server-package)核对每份压缩包的 SHA-256、系统和架构、产品与框架版本、启动入口、本机地址和重启读回值。交付时使用已验收的原文件。
+最终 Windows x64 包在本地 Windows 11 x64 上验收。使用已构建的仓库、Electron 和 Chrome，在仓库根目录运行 `node tests/server-package.cjs dist/server x64`，每次指定一个新的输出目录。按[最小笔记验收步骤](../website/examples/notes.md#server-package)核对每份压缩包的 SHA-256、系统和架构、产品与框架版本、启动入口、本机地址和重启读回值。逐轮核对 `upgrade.records` 中的端口、实际版本、恢复结果和笔记，确认准备更新后端口保持关闭。交付时使用已验收的原文件。`updates/` 中的候选包只用于验收。
 
 ## 最小笔记的桌面包验收
 

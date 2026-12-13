@@ -38,6 +38,7 @@ function packServer(options: {
   product: string
   entry: string
   files?: readonly string[]
+  upgrade?: { directory: string }
   output: string
 }): Array<{
   product: string
@@ -55,7 +56,8 @@ function packServer(options: {
 
 - `project` 是产品目录。打包时读取其中的 `package.json`，核对 `dependencies` 中锁定的 `@rain-noyau/server` 版本和实际使用的框架版本。
 - `product` 用作文件名中的产品标识和解压后的目录名。以英文字母或数字开头，可以包含连字符和下划线。
-- `entry` 是由 Node.js 执行的启动文件。`serve.cmd` 和 `serve` 会把命令行参数传给它。由入口调用 [serve()](#serve) 并处理停服信号。
+- 省略 `upgrade` 时，`entry` 是由 Node.js 执行的启动文件。`serve.cmd` 和 `serve` 会把命令行参数传给它。由入口调用 [serve()](#serve) 并处理停服信号。
+- 指定 `upgrade` 时，`directory` 是用户主目录下的相对资料目录，不能包含 `..`。`entry` 导出同步函数 `(directory: string, args: string[]) => HostProduct & { upgrade: UpgradeDeclaration }`。它接收实际资料目录和产品参数，返回带有[升级声明](./product-entry.md#launch-product)的产品入口。`upgrade.version` 须与项目的 `package.json` 版本一致。准备更新时也会调用该函数，请将监听、停服和启动任务交给框架。
 - `files` 默认为空数组，列出随入口交付的本地文件和目录。`entry` 和 `files` 都使用相对 `project` 的路径。目录会递归复制，请避开符号链接、`node_modules`、资料目录和打包输出。
 - `output` 是尚未创建的输出目录。`project` 和 `output` 的相对路径从执行构建脚本时的工作目录解析。
 
@@ -64,3 +66,12 @@ function packServer(options: {
 返回与 `manifest.json` 内容相同的数组，包含本次生成的一个文件。Windows 生成 `.zip`，Linux 生成面向 Ubuntu 24.04 的 `.tar.gz`。清单记录产品标识、产品版本、运行端、目标平台、架构、格式、文件名、实际打入的 Noyau 和 Node.js 版本，以及压缩包的 SHA-256 十六进制摘要。
 
 平台或架构不受支持、入口或资源无效、依赖缺失、框架版本不一致、输出目录已存在或打包失败时会抛出错误。
+
+## 支持升级的命令 {#commands}
+
+启用 `upgrade` 后，Windows 包提供 `serve.cmd` 和 `update.cmd`，Ubuntu 包提供同名的无扩展名命令。[停服并更新](../guide/server-package.md#upgrade)
+
+- `serve [资料目录] [端口] [产品参数...]` 在前台运行，端口默认是 `3210`。前两个位置参数可以从末尾省略，遇到以 `--` 开头的参数时，其余参数都交给产品。首次启动后绑定实际资料目录。按 `Ctrl+C` 等待在途写入完成、目录释放和命令退出。
+- `update <清单路径> [产品参数...]` 使用已绑定的目录，按当前产品、运行端、平台、架构和格式选择清单中的更新包。准备完成后退出，端口保持关闭。请将可信清单和它列出的压缩包放在同一目录，使用与 `serve` 相同的产品参数。
+
+正常停服或准备成功时退出码为 `0`。目录占用、更新包校验失败或无法恢复时，终端报告原因并以非零状态退出。
