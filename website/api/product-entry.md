@@ -10,6 +10,12 @@ interface ProductEntry {
   verificationPage?: string
   modules: readonly ProductModule[]
   maxDraftBytes?: number
+  migration?: {
+    version: number
+    additionalBytes?: number
+    steps?: Readonly<Record<number, (directory: string) => undefined>>
+    validate(directory: string): undefined
+  }
 }
 ```
 
@@ -19,8 +25,118 @@ interface ProductEntry {
 | `verificationPage` | 可选。独立 Server 在局域网访客通过验证前提供的独立前端构建目录，包含 `index.html` 和验证所用的静态资源。省略时，未验证访客访问产品返回 403。桌面 App 仅使用 `page`。 |
 | `modules` | 要注册的业务模块列表。`system` 是内置模块的保留标识。每个业务模块使用唯一的 `id`，页面用这个标识调用它的操作。 |
 | `maxDraftBytes` | 单次业务模块请求正文的字节数上限，须为正的安全整数。默认值为 1,048,576（1 MiB），超限请求返回 HTTP 413。 |
+| `migration` | 声明目标资料版本、逐版本迁移步骤和目标资料校验函数。省略时使用 v1。 |
 
 [接入页面与业务模块](../guide/product-entry.md)
+
+## 迁移历史资料 {#migration}
+
+`migration.version` 是目标资料版本，须为正的安全整数。空资料目录直接以目标版本初始化。已有资料且尚无版本记录的目录从 v1 开始。
+
+`steps[n](directory)` 把 v`n` 升到 v`n + 1`。核心在执行第一步前核对整条路径，并逐字节读取整份资料和迁移副本以比对摘要。保护范围包括未注册模块的记录、附件、设置、未分类文件及缓存。迁移前会拒绝无法隔离的链接（包括绝对链接、指向目录外的链接）和无法复制的文件。
+
+如果步骤会扩充资料或生成临时文件，用 `additionalBytes` 声明执行整条路径时所需的额外峰值空间，单位为字节，须为非负的安全整数，默认值为 `0`。核心将这项预算加上完整副本的占用量，剩余空间不足时会在第一步前报告失败。
+
+步骤只能改动传入的副本目录。安装完成后，核心将实际资料目录传给 `validate(directory)`。在这里用产品的目标格式读回正文和关联的附件，校验失败时抛出错误。两种回调都同步完成，返回 `undefined`。目标资料通过校验并成功打开后，单独迁移才清理保护点。
+
+### openProduct()
+
+```ts
+function openProduct(product: HostProduct, directory: string, options?: MigrationOptions): ProductSession
+
+interface MigrationOptions {
+  retryMigration?: boolean
+  upgrading?: boolean
+  upgradeId?: string
+}
+```
+
+从 `@rain-noyau/core` 导入。参数依次为共享产品入口、资料目录和本次打开的选项。返回的会话提供 `handle()`、`startBackground()` 和 `close()`。
+
+- 迁移失败或中断后，任一端接管时会先恢复起始版本。需要较新版本的程序收到核心导出的 `MigrationRecoveryError`，其 `message` 包含失败原因，`restoredVersion` 是已恢复的版本号。兼容版本可以打开目录，并从 `session.migrationFailure` 读取提示。用户选择重试后，在本次启动传入 `{ retryMigration: true }`。
+- 升级宿主同时需要迁移资料时，传入 `{ upgrading: true }`。会话保留保护点，只放行模块在 `observable` 中声明的读取操作，并以只读事务执行。业务写入、分步提交操作和后台任务在等待确认期间暂停。宿主从原目录读到预期数据、确认整次升级成功后，调用无参数的 `session.confirmUpgrade(): void`，再调用 `session.startBackground()`。确认后若清理中断，下次打开继续使用目标版本并清理残留。程序文件的切换和回退由升级宿主负责。
+
+`session.close(reason?: unknown): void | Promise<void>` 停止受理操作并释放资料目录。有在途操作时，返回的 Promise 会等它们收尾。请使用 `await session.close()` 等待关闭完成。随升级迁移还在等待确认时，正常关闭会恢复起始资料，并将传入的 `reason` 记录为失败原因。如果进程强退，下一端接管时继续恢复。
+
+[用 v1 笔记验证迁移和恢复](../guide/migration.md)
+
+### session.startHost()
+
+```ts
+session.startHost(host: {
+  report(message: string): void | Promise<void>
+  confirmUpgrade?(): void | Promise<void>
+  read(path: string, body: string): Promise<Json>
+  active(): boolean
+}): Promise<void>
+```
+
+内置运行端已调用此方法。自行接入固定入口的宿主将收到的 `upgradeId` 传入 `openProduct`，在主窗口加载或本机接口开始监听后调用一次 `startHost`。如果需要报告上次回档，`report` 接收恢复提示，显示或记入日志后返回。`read` 将给出的相对路径和 JSON 正文作为 POST 请求发给当前运行端，返回成功响应的 `data`，请求失败时抛出错误。`active` 返回当前窗口或监听是否仍然可用。
+
+有 `upgradeId` 时，核心将读回结果交给产品声明的 `upgrade.confirm`。自行切换程序并使用 `upgrading: true` 时，通过 `confirmUpgrade` 完成读回和确认。成功启动后台工作后，Promise 兑现为 `undefined`。启动失败时 Promise 拒绝，宿主应调用 `session.close(error)` 并退出。
+
+## bindProductDirectory() {#bind-product-directory}
+
+从 `@rain-noyau/core` 导入。适用于普通启动时直接打开当前程序、只在安装更新时调用 `launchProduct()` 的入口。
+
+```ts
+function bindProductDirectory(installation: string, directory: string): string
+```
+
+传入可写的安装目录和资料目录。首次调用会创建缺失的资料目录并绑定其实际路径，后续调用返回同一实际路径。两个目录互相包含、原资料目录丢失、路径不符或安装目录被占用时抛出错误。绑定只负责核对路径，运行端打开资料时仍需取得独占权。
+
+## launchProduct() {#launch-product}
+
+从 `@rain-noyau/core` 导入。在产品的固定入口调用，每次运行一个桌面 App 或独立 Server。[升级与回档示例](../guide/upgrade.md)
+
+```ts
+interface HostProduct extends ProductEntry {
+  upgrade?: UpgradeDeclaration
+}
+
+interface UpgradeDeclaration {
+  version: string
+  timeoutMs: number
+  read: { module: string; operation: string; input?: Json }
+  confirm(actual: Json, previous: Json): boolean | Promise<boolean>
+}
+
+interface CandidateInfo {
+  dataVersion: number
+  timeoutMs: number
+  startupTimeoutMs?: number
+}
+
+interface ProductLauncher {
+  installation: string
+  directory: string
+  signal?: AbortSignal
+  command(program: string, directory: string, upgradeId?: string): readonly [string, ...string[]]
+  updateOnExit?(request: unknown): ProductLauncher['update']
+  update?: {
+    load(program: string, directory: string): ProductEntry & { upgrade: UpgradeDeclaration }
+    inspect?(program: string, directory: string): Promise<CandidateInfo>
+    download(cache: string): void | Promise<void>
+    unpack(cache: string, candidate: string): void | Promise<void>
+  }
+}
+
+function launchProduct(options: ProductLauncher): Promise<number>
+```
+
+- `installation` 是该产品独用、可写的安装目录。固定入口放在 `current` 外，当前程序放在 `current` 内。`.noyau-upgrade` 由框架管理，用户另存的安装包请放在这两个目录之外。
+- `directory` 是与该安装目录配对的资料目录，二者不能互相包含。首次普通启动可以创建资料目录。后续启动使用同一实际路径。
+- `signal` 用于前台停服。中止时，固定入口通过进程间通信向运行中的子进程发送 `{ stop: true }`，等待它退出，并停止拉起后续进程。子进程收到消息后应完成在途操作并退出。[支持升级的 Server 包](./server.md#commands)已处理这条消息。
+- `command` 返回可执行文件及其参数。直接启动 Electron 或 Node.js 进程，保留与固定入口的进程间通信。把传入的实际程序目录、资料目录和可选的 `upgradeId` 交给程序。候选程序须将标识传给 [runDesktop()](./desktop.md#run-desktop) 或 [serve()](./server.md#serve)。正常启动与恢复旧程序时省略标识。
+- 仅在用户要求升级时传入 `update`。`load` 分别从旧程序和候选程序目录加载共享产品入口，只读取声明。框架取得资料目录独占权，记录程序版本、实际目录、资料版本及读取结果。`download` 将安装包存入框架缓存，`unpack` 核对并将完整程序解包到候选目录。两个回调完成后框架切换程序。准备失败请抛出错误。
+- 如果候选程序需要另一版运行时，请提供 `update.inspect`。此时 `load` 只加载旧程序。`inspect` 接收候选程序目录和原资料目录，使用候选运行时读取声明并返回资料版本（未声明迁移时为 1）和首次启动时限（毫秒）。需要迁移时，可用 `startupTimeoutMs` 单独限制从进程启动到开始迁移的等待时间，单位为毫秒。省略时不限制这段时间。桌面包使用 30 秒，迁移耗时不计入两段时限。
+- `updateOnExit` 用于从运行中的 App 发起升级。设置后，子进程可用 `process.send({ update: request })` 请求升级。子进程以退出码 0 结束后，框架将最后一份请求传给回调。返回与 `update` 相同的配置即可开始升级，返回 `undefined` 则结束。异常退出会丢弃请求。使用[支持升级的桌面包](./desktop.md#desktop-update)时，直接调用产品工厂收到的 `update` 即可。
+- `version` 是当前产品的程序版本。新旧版本须不同。`timeoutMs` 是新版首次启动的最长等待时间，取 1 至 2147483647 之间的整数毫秒。无需迁移时从候选进程启动起计时，需要迁移时从迁移完成起计时。
+- `read` 指定本版产品在 `observable` 中声明的读取操作，省略的 `input` 按 `null` 处理。旧版读取结果作为 `previous`，新版从主窗口或本机接口取得的结果作为 `actual`。产品在 `confirm` 中按迁移规则核对两者，只有返回 `true` 才确认就绪。可以接受正常读到的空结果。读取出错请抛出错误。
+
+返回的 Promise 在程序退出后兑现为退出码。切换或回退时，如果刚退出的程序仍占用目录，框架会短暂等待后重试。升级失败时，固定入口自动恢复并运行旧程序，返回恢复后程序的退出码。无法取得独占权、找不到原目录或无法安全恢复时，Promise 拒绝。程序和资料沿用同一条成功记录。已成功的升级在退出时清理旧程序和安装包缓存，清理中断后下次启动继续。
+
+自行管理程序切换时，仍可向运行端传入 `confirmUpgrade` 回调。此时运行端要求在回调完成前通过主窗口或本机接口成功调用可订阅的读取操作。即使资料版本不变，确认期间也暂停业务写入和任务。该回调只管理本次会话的确认，固定入口的程序回档和超时处理使用上面的 `upgradeId`。
 
 ## 声明可订阅的读取操作
 

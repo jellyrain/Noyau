@@ -43,6 +43,58 @@ pnpm serve
 
 看到「已保存」后，回到终端按 `Ctrl+C` 停止 Server。再次运行 `pnpm desktop`，打开同一条笔记，正文应为「写于桌面，续于浏览器」。
 
+## 验收独立 Server 发布包 {#server-package}
+
+在已构建示例的仓库根目录运行下面的命令。每次使用一个新输出目录。验收脚本会打开无头浏览器，x64 使用 Chrome，Windows ARM64 使用 Edge。Ubuntu ARM64 上先在仓库根目录运行 `pnpm exec playwright-core install --only-shell chromium` 准备验收用的浏览器。验证桌面 App 占用时需要 Electron，在 Ubuntu 上还需要 `xvfb-run`。运行 Server 本身无需浏览器或图形桌面。
+
+```sh
+node tests/server-package.cjs dist/server
+```
+
+脚本将压缩包解压到临时目录，用包里的 `serve.cmd` 或 `serve` 从前台启动。它在 `127.0.0.1` 产品页把文件名写入标题，把「从本机入口重开」写入正文，看到「已保存」后发送 `Ctrl+C`。等 Server 报告「已停服」并退出后，脚本重新启动 Server，在新的浏览器页面读回这两个值。
+
+脚本还会在 `updates/` 中打出验收用的 0.2.0 和 0.2.1 两个版本，执行[停服、更新和恢复](../guide/server-package.md#upgrade)。每次停服更新返回后，脚本会先检查原端口能否重新绑定，再从原命令启动并调用本机的 `notes/get`。
+
+在 `dist/server` 中，`manifest.json` 记录文件名、版本和 SHA-256。打开压缩包同名的 `.json` 记录，检查实际系统、两次访问地址以及 `expected` 和 `actual`。两组标题和正文应完全相同。逐项查看 `upgrade.records` 中的端口、启动日志和读回值。
+
+| 场景 | 预期结果 |
+| --- | --- |
+| Server 正在运行，或桌面 App 占用目录 | 更新命令提示占用。原版仍能读到「从本机入口重开」。 |
+| 包校验失败、准备更新中断、新版拒绝就绪、记下成功前中断 | 从原目录读回原版正文、资料版本 v1。拒绝就绪时同一次启动就能提供旧版服务。 |
+| 正常升级到 0.2.0 | 资料版本为 v2，读回「新版正文：从本机入口重开」。 |
+| 升级到 0.2.1 后清理保护点时中断 | 重新启动 0.2.1，读回相同的新版正文和资料版本，回退程序和更新包缓存清理完毕。 |
+| 在保存过程中按 Ctrl+C | 等保存完成后退出。再次启动可以读到「停服时保存的笔记」。 |
+
+只生成压缩包时，在仓库根目录运行 `node src/examples/server/pack.cjs dist/notes-server`。[核对摘要并解压](../guide/server-package.md)后，在解压位置运行 `.\notes\serve.cmd` 或 `./notes/serve`。默认使用当前用户主目录下的 `.noyau/notes` 和端口 `3210`。也可以在命令后依次指定资料目录和端口，例如 `./notes/serve ./notes-data 3211`。
+
+## 验收桌面发布包 {#desktop-package}
+
+完成本页的「准备示例」后，在仓库根目录运行下面的命令。每次指定一个新输出目录。Windows 上运行以下命令即可构建并验收两种格式。
+
+```sh
+node tests/desktop-package.cjs dist/desktop
+```
+
+Ubuntu 24.04 上先构建并核对归档。确认摘要与 `dist/desktop/manifest.json` 一致且 `/opt/notes` 尚不存在后，由管理员解压以保留 Electron 沙箱助手的权限。最后一条命令由普通用户运行。在已有图形桌面上可以省略 `xvfb-run -a`。
+
+```sh
+node src/examples/desktop/pack.cjs dist/desktop
+sha256sum dist/desktop/*.tar.gz
+sudo tar --extract --gzip --keep-old-files --same-permissions --directory /opt --file dist/desktop/*.tar.gz
+xvfb-run -a node tests/desktop-package.cjs dist/desktop
+```
+
+Windows 会生成并分别验收免安装版和安装版，Ubuntu 会验收解压后的程序。测试从图形入口启动最小笔记，把最终文件名写入标题，把「从图形入口重开」写入正文。看到「已保存」后关闭窗口，再从同一入口打开并核对这两个值。安装版在临时目录中安装和创建快捷方式。
+
+验收脚本还会把带有资料迁移的 0.2.0 打包到 `dist/desktop/updates`，并在每种格式的主窗口点击「安装更新」。先用损坏的文件确认旧版拒绝升级且仍能保存，再用同一份完整更新包验证以下两种结果。
+
+| 新版首次启动 | 从原图标重开后应看到什么 |
+| --- | --- |
+| 从主窗口读到转换后的正文后，测试产品拒绝确认，自动回到旧版 | 0.1.0 从原目录读回文件名和「从图形入口重开」，可以再次发起升级。 |
+| 确认成功，把标题改为「新版保存」并保存 | 0.2.0 读回「新版保存」和「新版正文：从图形入口重开」。 |
+
+在 `dist/desktop` 中可以找到验过的原文件、`manifest.json` 和每份文件对应的 `.json` 记录。核对 `entry`、新旧包文件名和摘要。展开 `upgrade`，逐项比较 `expected` 和 `actual` 的程序版本、Electron 版本、资料目录、资料版本、标题与正文。上面的命令使用同一版 Electron。仓库的「双端基本读写」工作流另用 Electron 44.10.2 构建旧版测试包，核对升级后主进程实际运行的 Electron 是否与新清单相符。[为自己的产品接入升级](../guide/desktop-package.md#upgrade)
+
 ## 通过局域网编辑 {#lan}
 
 启动 `pnpm serve`，从终端打印的 `127.0.0.1` 地址打开笔记，点击「局域网访问」。这是笔记产品自己的设置页，通过 `system` 内置模块管理共享。勾选「开放局域网访问」，保留默认选中的「需要临时 key」，点击「应用设置」。页面会列出可分享的地址。
@@ -77,6 +129,10 @@ pnpm --filter @noyau-example/desktop exec electron . --data-dir="$PWD/notes-targ
 要验证替换，可以在目标端把标题改为「仅在目标端」并保存。再次输入口令导入，先取消确认，标题应保持「仅在目标端」。重复导入并确认整份替换，标题应恢复为包中的值。目标目录中独有的设置、附件和未完成任务也会移除。
 
 也可以用 `pnpm serve ./notes-target 3211` 打开空目录，从本机产品页执行同样的导入。每次复验使用一个新的目标目录。手动导出可以直接运行，无需配置调度或推送。[Transfer 方法与模块操作](../extensions/transfer/api.md)
+
+## 导出完成后提醒 QQ 好友和群
+
+如果你已有 OneBot v11 HTTP 服务，可用 `--onebot-config` 启用示例的 QQ 导出提醒。两端各导出一次，可以拿到四个消息编号，在好友和群会话中按运行端与时间逐条核对。[配置服务并核对提醒](../extensions/push-qq-onebot/index.md#verify)
 
 ## 切换主题 {#theme}
 

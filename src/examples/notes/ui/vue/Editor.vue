@@ -1,7 +1,7 @@
 <script setup>
 import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import { mountThemePicker } from '../theme.js';
-import { edit, load, loadMore, localServer, newNote, recover, removeNote, save, selectAttachments, selectNote, snapshot, subscribe, toggleExportTag, transfer } from '../editor.js';
+import { edit, installUpdate, load, loadMore, localServer, newNote, recover, removeNote, save, selectAttachments, selectNote, snapshot, subscribe, toggleExportTag, transfer } from '../editor.js';
 
 const state = shallowRef(snapshot());
 const passwordInput = ref(null);
@@ -16,7 +16,7 @@ onUnmounted(unsubscribe);
 
 <template>
   <main>
-    <header><h1>笔记</h1><small aria-label="框架版本">{{ state.version && 'Noyau ' + state.version }}</small></header>
+    <header><h1>笔记 {{ state.desktopVersion }}</h1><small aria-label="框架版本">{{ state.version && 'Noyau ' + state.version }}</small></header>
     <nav aria-label="笔记操作">
       <select aria-label="选择笔记" :value="state.selected?.$ref ?? ''" :disabled="!state.ready || state.busy" @change="selectNote($event.target.value)">
         <option value="">新笔记</option>
@@ -27,7 +27,9 @@ onUnmounted(unsubscribe);
       <button :disabled="!state.selected || !state.ready || state.busy" @click="removeNote">删除</button>
       <a v-if="localServer" href="/access/index.html" target="_blank" rel="noopener">局域网访问</a>
       <div ref="themePicker"></div>
+      <button v-if="state.desktopVersion" :disabled="!state.canSave || state.busy" @click="installUpdate">安装更新</button>
     </nav>
+    <p v-if="state.updateStatus" role="status">{{ state.updateStatus }}</p>
     <form @submit.prevent="save">
       <fieldset :disabled="!state.ready">
         <label for="title">标题</label>
@@ -59,5 +61,10 @@ onUnmounted(unsubscribe);
       <button @click="transfer('import', passwordInput)">从文件导入</button>
     </fieldset>
     <p v-if="state.transferStatus" role="status">{{ state.transferStatus }}</p>
+    <section v-if="state.reminderTargets.length || state.reminderStatus" aria-label="QQ 导出提醒">
+      <h2>QQ 导出提醒</h2>
+      <p v-if="state.reminderStatus" role="status">{{ state.reminderStatus }}</p>
+      <ul><li v-for="record in state.reminders" :key="record.id">{{ record.text }}</li></ul>
+    </section>
   </main>
 </template>

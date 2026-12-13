@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>历史笔记</title>
+<main></main>
+<label>导入口令 <input type="password"></label>
+<button type="button">导入笔记</button>
+<p role="alert"></p>
+<script>
+  async function call(operation, input) {
+    const response = await fetch('/api/modules/' + operation, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
+    })
+    if (!response.ok) throw new Error(await response.text())
+    return (await response.json()).data
+  }
+
+  async function read() {
+    const notes = await call('notes/get', null)
+    const main = document.querySelector('main')
+    main.textContent = notes.length ? '' : '没有笔记'
+    for (const note of notes) {
+      const article = document.createElement('article')
+      const title = document.createElement('h1')
+      const body = document.createElement('p')
+      title.textContent = note.title
+      body.textContent = note.body
+      article.append(title, body)
+      main.append(article)
+    }
+  }
+
+  const showError = error => { document.querySelector('[role=alert]').textContent = error.message }
+  document.querySelector('button').onclick = async () => {
+    try {
+      const passphrase = document.querySelector('input').value
+      await call('transfer/import', passphrase ? { passphrase } : null)
+      await read()
+    } catch (error) { showError(error) }
+  }
+  read().catch(showError)
+</script>
+</html>

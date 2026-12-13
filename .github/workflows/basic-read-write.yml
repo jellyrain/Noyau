@@ -22,27 +22,65 @@ jobs:
         run: git merge-base --is-ancestor origin/main HEAD
 
   notes:
-    name: ${{ matrix.os }} x64 · 最小笔记
+    name: ${{ matrix.os }} ${{ matrix.arch }} · 最小笔记
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, ubuntu-24.04]
+        include:
+          - { os: windows-2025, arch: x64 }
+          - { os: ubuntu-24.04, arch: x64 }
+          - { os: windows-11-arm, arch: arm64 }
+          - { os: ubuntu-24.04-arm, arch: arm64 }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
-          architecture: x64
+          architecture: ${{ matrix.arch }}
           package-manager-cache: false
       - uses: pnpm/action-setup@v5
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @noyau-example/desktop exec install-electron
       - run: pnpm build
+      - name: 准备 Ubuntu ARM64 验收用的无头浏览器
+        if: runner.os == 'Linux' && matrix.arch == 'arm64'
+        run: pnpm exec playwright-core install --only-shell chromium
+      - name: 解压独立 Server，验证本机保存、前台停服、更新和中断恢复
+        run: node tests/server-package.cjs dist/server ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        if: matrix.os != 'windows-2025'
+        with:
+          name: notes-server-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/server/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
       - name: Windows 主窗口和本机网页
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.arch == 'x64'
         run: pnpm test
       - name: Ubuntu 主窗口和本机网页
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.arch == 'x64'
         run: xvfb-run -a pnpm test
+      - name: 从安装快捷方式和免安装版入口重开笔记
+        if: runner.os == 'Windows'
+        run: |
+          curl.exe -fsSL --retry 3 https://github.com/electron/electron/releases/download/v44.10.2/electron-v44.10.2-win32-${{ matrix.arch }}.zip -o electron-44.zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tests/desktop-package.cjs dist/desktop ${{ matrix.arch }} electron-44.zip
+      - name: 从解压后的图形入口重开笔记
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL --retry 3 https://github.com/electron/electron/releases/download/v44.10.2/electron-v44.10.2-linux-${{ matrix.arch }}.zip -o electron-44.zip
+          node tests/fixtures/pack-previous.cjs dist/desktop electron-44.zip
+          sudo tar --extract --gzip --keep-old-files --same-permissions --directory /opt --file dist/desktop/*.tar.gz
+          xvfb-run -a node tests/desktop-package.cjs dist/desktop ${{ matrix.arch }} electron-44.zip
+      - uses: actions/upload-artifact@v4
+        if: matrix.os != 'windows-2025'
+        with:
+          name: notes-desktop-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/desktop/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error

@@ -1,6 +1,6 @@
 {
   "name": "@rain-noyau/desktop",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -9,12 +9,20 @@
   },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": "./dist/index.js",
+    "./pack": "./dist/pack.js",
+    "./package.json": "./package.json"
+  },
   "files": [
-    "dist"
+    "dist",
+    "Installer.cs",
+    "Launcher.cs",
+    "launcher.c"
   ],
   "dependencies": {
-    "@rain-noyau/core": "workspace:0.5.0",
-    "@rain-noyau/extension-contract": "workspace:0.5.0"
+    "@rain-noyau/core": "workspace:0.6.0",
+    "@rain-noyau/extension-contract": "workspace:0.6.0"
   },
   "peerDependencies": {
     "electron": "45.5.0"

@@ -85,6 +85,12 @@ export interface ProductEntry {
   verificationPage?: string;
   modules: readonly ProductModule[];
   maxDraftBytes?: number;
+  migration?: {
+    version: number;
+    additionalBytes?: number;
+    steps?: Readonly<Record<number, (directory: string) => undefined>>;
+    validate(directory: string): undefined;
+  };
 }
 
 export class InvalidDraft extends Error {}

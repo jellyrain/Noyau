@@ -1,17 +1,18 @@
 import type { Socket } from 'node:net';
 import Fastify from 'fastify';
-import { loadPages, openProduct } from '@rain-noyau/core';
-import { operationOutcomeHeader, type ProductEntry } from '@rain-noyau/extension-contract';
+import { loadPages, openProduct, type HostMigrationOptions, type HostProduct } from '@rain-noyau/core';
+import { operationOutcomeHeader } from '@rain-noyau/extension-contract';
 import { createAccess } from './access';
 import { accessRoutes, localEntry, requestOrigin } from './access-routes';
 
-export async function serve(product: ProductEntry, directory: string, port = 3210) {
-  const session = openProduct(product, directory);
+export async function serve(product: HostProduct, directory: string, port = 3210, options?: HostMigrationOptions<string>) {
+  const session = openProduct(product, directory, { ...options, upgrading: !!options?.confirmUpgrade });
+  if (session.migrationFailure) console.warn(session.migrationFailure);
   let verificationPage: ReturnType<typeof loadPages> | undefined;
   try {
     if (product.verificationPage !== undefined) verificationPage = loadPages(product.verificationPage, directory, product.page);
   } catch (error) {
-    await session.close();
+    await session.close(error);
     throw error;
   }
   const server = Fastify();
@@ -83,13 +84,22 @@ export async function serve(product: ProductEntry, directory: string, port = 321
   });
   try {
     const url = await server.listen({ host: '127.0.0.1', port });
-    session.startBackground();
+    await session.startHost({
+      report: message => console.warn(message),
+      confirmUpgrade: () => options?.confirmUpgrade?.(url),
+      active: () => server.server.listening,
+      async read(path, body) {
+        const response = await fetch(url + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+        if (!response.ok) throw new Error('本机接口读回失败：' + response.status);
+        return (await response.json()).data;
+      },
+    });
     return { url, close() {
       const draining = session.close();
       return Promise.all([server.close(), draining]).then(() => {});
     } };
   } catch (error) {
-    await server.close();
+    try { await session.close(error); } finally { await server.close(); }
     throw error;
   }
 }

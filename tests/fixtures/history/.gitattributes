@@ -1,0 +1,3 @@
+*.sqlite binary
+*.jsonl -text
+*.gcm binary

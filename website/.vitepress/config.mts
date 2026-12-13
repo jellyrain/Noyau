@@ -19,6 +19,7 @@ export default defineConfig({
         { text: 'Tasks · 后台任务', link: '/extensions/tasks/' },
         { text: 'Theme · 主题选择', link: '/extensions/theme/' },
         { text: 'Push · 推送渠道', link: '/extensions/push/' },
+        { text: 'OneBot · QQ 提醒', link: '/extensions/push-qq-onebot/' },
       ] },
       { text: '示例', link: '/examples/notes', activeMatch: '^/examples/' },
     ],
@@ -67,6 +68,12 @@ export default defineConfig({
           { text: 'HTTP 端点', link: '/extensions/push/http' },
         ] },
       ],
+      '/extensions/push-qq-onebot/': [
+        { text: 'OneBot v11', items: [
+          { text: '发送与核对 QQ 提醒', link: '/extensions/push-qq-onebot/' },
+          { text: '渠道配置与回执', link: '/extensions/push-qq-onebot/api' },
+        ] },
+      ],
       '/examples/': [
         {
           text: '官方示例',
@@ -80,6 +87,10 @@ export default defineConfig({
             { text: '简介', link: '/guide/introduction' },
             { text: '快速上手', link: '/guide/quick-start' },
             { text: '接入产品', link: '/guide/product-entry' },
+            { text: '打包桌面 App', link: '/guide/desktop-package' },
+            { text: '打包独立 Server', link: '/guide/server-package' },
+            { text: '迁移历史资料', link: '/guide/migration' },
+          { text: '升级与回档', link: '/guide/upgrade' },
             { text: '配置局域网访问', link: '/guide/lan-access' },
           ],
         },

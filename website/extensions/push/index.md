@@ -7,7 +7,7 @@
 沿用快速上手的 `desktop.cjs` 和 `server.cjs`。在产品根目录安装与宿主版本一致的推送规范包，并创建示例收件箱。[快速上手](../../guide/quick-start.md)
 
 ```sh
-pnpm add --save-exact @rain-noyau/push@0.5.0
+pnpm add --save-exact @rain-noyau/push@0.6.0
 pnpm add -D vite
 mkdir inbox
 ```
@@ -98,5 +98,7 @@ node server.cjs
 1. 打开终端打印的地址，点击「通知值班组」。页面显示 `accepted` 和 `receipt`，打开 `inbox/messages.jsonl` 可核对同一编号及消息正文。
 2. 按 `Ctrl+C` 停服，运行 `pnpm exec electron desktop.cjs`。桌面页面会显示刚才的记录，收件箱里仍只有一条消息。
 3. 暂时将 `inbox` 目录改名，再点击一次。页面新增一条 `unavailable` 记录并显示原因。产品可据此结束提醒，或明确选择另一个已注册的渠道。
+
+要向 QQ 好友或群发送提醒，可以在同一个注册入口接入 OneBot 实现包。[发送与核对 QQ 提醒](../push-qq-onebot/index.md)
 
 [渠道与调用方法](./api.md) · [HTTP 端点](./http.md)

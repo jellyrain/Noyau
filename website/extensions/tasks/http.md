@@ -20,7 +20,7 @@ console.log(await response.json())
     "name": "record-uptime",
     "status": "completed"
   }],
-  "version": "0.5.0"
+  "version": "0.6.0"
 }
 ```
 

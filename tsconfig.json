@@ -11,6 +11,9 @@
       "path": "src/packages/push"
     },
     {
+      "path": "src/packages/push-qq-onebot"
+    },
+    {
       "path": "src/packages/tasks"
     },
     {
