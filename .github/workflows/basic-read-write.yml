@@ -57,12 +57,19 @@ jobs:
           compression-level: 0
           retention-days: 7
           if-no-files-found: error
-      - name: Windows 主窗口和本机网页
+      - name: Windows 主窗口和本机网页六组验收
         if: runner.os == 'Windows' && matrix.arch == 'x64'
-        run: pnpm test
-      - name: Ubuntu 主窗口和本机网页
+        run: node tests/acceptance.cjs
+      - name: Ubuntu 主窗口和本机网页六组验收
         if: runner.os == 'Linux' && matrix.arch == 'x64'
-        run: xvfb-run -a pnpm test
+        run: xvfb-run -a --server-args="-screen 0 1280x1024x24 -noreset" node tests/acceptance.cjs
+      - name: 保留本次候选提交的验收记录
+        uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && matrix.arch == 'x64' }}
+        with:
+          name: notes-acceptance-${{ matrix.os }}-${{ matrix.arch }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: dist/acceptance.json
+          if-no-files-found: error
       - name: 从安装快捷方式和免安装版入口重开笔记
         if: runner.os == 'Windows'
         run: |
