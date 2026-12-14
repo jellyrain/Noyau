@@ -1,6 +1,7 @@
 name: 双端基本读写
 
 on:
+  workflow_call:
   push:
     branches: [dev]
   pull_request:
