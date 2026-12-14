@@ -1,0 +1,125 @@
+# 模块运行与快照
+
+在[业务模块](./product-entry.md#product-module)中使用以下接口。普通读写只需 [operations](./product-entry.md#operation) 和[模型集合](./models.md)。需要分步提交、在后台工作或跨模块复制时，再使用本页的接口。
+
+## 分步提交 · ModuleAction {#module-actions}
+
+需要访问外部服务，并在访问前后分别保存资料时，可以把方法注册到 `ProductModule.actions`。
+
+```ts
+type ActionContext = Pick<ModuleRuntime, 'signal' | 'transaction'>
+type ModuleAction = (input: unknown, context: ActionContext) => Json | void | Promise<Json | void>
+```
+
+`actions` 是操作名到 `ModuleAction` 的映射，与同模块的 `operations` 共用名称空间。页面通过 POST 调用，后台任务通过 `call()` 调用。可订阅的读取方法应注册在 `operations` 中。
+
+每次 `await context.transaction(use => …)` 单独提交一次，之后可在事务外等待外部回执。核心等本次操作发起的事务全部成功后才返回成功回执。如果后续步骤或事务失败，先前已提交的数据仍可查询。关闭资料目录时，核心中止 `signal` 并等待在途调用收尾。操作结束后，上下文失效。推送模块用这项能力先保存待确认记录，再将渠道的回执写回同一条记录。[推送渠道与调用方法](../extensions/push/api.md)
+
+## 后台运行 · ModuleRuntime {#module-background}
+
+```ts
+interface ModuleRuntime {
+  readonly signal: AbortSignal
+  transaction<T>(run: (use: UseModel) => T | Promise<T>): Promise<T>
+  call(module: string, operation: string, input?: Json): Promise<Json | void>
+}
+
+interface ProductModule {
+  background?(runtime: ModuleRuntime): Promise<void>
+}
+```
+
+在[业务模块](./product-entry.md#product-module)中用 `background` 声明后台工作。运行端取得资料目录并完成启动后，核心调用这个函数一次。
+
+| 成员 | 用途 |
+| --- | --- |
+| `signal` | 资料目录开始关闭时中止，通知后台函数收尾。 |
+| `transaction(run)` | 在本模块的模型上执行一次事务。回调接收 [use](./models.md#use-model)，Promise 在提交后兑现为回调结果。 |
+| `call(module, operation, input?)` | 调用已注册的模块操作，默认输入为 `null`，返回操作结果。请在事务外调用。 |
+
+页面与后台共用同一个事务队列。`operations` 中的整个方法作为一次事务排队。`actions` 中的每次 `transaction` 单独排队，等待外部服务期间其他操作仍可读写。
+
+关闭时，核心中止 `signal` 并停止受理新的业务调用。后台函数应等待已发起的工作结束，按需用 `transaction` 记录收尾状态，然后结束自己的 Promise。后台函数结束时，运行上下文失效。
+
+产品需要按条件触发任务并跨端查询结果时，可直接注册 Tasks 模块。[安装与接入后台任务](../extensions/tasks/index.md)
+
+## createCacheCleanup() {#create-cache-cleanup}
+
+从 `@rain-noyau/core` 导入。为产品模块创建一个清理操作，并在创建时指定哪些模型的全部记录都可以从保留的资料重建。
+
+```ts
+function createCacheCleanup(models: readonly Model[]): Operation
+```
+
+- `models` 是本模块已注册的缓存模型列表。请将唯一原图和可重建的缩略图存入不同的模型，只传入缩略图模型。
+- 返回值是可注册到 `operations` 的操作。页面调用这个操作时无需传参，成功时 `data` 为删除的记录总数。列表为空或缓存已清空时返回 `0`。
+- 一次清理在同一个事务中完成。如果某个模型没有注册到本模块，操作失败，此次删除全部回滚。清理范围由产品入口固定，资料目录中的其他文件也会保留。
+
+::: details 示例 · 清理并重新生成笔记摘要
+笔记列表可以缓存正文的前 40 个字符。下面的模块在第一次读取摘要时生成缓存，清理后再次读取会从保存的正文生成相同的摘要。产品使用这项功能只需接入核心和模型契约。
+
+```js [notes.cjs]
+const { createCacheCleanup } = require('@rain-noyau/core')
+const { defineModel } = require('@rain-noyau/extension-contract')
+
+const Note = defineModel('note', { body: '' })
+const Preview = defineModel('preview', { note: '', text: '' })
+
+module.exports = {
+  id: 'notes',
+  models: [Note, Preview],
+  operations: {
+    create(body, use) {
+      return use(Note).create({ body }).$ref
+    },
+    preview(ref, use) {
+      const previews = use(Preview)
+      const [cached] = previews.get({ note: ref })
+      if (cached) return cached.text
+      const [note] = use(Note).get({ $ref: ref })
+      if (!note) return null
+      return previews.create({ note: ref, text: note.body.slice(0, 40) }).text
+    },
+    clearCache: createCacheCleanup([Preview]),
+  },
+}
+```
+
+将这个模块加入产品入口的 `modules`，在桌面或 Server 页面的前端代码中运行以下示例。
+
+```js
+import { callOperation } from '@rain-noyau/extension-contract/client'
+
+const { data: ref } = await callOperation('notes', 'create', '今天拍了一张照片。')
+console.log((await callOperation('notes', 'preview', ref)).data) // 今天拍了一张照片。
+console.log((await callOperation('notes', 'clearCache')).data)   // 新资料目录返回 1
+console.log((await callOperation('notes', 'preview', ref)).data) // 今天拍了一张照片。
+```
+
+:::
+
+## 跨模块快照 · ModelSnapshot {#snapshot-models}
+
+业务操作通过 `use(model)` 读写本模块注册的模型。需要跨模块复制资料的扩展可以在 `ProductModule.snapshotModels` 中显式列出 `模块标识:模型名称`。这些模型必须已注册到同一个产品入口。
+
+```ts
+interface SnapshotRecord {
+  model: string
+  ref: string
+  fields: Record<string, Json>
+}
+
+interface ModelSnapshot {
+  read(model: string): Iterable<SnapshotRecord>
+  restoreIntoEmpty(): (record: SnapshotRecord) => void
+  replaceAll(): (record: SnapshotRecord) => void
+}
+```
+
+核心调用模块操作时，通过第三个参数提供当前事务的 `ModelSnapshot`。`read()` 按批次迭代所声明模型的记录，每条包含字段及原始引用。`restoreIntoEmpty()` 检查资料目录为空，返回一个逐条写入的函数。写入时保留原始引用，使用模型默认值补齐省略的字段。模块操作成功后一起提交，操作抛错时一起回滚。操作结束后，快照接口随事务失效。
+
+在用户确认整份替换后可以调用 `replaceAll()`。每次模块操作仅可调用一次。它返回逐条写入新资料的函数，先前取得的集合、已开始读取的快照迭代器和写入函数随即失效。需要继续读取或写入时，请重新取得集合或迭代器。
+
+当前操作成功时，核心发布整份新资料，同时移除旧资料目录中的其他内容。任一记录无效而导致操作抛错时，核心丢弃暂存资料。运行端在完成切换前强制退出时，下次打开目录会先恢复，再受理操作。
+
+接入手动导出时，`createTransferModule()` 会从产品提供的字段规则生成这份模型声明。[Transfer 方法与模块操作](../extensions/transfer/api.md)

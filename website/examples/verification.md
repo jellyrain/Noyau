@@ -5,7 +5,7 @@
 - [只交付 Windows 桌面 App](#windows)。每种交付格式各验一遍。
 - [在 Ubuntu 同时交付桌面 App 和独立 Server](#both)。分别验收两个包，再让它们轮流接管同一资料目录。
 
-下面沿用[最小笔记](./notes.md)，假设产品名是 `notes`，从 1.3.0 升到 1.4.0。版本和文件名用于演示选包。实际复验请以自己的发布清单和迁移规则为准。只拿到源码时，可以先看[桌面包](./notes.md#desktop-package)和 [Server 包](./notes.md#server-package)的构建与验收步骤。
+下面沿用[最小笔记](./notes.md)，假设产品名是 `notes`，从 1.3.0 升到 1.4.0。版本和文件名用于演示选包。实际复验请以自己的发布清单和迁移规则为准。只拿到源码时，可以先看[桌面包](./desktop-package.md)和 [Server 包](./server-package.md)的构建与验收步骤。
 
 ## 从清单找到下载文件 {#manifest}
 
@@ -138,6 +138,6 @@ curl -fsS -H 'Content-Type: application/json' -d '{"title":"升级"}' http://127
 
 仓库的历史样本有专用的测试产品。在已构建的仓库根目录运行 `node --test tests/historical-compatibility.test.cjs`，需要 Electron、Chrome 和图形环境。例如 `tests/fixtures/history/samples.json` 中的 `v0.4.0/data`、`v0.4.0/notes.jsonl` 和 `v0.4.0/notes.gcm` 都应读回「第四版交接笔记」，正文是「保留换行和表情。」换行后接「第二行 🌱」。不要把该产品的包导入另一个产品。
 
-完整历史样本和通用故障场景可以引用**同一候选提交**已通过的 Windows x64 和 Ubuntu x64 CI。打开[双端基本读写](https://github.com/jellyrain/Noyau/actions/workflows/basic-read-write.yml)，下载两份 `notes-acceptance-<系统>-x64-<提交>-<尝试次数>`。核对两项作业均成功、两份 `acceptance.json` 中的 `commit` 都等于候选提交且 `passed` 均为 `true`。复制 `runUrl` 和对应的 `groups` 记录 `id`，保留预期值和实测值。PR 的试合并提交可能与最终候选不同。
+如果候选的工作流会生成逐项验收记录，完整历史样本和通用故障场景可以引用**同一候选提交**已通过的 Windows x64 和 Ubuntu x64 CI。没有对应记录时，请在候选上逐项复验，不能借用其他提交的结果。以 Noyau 的 `dev` 分支为例，打开[双端基本读写](https://github.com/jellyrain/Noyau/actions/workflows/basic-read-write.yml)，下载两份 `notes-acceptance-<系统>-x64-<提交>-<尝试次数>`。核对两项作业均成功、两份 `acceptance.json` 中的 `commit` 都等于候选提交且 `passed` 均为 `true`。复制 `runUrl` 和对应的 `groups` 记录 `id`，保留预期值和实测值。PR 的试合并提交可能与最终候选不同。
 
 [填完验收记录](./acceptance-record.md)后，逐文件检查必验项。同平台同架构交付双端时，还要检查两个方向的交接。CI 无法代替最终文件的现场复验。必验项失败、跳过或缺少记录时，暂停放行。发布后逐份重新下载核对 SHA-256，确认交付的就是验过的原文件。

@@ -7,11 +7,11 @@
 沿用快速上手的 `server.cjs` 和 `desktop.cjs`。在产品根目录安装与宿主版本一致的主题包，再安装用于构建示例页面的 Vite。[快速上手](../../guide/quick-start.md)
 
 ```sh
-pnpm add --save-exact @rain-noyau/theme@0.1.0
+pnpm add --save-exact @rain-noyau/theme@0.6.0
 pnpm add -D vite
 ```
 
-两个运行端加载同一个产品入口。下面的入口只注册主题，`light` 是新资料目录的默认项。即使显示名称变更，也请保留同一个主题标识。
+将 `product.cjs` 改为以下内容。下面的入口只注册主题，`light` 是新资料目录的默认项。即使显示名称变更，也请保留同一个主题标识。
 
 ```js [product.cjs]
 const { join } = require('node:path')
@@ -28,7 +28,7 @@ module.exports = {
 
 ## 用产品样式显示选择
 
-新建 `theme-page/index.html`。页面启动时订阅主题选择，把收到的标识设在根元素上。根元素的颜色和 CSS 变量也可供工具栏、编辑区和产品弹窗使用。
+新建 `theme-page/index.html` 和 `theme-page/main.js`。页面启动时订阅主题选择，把收到的标识设在根元素上。根元素的颜色和 CSS 变量也可供工具栏、编辑区和产品弹窗使用。
 
 ```html [theme-page/index.html]
 <!doctype html>
@@ -97,7 +97,7 @@ menu.onchange = async () => {
 
 ## 从另一个页面与桌面窗口核对
 
-在产品根目录构建页面并启动 Server。
+在产品根目录构建页面并启动 Server。构建结果会写入 `ui`，请使用示例项目的副本。
 
 ```sh
 pnpm exec vite build theme-page --outDir ../ui
@@ -105,9 +105,15 @@ node server.cjs
 ```
 
 1. 用两个浏览器窗口打开终端打印的地址。在第一个窗口点击「外观」并选择「护眼」。收到「主题选择已保存」后，检查两页的编辑区、工具栏和外观弹窗，都应使用护眼配色。再开一个窗口，应直接显示「护眼」。
-2. 让第二个窗口离线，在第一个窗口切换到深色。恢复连接后，第二个窗口应显示深色。
-3. 在发起深色切换的窗口看到成功提示后，从系统进程管理器强制结束本次示例的 Server 进程。执行 `pnpm exec electron desktop.cjs` 接管同一个资料目录，核对编辑区、工具栏和外观弹窗都呈现深色。
-4. 在桌面选中「护眼」，收到成功提示后强制结束本次示例的 Electron 主进程。再运行 `node server.cjs`，打开产品页，这三处应呈现护眼配色。
-5. 停服，从产品入口和页面选项中移除 `eye-care`，把 `defaultTheme` 改成 `dark`。重新构建页面并启动 Server，同一个资料目录应显示深色。
+2. 按 `Ctrl+C` 停止 Server，再运行 `pnpm exec electron desktop.cjs`。桌面窗口也应显示「护眼」。
 
-[主题方法与操作](./api.md) · [HTTP 端点](./http.md) · [在最小笔记里切换主题](../../examples/notes.md#theme)
+::: details 继续验证断线、强制退出和主题移除
+关闭桌面 App，重新运行 `node server.cjs`，在两个窗口打开产品页。
+
+1. 让第二个窗口离线，在第一个窗口切换到深色。恢复连接后，第二个窗口应显示深色。
+2. 在发起深色切换的窗口看到成功提示后，从系统进程管理器强制结束本次示例的 Server 进程。执行 `pnpm exec electron desktop.cjs` 接管同一个资料目录，核对编辑区、工具栏和外观弹窗都呈现深色。
+3. 在桌面选中「护眼」，收到成功提示后强制结束本次示例的 Electron 主进程。再运行 `node server.cjs`，打开产品页，这三处应呈现护眼配色。
+4. 停服，从产品入口和页面选项中移除 `eye-care`，把 `defaultTheme` 改成 `dark`。重新构建页面并启动 Server，同一个资料目录应显示深色。
+:::
+
+[主题方法与操作](./api.md) · [HTTP 端点](./http.md) · [在最小笔记里切换主题](../../examples/features.md#theme)
