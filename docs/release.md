@@ -17,7 +17,7 @@
 
 任一测试失败、取消、跳过、标为待办，或缺少必跑记录时，作业失败。合并前检查 `windows-2025 x64 · 最小笔记` 和 `ubuntu-24.04 x64 · 最小笔记`。要由 GitHub 自动阻止合并，仓库管理员需在目标分支的规则中将这两项设为必需状态检查。工作流本身不会修改分支规则。
 
-本地复验时，在已构建且有 Electron 和 Chrome 的仓库根目录运行 `node tests/acceptance.cjs`。Ubuntu 无显示器时用 `xvfb-run -a node tests/acceptance.cjs`。结果写入 `dist/acceptance.json`，本地的 `runUrl` 为空。
+本地复验时，在已构建且有 Electron 和 Chrome 的仓库根目录运行 `node tests/acceptance.cjs`。Ubuntu 无显示器时用 `xvfb-run -a --server-args="-screen 0 1280x1024x24 -noreset" node tests/acceptance.cjs`，让 Xvfb 在相邻两次桌面启动之间保持运行。结果写入 `dist/acceptance.json`，本地的 `runUrl` 为空。
 
 ## 最小笔记的独立 Server 包验收
 
