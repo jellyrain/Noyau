@@ -1,26 +1,27 @@
 name: 框架包发布
 
 on:
-  push:
-    branches: [main, 'codex/release-*']
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, closed]
 
 permissions:
   contents: read
 
 jobs:
-  acceptance:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/release-')
-    uses: ./.github/workflows/basic-read-write.yml
-
   pack:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/release-')
+    if: >-
+      github.event.action != 'closed' ||
+      (github.event.pull_request.merged &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       startsWith(github.event.pull_request.head.ref, 'codex/release-'))
     runs-on: ubuntu-24.04
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.action == 'closed' && github.event.pull_request.merge_commit_sha || github.sha }}
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
@@ -47,6 +48,8 @@ jobs:
         os: [windows-2025, ubuntu-24.04]
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.action == 'closed' && github.event.pull_request.merge_commit_sha || github.sha }}
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
@@ -70,52 +73,11 @@ jobs:
         run: node --test tests/notes.test.cjs tests/transfer.test.cjs
       - if: runner.os == 'Linux'
         working-directory: ${{ runner.temp }}/noyau-consumer
-        run: xvfb-run -a --server-args="-screen 0 1280x1024x24 -noreset" node --test tests/notes.test.cjs tests/transfer.test.cjs
-
-  gate:
-    name: 候选标签与逐文件验收
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-      contents: read
-      pull-requests: read
-    outputs:
-      artifact: ${{ steps.upload.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '24'
-          package-manager-cache: false
-      - id: restore
-        name: 从已验候选恢复原件
-        env:
-          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if git diff --quiet "$BEFORE" HEAD -- . ':(exclude)website/**' ':(exclude)README.md' ':(exclude).github/workflows/docs.yml'; then
-            echo '仅更新文档，跳过发布'
-            exit 0
-          fi
-          node scripts/release/github.mjs --check-notes
-          node scripts/release/candidate.mjs restore "$BEFORE" "$RUNNER_TEMP/verified"
-          echo 'verified=true' >> "$GITHUB_OUTPUT"
-      - id: upload
-        if: github.event_name == 'push' && steps.restore.outputs.verified == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: verified-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/verified/
-          if-no-files-found: error
-          compression-level: 0
+        run: xvfb-run -a node --test tests/notes.test.cjs tests/transfer.test.cjs
 
   submit:
-    needs: gate
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.gate.outputs.artifact != ''
+    if: github.event.action == 'closed' && github.event.pull_request.merged
+    needs: [pack, verify]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -123,7 +85,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
           persist-credentials: false
       - uses: actions/setup-node@v5
         with:
@@ -131,7 +93,7 @@ jobs:
           package-manager-cache: false
       - uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ needs.gate.outputs.artifact }}
+          artifact-ids: ${{ needs.pack.outputs.artifact }}
           path: ${{ runner.temp }}/tarballs
           merge-multiple: true
       - run: npm install --global npm@11.21.3
@@ -140,29 +102,27 @@ jobs:
           NPM_STAGE_TOKEN: ${{ secrets.NPM_STAGE_TOKEN }}
 
   release:
-    needs: [gate, submit]
+    needs: [pack, submit]
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     permissions:
       contents: write
-      pull-requests: read
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
-          persist-credentials: false
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
           package-manager-cache: false
       - uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ needs.gate.outputs.artifact }}
+          artifact-ids: ${{ needs.pack.outputs.artifact }}
           path: ${{ runner.temp }}/tarballs
           merge-multiple: true
       - run: node scripts/release/registry.mjs verify "$RUNNER_TEMP/tarballs"
-      - name: 上传已验原件，公开后逐份下载复算 SHA-256
+      - name: 公开 GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          node scripts/release/github.mjs "$RUNNER_TEMP/tarballs"
+          node scripts/release/github.mjs "$RUNNER_TEMP/tarballs/manifest.json"

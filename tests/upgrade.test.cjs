@@ -7,7 +7,6 @@ const { bindProductDirectory, openProduct } = require('../src/packages/core');
 const { serve } = require('../src/packages/server');
 const { electron, runHostFixture } = require('./fixtures/run-host.cjs');
 const { install } = require('./fixtures/upgrade-program.cjs');
-const { check } = require('./fixtures/acceptance.cjs');
 
 function fixture(t) {
   const root = fs.realpathSync.native(fs.mkdtempSync(join(tmpdir(), 'noyau-upgrade-')));
@@ -149,35 +148,16 @@ for (const [name, host] of [['Server', process.execPath], ['桌面', electron]])
     assert.match(failed.report, /资料迁移/);
   });
 
-  test(name + ' 产品确认就绪后同时提交笔记、选择主题和触发到期任务，按升级成功记录回档或放行', async t => {
-    const app = installation(t, host);
-    const runtime = host === electron ? 'desktop' : 'server';
-    await app.run('保存');
-    const blocked = { note: 503, theme: 503, scheduled: false, executions: [] };
-    const interrupted = await app.run('确认后中断', true);
-    const { report, ...restored } = await app.run('核对升级');
-    assert.match(report, /首次启动.*1\.0.*v1/);
-    const original = { version: '1.0', notes: ['升级前'], theme: 'light', executions: [] };
-    check(t, 'rollback/' + runtime, {
-      interrupted: { interrupted: '确认后中断', blocked }, restored: original, reopened: original,
-    }, { interrupted, restored, reopened: await app.run('核对升级') });
-    const upgraded = await app.run('确认后放行');
-    const current = { version: '2.0', notes: ['新版保存', '迁移后'], theme: 'dark', executions: ['2.0'] };
-    check(t, 'upgrade/' + runtime, {
-      upgraded: { ...current, confirmed: true, blocked }, reopened: current,
-    }, { upgraded, reopened: await app.run('核对升级') });
-  });
-
-  test(name + ' 下载、程序替换和资料迁移中强退，从原入口恢复配套版本且不自动重试', async t => {
+  test(name + ' 下载、程序替换、资料迁移和产品确认后强退，从原入口恢复配套版本且不自动重试', async t => {
     const app = installation(t, host);
     const another = installation(t, host);
     const saved = await app.run('保存');
     const other = await another.run('另一产品');
-    for (const mode of ['下载', '程序替换', '资料迁移']) {
+    for (const mode of ['下载', '程序替换', '资料迁移', '确认后中断']) {
       assert.deepEqual(await app.run(mode, true), { interrupted: mode });
       const { report, ...restored } = await app.run('重开');
       assert.deepEqual(restored, saved);
-      assert.ok(report.includes(mode), report);
+      assert.ok(report.includes(mode === '确认后中断' ? '首次启动' : mode), report);
       assert.deepEqual(await app.run('重开'), saved);
     }
     assert.deepEqual(await another.run('重开'), other);

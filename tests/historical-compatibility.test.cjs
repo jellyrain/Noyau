@@ -1,4 +1,4 @@
-const { check: record } = require('./fixtures/acceptance.cjs');
+const assert = require('node:assert/strict');
 const { cp, mkdtemp, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -11,7 +11,7 @@ const samples = require('./fixtures/history/samples.json');
 
 const history = join(__dirname, 'fixtures/history');
 
-async function checkSamples(t, host, withPage) {
+async function checkSamples(t, withPage) {
   for (const sample of samples) {
     async function check(source, exported) {
       await t.test(source, async t => {
@@ -27,10 +27,8 @@ async function checkSamples(t, host, withPage) {
             await page.getByRole('button', { name: '导入笔记' }).click();
           }
           await page.locator('article').first().waitFor();
-          record(t, `history/${host}/${source}`, { titles: [sample.note.title], bodies: [sample.note.body] }, {
-            titles: await page.locator('article h1').allTextContents(),
-            bodies: await page.locator('article p').allTextContents(),
-          });
+          assert.deepEqual(await page.locator('article h1').allTextContents(), [sample.note.title]);
+          assert.deepEqual(await page.locator('article p').allTextContents(), [sample.note.body]);
         });
       });
     }
@@ -39,7 +37,7 @@ async function checkSamples(t, host, withPage) {
   }
 }
 
-test('桌面 App 从产品页读回历史笔记', t => checkSamples(t, 'desktop', async (directory, file, check) => {
+test('桌面 App 从产品页读回历史笔记', t => checkSamples(t, async (directory, file, check) => {
   const app = await electron.launch({ executablePath, args: [join(history, 'product.cjs'), directory, file] });
   try {
     const page = await app.firstWindow({ timeout: 15000 });
@@ -51,7 +49,7 @@ test('桌面 App 从产品页读回历史笔记', t => checkSamples(t, 'desktop'
 test('独立 Server 从产品页读回历史笔记', async t => {
   const browser = await chromium.launch({ channel: 'chrome' });
   t.after(() => browser.close());
-  await checkSamples(t, 'server', async (directory, file, check) => {
+  await checkSamples(t, async (directory, file, check) => {
     const server = await serve(createProduct(file), directory, 0);
     try {
       const page = await browser.newPage();

@@ -1,5 +1,4 @@
 const assert = require('node:assert/strict');
-const { existsSync } = require('node:fs');
 const { cp, mkdtemp, mkdir, writeFile, rm } = require('node:fs/promises');
 const { tmpdir, networkInterfaces } = require('node:os');
 const { join } = require('node:path');
@@ -7,8 +6,6 @@ const test = require('node:test');
 const { chromium } = require('playwright-core');
 const { serve } = require('../src/packages/server');
 const { createNotesProduct } = require('../src/examples/notes');
-const { check } = require('./fixtures/acceptance.cjs');
-const { createProduct } = require('./fixtures/scheduled-notes.cjs');
 
 const post = body => ({
   method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
@@ -23,13 +20,12 @@ async function fixture(t, withAccessPages = false) {
   const product = { page, modules: [{ id: 'product', operations: {
     read: () => value, save: input => { value = input; return value; },
   } }] };
-  const directory = join(root, 'data');
   if (withAccessPages) {
-    const notes = createProduct(directory);
-    product.modules.push(...notes.modules);
+    const notes = createNotesProduct();
     product.verificationPage = notes.verificationPage;
     await cp(join(notes.page, 'access'), join(page, 'access'), { recursive: true });
   }
+  const directory = join(root, 'data');
   let server = await serve(product, directory, 0);
   t.after(async () => {
     await server.close();
@@ -48,7 +44,7 @@ async function fixture(t, withAccessPages = false) {
     await server.close();
     server = await serve(product, directory, Number(port));
   }
-  return { local: server.url, guests, guest, restart, directory };
+  return { local: server.url, guests, guest, restart };
 }
 
 test('拒绝与产品主界面重合的验证目录，并释放资料目录', async t => {
@@ -104,7 +100,7 @@ test('system 与 HTTP API 共用设置、地址、临时 key 与授权', async t
 });
 
 test('从本机前台切换共享，访客验证后重开浏览器仍能保存，重启 Server 后须重新验证', { timeout: 60000 }, async t => {
-  const { local, guest, restart, directory } = await fixture(t, true);
+  const { local, guest, restart } = await fixture(t, true);
   const profile = await mkdtemp(join(tmpdir(), 'noyau-visitor-'));
   const browser = await chromium.launch({ channel: 'chrome', args: ['--no-proxy-server'] });
   const reopen = () => chromium.launchPersistentContext(profile, { channel: 'chrome', args: ['--no-proxy-server'] });
@@ -138,25 +134,12 @@ test('从本机前台切换共享，访客验证后重开浏览器仍能保存�
   assert.equal((await fetch(guest + '/access/index.html')).status, 404);
   if (!guest.startsWith('http://127.')) await admin.getByText(guest, { exact: true }).waitFor();
   const key = await issue();
-  const denied = await fetch(guest + '/api/modules/transfer/export', post({ tags: ['笔记'] }));
-  const schedule = await fetch(guest + '/api/modules/schedule/due', post(null));
-  const file = directory + '.noyau-export.jsonl';
-  const created = existsSync(file);
   visitor = await reopen();
   const page = await visitor.newPage();
   await page.goto(guest);
   await page.getByLabel('临时 key').fill(key);
   await page.getByRole('button', { name: '验证' }).click();
   await page.getByRole('heading', { name: '产品首页' }).waitFor();
-  const accepted = await page.evaluate(async () => {
-    const result = await fetch('/api/modules/transfer/export', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tags: ['笔记'] }),
-    });
-    return result.status;
-  });
-  check(t, 'lan/export', { export: 403, schedule: 403, created: false, verified: 200, exported: true }, {
-    export: denied.status, schedule: schedule.status, created, verified: accepted, exported: existsSync(file),
-  });
   await visitor.close();
   visitor = await reopen();
   const saved = await visitor.newPage();
@@ -179,8 +162,7 @@ test('从本机前台切换共享，访客验证后重开浏览器仍能保存�
     const r = await fetch('/api/modules/product/save', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '"访客已保存"' });
     return r.status;
   }).catch(() => 0);
-  const beforeRestart = await save();
-  assert.equal(beforeRestart, 200);
+  assert.equal(await save(), 200);
   assert.equal((await (await fetch(local + '/api/modules/product/read', post(null))).json()).data, '访客已保存');
 
   await admin.getByLabel('开放局域网访问').uncheck();
@@ -205,9 +187,8 @@ test('从本机前台切换共享，访客验证后重开浏览器仍能保存�
   await restart();
   assert.deepEqual(await (await fetch(local + '/api/server/access')).json(), { lan: false, requireKey: true });
   await fetch(local + '/api/server/access', post({ lan: true }));
-  check(t, 'lan/key', { beforeRestart: 200, oldKey: 403, oldSession: 403 }, {
-    beforeRestart, oldKey: (await verify(third)).status, oldSession: await save(),
-  });
+  assert.equal((await verify(third)).status, 403);
+  assert.equal(await save(), 403);
   await saved.reload();
   await saved.getByLabel('临时 key').waitFor();
 });

@@ -6,11 +6,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { git, verifiedFiles } from './verified.mjs';
-
 const [mode, directory] = process.argv.slice(2);
 assert.ok(['submit', 'verify'].includes(mode));
-const { packages } = verifiedFiles(directory, git);
+const packages = JSON.parse(readFileSync(join(directory, 'manifest.json')));
 assert.ok(packages.length > 0);
 const hash = data => 'sha512-' + createHash('sha512').update(data).digest('base64');
 for (const pkg of packages) {
