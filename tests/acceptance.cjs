@@ -41,7 +41,8 @@ function acceptanceReport(records, counts) {
   return { passed, counts, missing, groups };
 }
 
-module.exports = { acceptanceReport };
+const packages = ['core', 'desktop', 'extension-contract', 'push', 'push-qq-onebot', 'server', 'tasks', 'theme', 'transfer'];
+module.exports = { acceptanceReport, packages };
 
 function candidate() {
   const { GITHUB_ACTIONS, GITHUB_SHA, GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, RUNNER_OS } = process.env;
@@ -53,7 +54,6 @@ function candidate() {
     assert.ok(GITHUB_SERVER_URL && GITHUB_REPOSITORY && GITHUB_RUN_ID && GITHUB_RUN_ATTEMPT);
     runUrl = `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}`;
   }
-  const packages = ['core', 'extension-contract', 'desktop', 'server', 'theme', 'transfer', 'tasks'];
   const versions = Object.fromEntries(packages.map(name => [name, require(`../src/packages/${name}/package.json`).version]));
   const locked = require('../src/examples/desktop/package.json').dependencies['@rain-noyau/desktop'].replace(/^workspace:/, '');
   for (const version of Object.values(versions)) assert.equal(version, locked);
