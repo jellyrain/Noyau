@@ -77,7 +77,12 @@ export default defineConfig({
       '/examples/': [
         {
           text: '官方示例',
-          items: [{ text: '最小笔记', link: '/examples/notes' }],
+          items: [
+            { text: '最小笔记', link: '/examples/notes' },
+            { text: '从保存到定时导出', link: '/examples/note-export' },
+            { text: '按交付范围复验', link: '/examples/verification' },
+            { text: '验收记录', link: '/examples/acceptance-record' },
+          ],
         },
       ],
       '/guide/': [
