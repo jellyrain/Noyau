@@ -25,13 +25,13 @@ Windows 同时运行至多两个测试文件，减少发布演练中的 Git 进�
 
 「双端基本读写」在四个目标环境分别构建并解压独立 Server 包。Ubuntu 上只有占用资料目录的桌面 App 使用 Xvfb，Server 全程在无图形界面的终端运行。Windows 11 ARM64、Ubuntu 24.04 x64 和 ARM64 的压缩包、清单和逐文件记录保存在 `notes-server-*` 工作流产物中。Windows Server x64 只做日常检查。
 
-最终 Windows x64 包在本地 Windows 11 x64 上验收。使用已构建的仓库、Electron 和 Chrome，在仓库根目录运行 `node tests/server-package.cjs dist/server x64`，每次指定一个新的输出目录。按[最小笔记验收步骤](../website/examples/notes.md#server-package)核对每份压缩包的 SHA-256、系统和架构、产品与框架版本、启动入口、本机地址和重启读回值。逐轮核对 `upgrade.records` 中的端口、实际版本、恢复结果和笔记，确认准备更新后端口保持关闭。交付时使用已验收的原文件。`updates/` 中的候选包只用于验收。
+最终 Windows x64 包在本地 Windows 11 x64 上验收。使用已构建的仓库、Electron 和 Chrome，在仓库根目录运行 `node tests/server-package.cjs dist/server x64`，每次指定一个新的输出目录。按[最小笔记验收步骤](../website/examples/server-package.md)核对每份压缩包的 SHA-256、系统和架构、产品与框架版本、启动入口、本机地址和重启读回值。逐轮核对 `upgrade.records` 中的端口、实际版本、恢复结果和笔记，确认准备更新后端口保持关闭。交付时使用已验收的原文件。`updates/` 中的候选包只用于验收。
 
 ## 最小笔记的桌面包验收
 
 「双端基本读写」在 Windows 和 Ubuntu 运行桌面打包验收。Windows 11 ARM64、Ubuntu 24.04 x64 和 ARM64 的作业将验过的文件、清单和逐文件记录保留在对应的 `notes-desktop-*` 工作流产物中。Windows Server x64 用于日常检查，最终 Windows x64 文件在本地 Windows 11 x64 验收，兼容目标为 Windows 10 22H2。
 
-在已构建的仓库根目录按[最小笔记验收步骤](../website/examples/notes.md#desktop-package)操作，输出目录须为新路径。Ubuntu 24.04 上由管理员解压到 `/opt` 以保留 Electron 沙箱助手的权限，再由普通用户打开图形入口。核对每份文件的 SHA-256 和对应记录中的入口、预期值与实测值。交付时使用验过的原文件。最小笔记用于验收，框架的 npm 发布流程见下文。
+在已构建的仓库根目录按[最小笔记验收步骤](../website/examples/desktop-package.md)操作，输出目录须为新路径。Ubuntu 24.04 上由管理员解压到 `/opt` 以保留 Electron 沙箱助手的权限，再由普通用户打开图形入口。核对每份文件的 SHA-256 和对应记录中的入口、预期值与实测值。交付时使用验过的原文件。最小笔记用于验收，框架的 npm 发布流程见下文。
 
 每种格式都要验证新版首次启动失败时自动回退、再次升级成功和保存后从原图标重开。保留 `updates/` 中的候选文件和清单，核对逐文件记录中 `update` 的摘要及 `upgrade` 中的实测结果。回退后应使用旧 Electron 读到原内容，升级成功后应使用新 Electron 读到迁移结果和新写入。
 

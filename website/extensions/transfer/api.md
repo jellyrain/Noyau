@@ -102,4 +102,4 @@ async function importFile(passphrase?: string) {
 
 口令错误、包损坏、产品不符或资料版本不受支持时，原资料仍可使用。替换期间强制退出后，用任一端重新打开同一资料目录，核心会先完成恢复，产品只会读到完整的旧资料或新资料。
 
-[在笔记示例中导出并读回附件](../../examples/notes.md#transfer)
+[在笔记示例中导出并读回附件](../../examples/features.md#transfer)

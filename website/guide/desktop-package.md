@@ -2,6 +2,8 @@
 
 在目标系统上构建一次，用户就能从解压后的程序或安装生成的桌面快捷方式打开产品。每个桌面包都带有对应架构的 Electron、产品入口、页面和运行依赖。
 
+只需分发免安装版或安装版，完成前三节即可。如果希望用户以后能从原图标打开新版，请从第一版就[启用应用内更新](#upgrade)。
+
 ## 准备桌面入口
 
 接着[快速上手](./quick-start.md)中的项目，在 `hello-noyau` 目录里操作。确认 `package.json` 中有产品版本，例如 `"version": "1.0.0"`，并在 `dependencies` 中用精确版本声明 `@rain-noyau/desktop`。打包时会核对实际安装的框架包和 Electron。
@@ -34,6 +36,8 @@ const manifest = packDesktop({
 console.table(manifest)
 ```
 
+如果你还完成了[保存与读取资料](./save-data.md)，请把 `app.cjs` 和 `notes.cjs` 也加入 `files`。打包示例使用主目录下的 `.hello-noyau`，不会自动导入开发时的 `data`。
+
 在与目标架构相同的 Windows 或 Ubuntu 24.04 上运行 `node pack.cjs`。使用系统的 `tar`，生成 Windows 安装版时还会调用系统自带的 .NET Framework 编译器。每次构建请指定一个新输出目录。
 
 | 目标系统 | 默认格式 | 用户从哪里打开 |
@@ -42,7 +46,7 @@ console.table(manifest)
 | Windows 11 ARM64 | `.zip`、`.exe` | 与 Windows x64 相同 |
 | Ubuntu 24.04 x64、ARM64 | `.tar.gz` | 管理员解压后，普通用户在文件管理器中打开 `/opt/hello/hello` |
 
-每个入口都应打开显示「你好，Noyau！」的窗口。Windows 安装版默认装到当前用户的 `%LOCALAPPDATA%\Programs\hello`。已有同名目录或快捷方式时，安装程序会提示并停止。只交付免安装版时，在上面的选项里加上 `formats: ['zip']`。
+沿用快速上手的页面时，每个入口都应打开显示「你好，Noyau！」的窗口。Windows 安装版默认装到当前用户的 `%LOCALAPPDATA%\Programs\hello`。已有同名目录或快捷方式时，安装程序会提示并停止。只交付免安装版时，在上面的选项里加上 `formats: ['zip']`。
 
 ## 核对最终文件
 
@@ -56,13 +60,15 @@ sudo tar --extract --gzip --keep-old-files --same-permissions --directory /opt -
 
 在本地 Windows 11 x64、Windows 11 ARM64 或对应架构的 Ubuntu 24.04 上，分别验收每个准备交付的文件。用自己的产品保存一条可识别的内容，关闭窗口，从同一入口重新打开，核对读回值。免安装版和安装版分别记录文件名、摘要、入口和实测结果。
 
-[用最小笔记自动复验](../examples/notes.md#desktop-package) · [打包 API](../api/desktop.md#pack-desktop)
+[用最小笔记自动复验](../examples/desktop-package.md) · [打包 API](../api/desktop.md#pack-desktop)
 
 ## 让用户从 App 安装更新 {#upgrade}
 
 要让用户从原图标打开更新后的产品，请为新旧版指定相同的产品标识和资料目录，并交付同一平台、架构和格式的更新包。两版可以使用不同的 Electron。每版产品都用自己包里的 Electron 和 Noyau 运行，用户无需另装 Node.js。
 
 启用升级后，打包时还要编译图形入口。Windows 的两种格式都使用系统自带的 .NET Framework 编译器，Ubuntu 使用 `cc`。解压后可在 `hello/current` 下看到完整的 Electron 和产品文件。如果旧包把 `current` 放在 `resources/app` 里，请先重新打包并部署一次，保留原资料目录。旧入口无法替换自身的 Electron。
+
+### 配置产品工厂
 
 以本页的 `hello` 为例。在 `pack.cjs` 的 `packDesktop()` 选项中加上 `upgrade: { directory: '.hello-noyau' }`。将 `desktop.cjs` 改成下面的工厂函数。原来的问候页面没有业务记录，示例通过产品的读取操作确认空结果。有数据的产品请读取实际记录，并在 `confirm` 中核对迁移后的预期值。
 
@@ -104,6 +110,8 @@ module.exports = (directory, { format, update }) => ({
 })
 ```
 
+### 添加更新按钮
+
 在 `ui/index.html` 的 `</body>` 前加入一个按钮。在 1.0.0 打包后，把问候语和 `package.json` 的产品版本一起改为 1.1.0，另选新输出目录，再运行 `node pack.cjs`。
 
 ```html
@@ -119,9 +127,13 @@ module.exports = (directory, { format, update }) => ({
 </script>
 ```
 
+### 安装新版并核对
+
 从旧版图标打开 1.0.0，点击「安装更新」，选择自己构建的 1.1.0 目录中的 `manifest.json`。把清单和更新包放在一起。分发时请通过可信渠道取得清单，SHA-256 可以核对文件内容，无法确认清单的来源。
 
 校验通过后，旧版完成在途写入并退出。更新程序会一起切换 Electron、产品代码、页面和依赖，自动打开显示新问候语的窗口。关闭后再双击原图标，仍应看到 1.1.0 的问候语。要核对实际使用的 Electron 版本，可以在主进程读取 `process.versions.electron`，与新清单的 `electronVersion` 比较。
+
+### 平台差异与失败恢复
 
 - Windows 免安装版在原目录切换程序，安装版继续使用原桌面快捷方式。升级时需要为旧版临时副本和解压后的更新包留出磁盘空间。
 - Ubuntu 保留 `/opt/hello/hello` 和管理员安装的 `/opt/hello/current/chrome-sandbox`。请将程序解压到上文指定的无空格路径。普通用户首次打开时，框架在该用户的应用数据目录中建立可更新的程序副本。用户目录可以包含空格，后续升级无需改写 `/opt`。
