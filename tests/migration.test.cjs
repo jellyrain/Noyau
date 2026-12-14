@@ -4,7 +4,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
 const { openProduct } = require('../src/packages/core');
-const { notes, tasks } = require('./fixtures/migration-host.cjs');
+const { check } = require('./fixtures/acceptance.cjs');
 const { electron, runHostFixture } = require('./fixtures/run-host.cjs');
 
 function fixture(t) {
@@ -58,35 +58,32 @@ test('从正式资料目录校验迁移后的附件引用，失效时保留原�
   assert.equal(fs.readFileSync(join(f.directory, '正文'), 'utf8'), '第一版');
 });
 
-test('两端在迁移及自动恢复中先后强退，原端和接管端都能读回 v1', { timeout: 120000 }, async t => {
+test('清缓存后停用任务和主题，迁移及自动恢复中先后强退，两端仍能读回 v1', { timeout: 120000 }, async t => {
   for (const [owner, other] of [[process.execPath, electron], [electron, process.execPath]]) {
     for (const [crash, restore, next] of [['第二步中', '清理副本中', owner], ['安装中', '还原文件中', other]]) {
       const { directory, product } = fixture(t);
-      const writing = openProduct({ ...product, modules: [notes, tasks] }, directory);
-      async function save(module, name, input) {
-        const response = await writing.handle(new Request('http://product/api/modules/' + module + '/' + name, {
-          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
-        }));
-        assert.equal(response.status, 200);
-        return (await response.json()).data;
-      }
-      let id;
-      try {
-        await save('notes', 'save', '已保存正文');
-        id = await save('tasks', 'seed', null);
-      } finally { await writing.close(); }
       fs.writeFileSync(join(directory, '附件'), Buffer.from([0, 255, 80, 128]));
       fs.writeFileSync(join(directory, '设置'), '夜间模式');
       fs.mkdirSync(join(directory, '未分类'));
-      fs.writeFileSync(join(directory, '未分类', '原文'), '手写草稿');
+      fs.writeFileSync(join(directory, '未分类', '原图'), Buffer.from([1, 0, 255]));
       const run = (host, mode, kill) => runHostFixture(host, 'migration-host.cjs', [directory, product.page, mode], kill);
+      const { id, before, removed, after } = await run(owner, '清缓存');
+      assert.ok(id);
+      const expected = {
+        notes: ['已保存正文'], tasks: [{ id, name: '旧扩展任务', status: 'pending' }], theme: 'dark',
+        attachment: [0, 255, 80, 128], setting: '夜间模式', unclassified: [1, 0, 255], thumbnails: [],
+      };
+      const original = { ...expected, thumbnails: ['缩略图'] };
+      assert.deepEqual(before, original);
+      assert.equal(removed, 1);
+      assert.deepEqual(after, expected);
       assert.deepEqual(await run(owner, crash, true), { interrupted: crash });
       assert.deepEqual(await run(next, restore, true), { interrupted: restore });
       assert.match((await run(next, '读取失败报告')).message, /迁移中断.*已恢复.*v1/);
-      assert.deepEqual(await run(other, '核对'), {
-        notes: ['已保存正文'], tasks: [{ id, name: '旧扩展任务', status: 'pending' }],
-        attachment: [0, 255, 80, 128], setting: '夜间模式', unclassified: '手写草稿',
-      });
+      const host = owner === electron ? 'desktop' : 'server';
+      check(t, `migration/${host}/${crash}`, {
+        before: original, removed: 1, after: expected, restored: expected,
+      }, { before, removed, after, restored: await run(other, '核对') });
     }
   }
 });
