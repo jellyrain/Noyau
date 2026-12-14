@@ -1,8 +1,6 @@
----
-aside: false
----
-
 # 桌面 App
+
+用 [runDesktop()](#run-desktop) 打开主窗口，用 [packDesktop()](#pack-desktop) 生成发布包。要支持应用内安装更新，请再提供[产品工厂](#desktop-update)。
 
 ## runDesktop() {#run-desktop}
 
@@ -19,7 +17,7 @@ function runDesktop(product: HostProduct, directory: string, options?: {
 - `product` 指定要加载的页面和业务模块。
 - `directory` 指定资料目录。普通启动时会创建缺失的目录。升级时必须打开原目录。
 - 用户确认重试上一次失败的迁移后，传入 `{ retryMigration: true }`。[迁移历史资料](../guide/migration.md)
-- 使用 [固定入口](./product-entry.md#launch-product) 时，把它给出的 `upgradeId` 原样传入。首次启动会在主窗口调用 `product.upgrade.read` 指定的操作，产品确认后由核心记录成功。回档后首次打开会显示失败阶段、实际程序版本、目录和资料版本。
+- 使用 [固定入口](./launcher.md#launch-product) 时，把它给出的 `upgradeId` 原样传入。首次启动会在主窗口调用 `product.upgrade.read` 指定的操作，产品确认后由核心记录成功。回档后首次打开会显示失败阶段、实际程序版本、目录和资料版本。
 - 自行切换程序时，传入 `confirmUpgrade(window)`。主窗口加载后，通过产品页面读回原目录中的预期数据。确认整次升级成功后返回，框架才清理迁移保护点并启动任务。抛错或返回被拒绝的 Promise 会关闭会话并回到起始资料版本。
 - 启动成功后，Promise 返回 Electron 的 `BrowserWindow`。同一资料目录已由其他实例占用时，Promise 拒绝，通过目录别名启动也遵循这一规则。普通启动会弹出提示。带 `upgradeId` 的候选程序直接报告启动失败并退出，由固定入口处理恢复。
 
@@ -65,7 +63,7 @@ function packDesktop(options: {
 
 ## 支持升级的桌面包 {#desktop-update}
 
-启用 `upgrade` 后，`entry` 使用 CommonJS 导出一个同步函数。框架会打开主窗口，产品只需返回带有[首次启动声明](./product-entry.md#launch-product)的产品入口。
+启用 `upgrade` 后，`entry` 使用 CommonJS 导出一个同步函数。框架会打开主窗口，产品只需返回带有[首次启动声明](./launcher.md#upgrade-declaration)的产品入口。
 
 ```ts
 type UpdateFile = { version: string; file: string; sha256: string }

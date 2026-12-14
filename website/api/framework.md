@@ -1,29 +1,43 @@
----
-aside: false
----
+# 核心 API 索引 {#核心-api}
 
-# 核心 API
-
-根据调用方式选择入口。直接发请求时查 HTTP 端点，在项目代码里调用框架时查对应的方法。
+按任务查阅方法和类型。用 `fetch()` 发送请求时，请查 [HTTP 端点](#http-端点)。扩展包的接口见[扩展包索引](../extensions/index.md)。
 
 ## 方法与类型
 
 | 开发任务 | 接口 |
 | --- | --- |
-| 声明页面与业务模块 | [ProductEntry](./product-entry.md#product-entry) |
-| 迁移历史资料、恢复与重试 | [迁移声明与 openProduct()](./product-entry.md#migration) |
-| 切换程序、确认首次启动与回档 | [launchProduct()](./product-entry.md#launch-product) |
-| 在页面调用操作 | [callOperation()](./client.md#call-operation) |
-| 管理独立 Server 的访问设置 | [system 模块操作](./system-access.md) |
-| 启动桌面 App 或独立 Server | [runDesktop()](./desktop.md#run-desktop) · [serve()](./server.md#serve) |
-| 生成发布包 | [packDesktop()](./desktop.md#pack-desktop) · [packServer()](./server.md#pack-server) |
-| 清理缓存或声明快照模型 | [createCacheCleanup()](./product-entry.md#create-cache-cleanup) · [快照模型](./product-entry.md#snapshot-models) |
+| 注册页面和模块 | [ProductEntry](./product-entry.md#product-entry) · [ProductModule](./product-entry.md#product-module) |
+| 定义一次业务操作 | [Operation](./product-entry.md#operation) · [InvalidDraft](./models.md#invalid-draft) |
+| 使用模型和集合 | [defineModel()](./models.md#define-model) · [use()](./models.md#use-model) |
+| 读写记录 | [create()](./models.md#create) · [get()](./models.md#get) · [update()](./models.md#update) · [remove()](./models.md#remove) |
+| 从页面调用操作 | [callOperation()](./client.md#call-operation) · [OperationError](./client.md#operation-error) |
+| 管理局域网访问 | [system 内置模块](./system-access.md) |
+
+## 启动与打包
+
+| 运行端 | 启动 | 打包 | 更新 |
+| --- | --- | --- | --- |
+| 桌面 App | [runDesktop()](./desktop.md#run-desktop) | [packDesktop()](./desktop.md#pack-desktop) | [产品工厂](./desktop.md#desktop-update) |
+| 独立 Server | [serve()](./server.md#serve) | [packServer()](./server.md#pack-server) | [更新命令](./server.md#commands) |
 
 ## HTTP 端点
 
-| 开发任务 | 请求入口 |
+| 请求 | 用途 |
 | --- | --- |
-| 调用业务模块 | [POST /api/modules/:module/:operation](./http/modules.md#call-operation) |
-| 订阅模块的读取结果 | [GET /api/modules/:module/:operation](./http/modules.md#observe) |
-| 读取或更新访问设置 | [GET /api/server/access](./http/server-access.md#get-access) · [POST /api/server/access](./http/server-access.md#set-access) |
-| 分享地址、签发 key 和验证访客 | [GET /api/server/urls](./http/server-access.md#urls) · [POST /api/server/key](./http/server-access.md#key) · [POST /api/server/verify](./http/server-access.md#verify) |
+| [POST /api/modules/:module/:operation](./http/modules.md#call-operation) | 调用业务操作 |
+| [GET /api/modules/:module/:operation](./http/modules.md#observe) | 订阅读取结果 |
+| [GET /api/server/access](./http/server-access.md#get-access) | 读取访问设置 |
+| [POST /api/server/access](./http/server-access.md#set-access) | 修改访问设置 |
+| [GET /api/server/urls](./http/server-access.md#urls) | 获取分享地址 |
+| [POST /api/server/key](./http/server-access.md#key) | 生成临时 key |
+| [POST /api/server/verify](./http/server-access.md#verify) | 验证访客 |
+
+## 核心与扩展开发
+
+| 开发任务 | 接口 |
+| --- | --- |
+| 分步保存或执行后台工作 | [ModuleAction](./module-runtime.md#module-actions) · [ModuleRuntime](./module-runtime.md#module-background) |
+| 清理缓存或跨模块复制资料 | [createCacheCleanup()](./module-runtime.md#create-cache-cleanup) · [ModelSnapshot](./module-runtime.md#snapshot-models) |
+| 迁移历史资料，管理会话 | [migration](./session.md#migration) · [openProduct()](./session.md#open-product) |
+| 绑定资料目录，切换程序 | [bindProductDirectory()](./launcher.md#bind-product-directory) · [launchProduct()](./launcher.md#launch-product) |
+| 确认新版首次启动 | [UpgradeDeclaration](./launcher.md#upgrade-declaration) |

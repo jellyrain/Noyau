@@ -2,7 +2,7 @@
 
 这个例子把提醒投递到本机的值班收件箱。产品页选择目标和消息，自写渠道向文件追加一条消息并返回编号。切换到另一个运行端后，你可以用同一编号核对发送记录。
 
-## 在产品入口注册渠道
+## 安装推送规范包
 
 沿用快速上手的 `desktop.cjs` 和 `server.cjs`。在产品根目录安装与宿主版本一致的推送规范包，并创建示例收件箱。[快速上手](../../guide/quick-start.md)
 
@@ -11,6 +11,8 @@ pnpm add --save-exact @rain-noyau/push@0.6.0
 pnpm add -D vite
 mkdir inbox
 ```
+
+## 定义收件箱渠道
 
 新建 `inbox.cjs`。渠道的标识在两端保持一致。每次发送前，渠道检查当前机器上是否有可写的收件箱目录。
 
@@ -41,7 +43,9 @@ module.exports = {
 }
 ```
 
-两个运行端加载同一份产品入口。
+## 在产品入口注册渠道
+
+将 `product.cjs` 改为以下内容。两个运行端加载同一份产品入口。
 
 ```js [product.cjs]
 const { join } = require('node:path')
@@ -88,7 +92,9 @@ module.exports = {
 </html>
 ```
 
-在产品根目录构建页面并启动 Server。
+## 核对消息和发送记录
+
+在产品根目录构建页面并启动 Server。构建结果会写入 `ui`，请使用示例项目的副本。
 
 ```sh
 pnpm exec vite build push-page --outDir ../ui

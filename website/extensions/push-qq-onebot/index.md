@@ -24,7 +24,7 @@ const qq = createOneBotChannel({
 module.exports = { page: join(__dirname, 'ui'), modules: [createPushModule([qq])] }
 ```
 
-在产品页取得导出成功回执后调用 `sendPush()`。把下面的目标编号替换成自己要提醒的好友与群。
+在使用构建工具的产品页中，取得导出成功回执后调用 `sendPush()`。把下面的目标编号替换成自己要提醒的好友与群。
 
 ```js
 import { sendPush } from '@rain-noyau/push/client'
@@ -37,7 +37,7 @@ for (const target of [{ user_id: '123456789' }, { group_id: '987654321' }]) {
 
 ## 用最小笔记核对四条消息 {#verify}
 
-先按「准备示例」构建仓库。选择一个机器上的测试资料目录、一位允许接收测试消息的好友和一个测试群。用本机文件保存配置，两个宿主读取同一份文件。[准备示例](../../examples/notes.md#准备示例)
+先按[准备示例](../../examples/notes.md#准备示例)构建仓库。选择本机的一个测试资料目录、一位允许接收测试消息的好友和一个测试群。用本机文件保存配置，两个宿主读取同一份文件。
 
 以下 PowerShell 命令从仓库根目录执行。先在仓库外的 `$HOME/onebot-test.json` 写入下列 JSON，将地址和两个编号换成实际值。服务启用鉴权时，添加字符串字段 `"token"`，值只填 token 本身。
 

@@ -1,18 +1,20 @@
-# Transfer
+# 导出与导入资料 {#transfer}
 
-`@rain-noyau/transfer` 让产品按选定的字段导出资料，并能从文件中读回。桌面 App 和独立 Server 可以复用同一份配置。
+用 `@rain-noyau/transfer` 把显示名称「我的应用」导出到文件，再用一个空资料目录读回来。示例生成明文包。导出凭据等敏感资料时，可以[要求口令加密](./api.md#create-transfer-module)。
 
 ## 安装
 
 在产品根目录安装 Transfer 和用于声明模型的 `extension-contract`。各包应与宿主使用同一版本。
 
 ```sh
-pnpm add @rain-noyau/transfer @rain-noyau/extension-contract
+pnpm add --save-exact @rain-noyau/transfer@0.6.0 @rain-noyau/extension-contract@0.6.0
 ```
 
 ## 接入产品入口
 
 接着[快速上手](../../guide/quick-start.md)中的项目，将 `product.cjs` 改成下面这样。`settings` 模块可以保存一个显示名称，Transfer 通过「设置」标记导出该字段。包文件放在与 `data` 并列的位置。
+
+本例会替换产品入口，建议使用快速上手项目的副本。在已有产品中接入时，保留自己的模块，再加入 Transfer。
 
 ```js [product.cjs]
 const { join } = require('node:path')
@@ -25,8 +27,10 @@ const settings = {
   models: [Profile],
   operations: {
     addExample(_, use) {
-      return use(Profile).create({ name: '我的应用' }).$ref
+      const profiles = use(Profile)
+      return profiles.get({})[0]?.$ref ?? profiles.create({ name: '我的应用' }).$ref
     },
+    read(_, use) { return use(Profile).get({})[0]?.name ?? '' },
   },
 }
 
@@ -40,9 +44,11 @@ const transfer = createTransferModule({
 module.exports = { page: join(__dirname, 'ui'), modules: [settings, transfer] }
 ```
 
-## 导出一次
+`settings:profile` 由模块标识 `settings` 和模型名称 `profile` 组成。`name: ['设置']` 为字段指定导出标记，导出时选中「设置」就会包含这个字段。
 
-重新启动宿主。在产品页面的浏览器控制台运行以下代码。第一次在空资料目录里运行，结果应为 `1`，项目根目录下会出现 `settings.export.jsonl`。
+## 导出到文件 {#导出一次}
+
+运行 `node server.cjs`，打开终端打印的本机地址。在产品页面的浏览器控制台运行以下代码。
 
 ```js
 async function post(path) {
@@ -59,4 +65,31 @@ await post('/api/modules/settings/addExample')
 console.log(await post('/api/modules/transfer/export'))
 ```
 
-构建工具中的前端也可以用客户端调用同一操作。[模块方法](./api.md#export) · [HTTP 端点](./http.md#export)
+控制台应打印 `1`，表示导出了一条记录。`settings.export.jsonl` 保存在运行 Server 的机器上，位置由 `file` 指定。使用构建工具时，也可以[通过客户端导出](./api.md#export)。
+
+## 在空资料目录读回
+
+按 `Ctrl+C` 停止原来的 Server。把[快速上手](../../guide/quick-start.md)的 `server.cjs` 复制为 `import-server.cjs`，将副本中的 `join(__dirname, 'data')` 改成 `join(__dirname, 'imported-data')`。请使用尚未存放资料的新目录。`product.cjs` 中的 `file` 仍指向刚才导出的包。
+
+```sh
+node import-server.cjs
+```
+
+打开终端打印的地址，在页面控制台只复制上面的 `post()` 函数定义，再执行下面两行。
+
+```js
+console.log(await post('/api/modules/transfer/import')) // 1
+console.log(await post('/api/modules/settings/read'))   // 我的应用
+```
+
+第一次导入前，`imported-data` 中没有业务记录。导入完成后，显示名称与导出时一致，原来的 `data` 目录仍保留源资料。
+
+## 导入已有资料的目录
+
+目标目录已有资料时，新格式包默认返回 HTTP 409。产品应先向用户说明替换范围，在用户确认后传入 `{ replace: true }`。
+
+::: warning 整份替换的范围
+即使包中只包含「设置」，整份替换也会移除目标资料目录内原有的其他记录、附件和未完成任务。需要保留目标内容时，请改用空资料目录。
+:::
+
+[查看导入确认和口令示例](./api.md#import) · [在最小笔记中导出并读回附件](../../examples/features.md#transfer)
