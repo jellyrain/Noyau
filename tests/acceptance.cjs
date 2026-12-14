@@ -67,7 +67,7 @@ if (require.main === module) {
   const context = candidate();
   const records = [];
   const files = globSync('*.test.cjs', { cwd: __dirname }).map(file => join(__dirname, file));
-  const tests = run({ files, concurrency: true });
+  const tests = run({ files, concurrency: process.platform === 'win32' ? 2 : true });
   process.exitCode = 1;
   tests.on('test:diagnostic', ({ message }) => {
     if (message.startsWith(prefix)) records.push(JSON.parse(message.slice(prefix.length)));
