@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/noyau.png" width="128" height="128" alt="Noyau">
+  <img src="assets/noyau.png" width="128" height="128" alt="Noyau 图标，两片叶子间的金色果核正在翻书">
 </p>
 
 <h1 align="center">Noyau</h1>

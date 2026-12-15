@@ -87,7 +87,9 @@ module.exports = {
         button.disabled = false
       }
     }
-    refresh()
+    refresh().catch(error => {
+      records.textContent = '读取记录失败，' + error.message
+    })
   </script>
 </html>
 ```
@@ -106,5 +108,16 @@ node server.cjs
 3. 暂时将 `inbox` 目录改名，再点击一次。页面新增一条 `unavailable` 记录并显示原因。产品可据此结束提醒，或明确选择另一个已注册的渠道。
 
 要向 QQ 好友或群发送提醒，可以在同一个注册入口接入 OneBot 实现包。[发送与核对 QQ 提醒](../push-qq-onebot/index.md)
+
+## 判断是否需要再发一次 {#push-result}
+
+每次调用 `sendPush()` 都会发起一次新发送。如果请求中断，先用 `listPushRecords()` 读取记录，按记录的 `id` 核对本次发送的 `result.status`。
+
+| 状态 | 如何处理 |
+| --- | --- |
+| `accepted` | 渠道已接受消息。用 `receipt` 核对渠道返回的凭证。 |
+| `unavailable` | 本端无法使用该渠道。查看 `reason`，核对当前运行端的配置。 |
+| `failed` | 渠道明确报告失败。查看 `reason`，处理失败原因后再决定是否重发。 |
+| `unconfirmed` | 尚未取得明确回执。先核对接收端的实际结果，避免重复发送。 |
 
 [渠道与调用方法](./api.md) · [HTTP 端点](./http.md)
