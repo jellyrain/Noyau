@@ -1,8 +1,6 @@
----
-aside: false
----
-
 # 独立 Server
+
+用 [serve()](#serve) 启动服务，用 [packServer()](#pack-server) 生成发布包。要在原终端安装更新，请查看 [serve 和 update 命令](#commands)。
 
 ## serve() {#serve}
 
@@ -22,7 +20,7 @@ function serve(product: HostProduct, directory: string, port?: number, options?:
 - `product` 和 `directory` 分别指定产品入口与资料目录。
 - `port` 默认是 `3210`。传入 `0` 让系统分配可用端口。
 - 用户确认重试迁移后，传入 `{ retryMigration: true }` 作为第四个参数。[迁移历史资料](../guide/migration.md)
-- 使用 [固定入口](./product-entry.md#launch-product) 时，把它给出的 `upgradeId` 原样传入。首次监听后会从本机 URL 调用 `product.upgrade.read` 指定的操作，产品确认后由核心记录成功。恢复后的启动日志包含失败阶段、实际程序版本、目录和资料版本。
+- 使用 [固定入口](./launcher.md#launch-product) 时，把它给出的 `upgradeId` 原样传入。首次监听后会从本机 URL 调用 `product.upgrade.read` 指定的操作，产品确认后由核心记录成功。恢复后的启动日志包含失败阶段、实际程序版本、目录和资料版本。
 - 自行切换程序时，传入 `confirmUpgrade(url)`。开始监听后，通过传入的本机 URL 调用产品读取接口。确认整次升级成功后返回，框架才清理迁移保护点并启动任务。启动或确认失败会关闭会话并恢复起始资料版本。
 - 启动后，从 `url` 读取实际的 `127.0.0.1` 访问地址。调用并等待 `close()` 后，其他实例就可以接管资料目录。
 
@@ -57,7 +55,7 @@ function packServer(options: {
 - `project` 是产品目录。打包时读取其中的 `package.json`，核对 `dependencies` 中锁定的 `@rain-noyau/server` 版本和实际使用的框架版本。
 - `product` 用作文件名中的产品标识和解压后的目录名。以英文字母或数字开头，可以包含连字符和下划线。
 - 省略 `upgrade` 时，`entry` 是由 Node.js 执行的启动文件。`serve.cmd` 和 `serve` 会把命令行参数传给它。由入口调用 [serve()](#serve) 并处理停服信号。
-- 指定 `upgrade` 时，`directory` 是用户主目录下的相对资料目录，不能包含 `..`。`entry` 导出同步函数 `(directory: string, args: string[]) => HostProduct & { upgrade: UpgradeDeclaration }`。它接收实际资料目录和产品参数，返回带有[升级声明](./product-entry.md#launch-product)的产品入口。`upgrade.version` 须与项目的 `package.json` 版本一致。准备更新时也会调用该函数，请将监听、停服和启动任务交给框架。
+- 指定 `upgrade` 时，`directory` 是用户主目录下的相对资料目录，不能包含 `..`。`entry` 导出同步函数 `(directory: string, args: string[]) => HostProduct & { upgrade: UpgradeDeclaration }`。它接收实际资料目录和产品参数，返回带有[升级声明](./launcher.md#upgrade-declaration)的产品入口。`upgrade.version` 须与项目的 `package.json` 版本一致。准备更新时也会调用该函数，请将监听、停服和启动任务交给框架。
 - `files` 默认为空数组，列出随入口交付的本地文件和目录。`entry` 和 `files` 都使用相对 `project` 的路径。目录会递归复制，请避开符号链接、`node_modules`、资料目录和打包输出。
 - `output` 是尚未创建的输出目录。`project` 和 `output` 的相对路径从执行构建脚本时的工作目录解析。
 

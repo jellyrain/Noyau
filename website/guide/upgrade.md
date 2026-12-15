@@ -1,14 +1,20 @@
 # 升级与回档
 
-假设笔记产品的旧版已保存「交接测试」。升级时，新版要从原资料目录读回这条笔记。即使主窗口已经打开或 Server 已经监听端口，在产品确认就绪且核心记下成功之前，业务写入都会收到 `503`。请在升级成功后重新提交。后台任务也会等到此时才启动。
+升级时，新版要从原资料目录读回预期内容。产品确认就绪且 Noyau 记录成功后，才会开放写入和后台任务。确认前，业务写入会收到 `503`，请在升级成功后重新提交。
 
-使用独立 Server 发布包时，可以直接[在同一个终端停服并更新](./server-package.md#upgrade)。下面演示如何自行提供固定入口，复验一次失败和一次成功。在已接入 `@rain-noyau/core`、`@rain-noyau/extension-contract` 和 `@rain-noyau/server` 的项目中新建一个空目录，在里面保存以下两个文件。
+| 你的交付方式 | 从哪里开始 |
+| --- | --- |
+| 用 `packDesktop()` 打包 | [从 App 安装更新](./desktop-package.md#upgrade) |
+| 用 `packServer()` 打包 | [在原终端停服并更新](./server-package.md#upgrade) |
+| 自己管理程序目录和启动命令 | 继续本页的固定入口示例 |
+
+本页演示如何用固定入口验证一次回档和一次升级。旧版先保存「交接测试」，新版再从原目录读回这条笔记。在已接入 `@rain-noyau/core`、`@rain-noyau/extension-contract` 和 `@rain-noyau/server` 的项目中新建一个空目录，在里面保存以下两个文件。
 
 ## 声明首次启动时要读取的内容
 
 将下面的代码保存为 `program.cjs`。程序读取第一条笔记。这个例子中，新旧版的资料格式相同，正文应完全一致。如果升级需要[迁移历史资料](./migration.md)，请在 `confirm` 中按新版格式核对预期值。
 
-```js
+```js [program.cjs]
 const fs = require('node:fs')
 const { join } = require('node:path')
 const { defineModel } = require('@rain-noyau/extension-contract')
@@ -58,7 +64,7 @@ if (require.main === module) main().catch(error => { console.error(error); proce
 
 将下列脚本保存为 `start.cjs`。第一次运行会把旧程序放入 `app/current`。示例用本地文件模拟下载。实际交付时，请在解包前核对更新包的来源和内容。
 
-```js
+```js [start.cjs]
 const fs = require('node:fs')
 const { join } = require('node:path')
 const { launchProduct } = require('@rain-noyau/core')
@@ -91,6 +97,8 @@ launchProduct({
 }).then(code => { process.exitCode = code })
 ```
 
+## 验证回档和升级
+
 依次运行以下命令。每次都会从本机接口读回笔记、打印结果并停服。
 
 | 命令 | 预期结果 |
@@ -101,8 +109,12 @@ launchProduct({
 | `node start.cjs update` | 用户明确重试。新版正常读回并确认，打印 `2.0 交接测试`。 |
 | `node start.cjs` | 仍打印 `2.0 交接测试`。 |
 
+## 接入桌面 App
+
 桌面 App 沿用同一份产品声明。使用 [packDesktop() 生成支持升级的桌面包](./desktop-package.md#upgrade)时，框架会在主窗口调用相同的读取操作，回档后首次打开时显示恢复结果。自行提供固定入口时，让 `command` 直接启动 Electron，在主进程调用 `runDesktop(product, directory, { upgradeId })`。
+
+## 中途退出后如何恢复？
 
 升级前请将用户另存的安装包放在 `current` 和 `.noyau-upgrade` 之外。自行提供固定入口并在每次启动时调用 `launchProduct()` 时，成功记录写入前强退，重开会恢复旧程序与原资料。写入后即使清理中断，重开也会保留新版和最新保存，并继续清理回退副本、临时目录和框架缓存。`packDesktop()` 生成的图形入口只在用户发起更新时运行升级程序，支持新版首次启动失败时自动回退。
 
-[查看 launchProduct() 参数与返回值](../api/product-entry.md#launch-product)
+[查看 launchProduct() 参数与返回值](../api/launcher.md#launch-product)

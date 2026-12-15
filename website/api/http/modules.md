@@ -1,7 +1,3 @@
----
-aside: false
----
-
 # 业务模块 HTTP 端点
 
 桌面 App 和独立 Server 共用这套模块请求格式。前端也可使用[客户端方法 callOperation()](../client.md#call-operation)。
@@ -30,8 +26,13 @@ const { data, version } = await response.json()
 | 403 | 当前入口或访客凭据无权调用 |
 | 404 | 找不到模块或操作 |
 | 405 | 请求方法不适用于此操作 |
+| 409 | 导入目标已有资料，需要用户确认整份替换 |
 | 413 | 正文超过产品配置的 `maxDraftBytes` |
 | 415 | 请求正文的媒体类型不正确 |
+| 503 | 会话已停止受理操作，或升级仍在等待确认 |
+| 507 | 资料目录空间不足 |
+
+收到 4xx 响应或响应头 `noyau-operation-outcome: rejected` 时，框架已明确拒绝操作。如果丢失回执，请先读回业务结果再决定是否重试。参阅 [OperationError](../client.md#operation-error)。
 
 ## GET /api/modules/:module/:operation {#observe}
 

@@ -1,20 +1,31 @@
 # 快速上手
 
-从一个空目录开始，用 Noyau 打开你自己的第一个页面。先在浏览器里运行它，再用同一份产品入口打开桌面窗口。
+从空目录开始，写一个 HTML 页面，用独立 Server 在浏览器里显示「你好，Noyau！」。也可以[在桌面窗口中打开同一页](#在桌面窗口打开)。
+
+**准备工作**　你需要 Node.js 24.15.0 或更高版本和 pnpm。只运行 Server 时可以跳过 Electron。
 
 ## 创建项目
 
-准备好 Node.js 24.15.0 或更高版本和 pnpm。在准备存放项目的位置打开终端，创建项目并安装独立 Server。
+在存放项目的位置打开终端，创建项目并安装独立 Server。
 
 ```sh
 mkdir hello-noyau
 cd hello-noyau
 pnpm init
-pnpm add @rain-noyau/server@0.1.0
+pnpm add --save-exact @rain-noyau/server@0.6.0
 mkdir ui
 ```
 
-接下来的命令都在 `hello-noyau` 目录执行。
+接下来的命令都在 `hello-noyau` 目录执行。你会依次创建以下文件。
+
+```text
+hello-noyau/
+├─ ui/
+│  └─ index.html   页面
+├─ product.cjs     两端共用的产品入口
+├─ server.cjs      在浏览器中打开
+└─ desktop.cjs     在桌面窗口中打开（可选）
+```
 
 ## 写一个页面
 
@@ -32,6 +43,8 @@ mkdir ui
   </body>
 </html>
 ```
+
+## 指定产品入口
 
 在项目根目录新建 `product.cjs`，把页面目录交给 Noyau。这个页面只显示一行文字，业务模块列表可以先留空。
 
@@ -68,16 +81,20 @@ node server.cjs
 
 打开终端打印的地址，默认是 `http://127.0.0.1:3210`。看到「你好，Noyau！」就表示独立 Server 已经加载了你的页面。
 
-## 在桌面窗口打开
+如果只需要浏览器，可以直接[为页面添加业务操作](./product-entry.md)。
 
-如果也要运行桌面 App，先在 Server 的终端按 `Ctrl+C`。Server 会停止接收新写入，等已受理的操作完成后释放资料目录。终端回到命令提示符后，就可以用桌面 App 打开同一份资料。
+## 在桌面窗口打开（可选） {#在桌面窗口打开}
 
-如果提前打开，桌面 App 会提示「资料目录正在使用，请关闭占用它的实例后重试」。通过符号链接打开同一目录时，桌面 App 也会显示这条提示。
+先在运行 Server 的终端按 `Ctrl+C`，等终端回到命令提示符。两端将轮流使用同一个 `data` 目录。
+
+::: tip 提示「资料目录正在使用」怎么办？
+退出占用 `data` 的 Server 或桌面 App，等它完成已受理的操作后重试。通过符号链接指向同一目录时，也需要先退出。
+:::
 
 在有图形桌面的计算机上，安装桌面宿主及其匹配的 Electron 运行时。
 
 ```sh
-pnpm add @rain-noyau/desktop@0.1.0
+pnpm add --save-exact @rain-noyau/desktop@0.6.0
 pnpm add -D electron@45.5.0
 pnpm exec install-electron
 ```
@@ -96,4 +113,8 @@ runDesktop(product, join(__dirname, 'data'))
 pnpm exec electron desktop.cjs
 ```
 
-桌面窗口里应出现同一句「你好，Noyau！」。接下来，可以[为这个页面接入业务模块](./product-entry.md)。
+桌面窗口里应出现同一句「你好，Noyau！」。关掉窗口即可退出应用。
+
+## 下一步
+
+接下来，[让页面从业务模块读取应用名称](./product-entry.md)，再[保存一段文字并在另一端读回](./save-data.md)。
