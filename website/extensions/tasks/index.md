@@ -57,6 +57,8 @@ console.table(await list('tasks'))
 
 记下一条记录的 `trigger`。按 `Ctrl+C` 停服，等终端返回后，用 `pnpm exec electron desktop.cjs` 打开同一资料目录。在桌面窗口的开发者工具再执行上面的查询，应能读到刚才的记录和标识。
 
+如果只安装了独立 Server，可以在停服后重新运行 `node server.cjs`。打开终端打印的地址，在页面控制台执行同样的查询，核对刚才记下的标识。
+
 已记为 `pending` 的触发会在接管后用原标识执行。两端都关闭期间错过的定时触发会跳过。桌面端就绪十秒后会产生一次新触发，它有自己的标识。
 
 ## 让中断的任务安全重试
@@ -82,5 +84,7 @@ module.exports = { page: join(__dirname, 'ui'), modules: [journal, recoverableTa
 ```
 
 查询标识与写入记录在同一次模块操作中提交。即使接管端再次调用 `run`，同一标识也只有一条运行记录。用前面的两张表核对，业务记录的 `trigger` 对应任务的 `id`。任务表出现 `completed` 后，下一端会跳过这次触发。
+
+如果任务还会发送消息，请先确认重试时能避免重复发送。按任务标识只保存一次运行记录，仍可能在重试时再次调用推送渠道。遇到回执丢失时，先[核对发送记录](../push/index.md#push-result)。
 
 [任务方法与状态](./api.md) · [HTTP 端点](./http.md)
