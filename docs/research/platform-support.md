@@ -1,5 +1,7 @@
 # Windows 与 Linux 平台支持调查
 
+> 本文保留 2026 年 11 月 25 日调研时的环境和工具选项。核对当前交付平台和实际验收结果时，请查阅[发布流程](../release.md)和[逐文件验收记录说明](../release-evidence.md)。
+
 核对日期为 2026-11-25。Electron 45.5.0、Node.js 24.22.3 LTS 和 26.13.1 LTS 均已发布 Windows、Linux 的 x64 与 ARM64 运行时。对 Noyau，四种组合都有构建起点；能否承诺某一操作系统版本，还取决于最终产物能否在该版本的原生环境运行。本次核对上游资料，尚无 Noyau 端到端实测记录。[Electron 发布文件][electron-assets] · [Node.js 24 发布文件][node24-assets] · [Node.js 26 发布文件][node26-assets]
 
 ## 运行时与系统库
