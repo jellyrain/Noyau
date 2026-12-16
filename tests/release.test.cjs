@@ -16,6 +16,28 @@ function write(file, data) {
   writeFileSync(file, JSON.stringify(data) + '\n');
 }
 
+test('独立 npm 项目能按包名加载多季示例，依赖版本不含工作区协议', t => {
+  const root = mkdtempSync(join(tmpdir(), 'noyau-consumer-'));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  const consumer = join(root, 'consumer');
+  const contract = '@rain-noyau/extension-contract';
+  const source = join(__dirname, '../src/packages/extension-contract');
+  const pkg = read(join(source, 'package.json'));
+  write(join(root, 'manifest.json'), [{ name: contract, file: 'contract.tgz' }]);
+  execFileSync(process.execPath, ['scripts/release/prepare-consumer.mjs', root, consumer], {
+    cwd: join(__dirname, '..'),
+  });
+  const dependency = join(consumer, 'node_modules', contract);
+  cpSync(join(source, 'dist'), join(dependency, 'dist'), { recursive: true });
+  write(join(dependency, 'package.json'), pkg);
+  const example = join(consumer, 'src/examples/series');
+  const { modules: [series] } = require(join(example, 'product.cjs'));
+  assert.equal(series.id, 'series');
+  const { dependencies } = read(join(example, 'package.json'));
+  assert.equal(dependencies[contract], pkg.version);
+  assert.ok(Object.values(dependencies).every(version => !version.startsWith('workspace:')));
+});
+
 function setup(t, products = []) {
   const root = mkdtempSync(join(tmpdir(), 'noyau-release-'));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));

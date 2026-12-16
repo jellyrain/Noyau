@@ -1,5 +1,5 @@
 const { join } = require('node:path');
-const { defineModel, json, nullable } = require('../../packages/extension-contract');
+const { defineModel, json, nullable } = require('@rain-noyau/extension-contract');
 
 const Season = defineModel('season', {
   season: 0, episodes: nullable(1), details: json({ titles: [] }), tags: [],

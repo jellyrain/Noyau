@@ -66,6 +66,18 @@ importers:
         specifier: workspace:0.1.0
         version: link:../../packages/transfer
 
+  src/examples/series:
+    dependencies:
+      '@rain-noyau/desktop':
+        specifier: workspace:0.1.0
+        version: link:../../packages/desktop
+      '@rain-noyau/extension-contract':
+        specifier: workspace:0.1.0
+        version: link:../../packages/extension-contract
+      '@rain-noyau/server':
+        specifier: workspace:0.1.0
+        version: link:../../packages/server
+
   src/examples/server:
     dependencies:
       '@noyau-example/notes':

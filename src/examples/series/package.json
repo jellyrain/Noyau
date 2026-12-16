@@ -1,0 +1,11 @@
+{
+  "name": "@noyau-example/series",
+  "version": "0.1.0",
+  "private": true,
+  "main": "index.cjs",
+  "dependencies": {
+    "@rain-noyau/desktop": "workspace:0.1.0",
+    "@rain-noyau/extension-contract": "workspace:0.1.0",
+    "@rain-noyau/server": "workspace:0.1.0"
+  }
+}

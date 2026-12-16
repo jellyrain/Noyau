@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, 'codex/release-*']
   pull_request:
-    branches: [main]
+    branches: [dev, main]
 
 permissions:
   contents: read
@@ -15,7 +15,7 @@ jobs:
     uses: ./.github/workflows/basic-read-write.yml
 
   pack:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/release-')
+    if: github.base_ref == 'dev' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/release-'))
     runs-on: ubuntu-24.04
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
@@ -74,7 +74,7 @@ jobs:
 
   gate:
     name: 候选标签与逐文件验收
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    if: github.base_ref == 'main' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       actions: read
