@@ -62,10 +62,18 @@ function parseLine(line: string): Record<string, unknown> {
   return value;
 }
 
-function recordFrom(row: Record<string, unknown>, options: TransferOptions): SnapshotRecord {
-  if (typeof row.model !== 'string' || !Object.hasOwn(options.fields, row.model) ||
+function recordFrom(row: Record<string, unknown>, options: TransferOptions, snapshot: ModelSnapshot): SnapshotRecord {
+  const attachment = snapshot.withAttachments && row.model === 'attachments:original';
+  if (typeof row.model !== 'string' || (!attachment && !Object.hasOwn(options.fields, row.model)) ||
       typeof row.ref !== 'string' || !object(row.fields)) {
     throw new InvalidDraft('导出包记录无效');
+  }
+  if (attachment) {
+    const { digest, content } = row.fields;
+    if (typeof digest !== 'string' || typeof content !== 'string' || Object.keys(row.fields).length !== 2) {
+      throw new InvalidDraft('无效的附件记录');
+    }
+    return { model: row.model, ref: row.ref, fields: { digest, content } };
   }
   const allowed = options.fields[row.model];
   const names = Object.keys(row.fields);
@@ -112,7 +120,7 @@ async function importFile(file: string, options: TransferOptions, snapshot: Mode
           return count;
         }
         hash.update(line + '\n');
-        insert(recordFrom(row, options));
+        insert(recordFrom(row, options, snapshot));
         count++;
       }
       throw new InvalidDraft('导出包不完整');
@@ -182,8 +190,11 @@ export function createTransferModule(options: TransferOptions): ProductModule {
     } else if (object(input) && Object.hasOwn(input, 'credentials')) {
       throw new InvalidDraft('请使用带凭据导出操作');
     }
+    if (snapshot.withAttachments && Object.hasOwn(options.fields, 'attachments:original')) {
+      throw new InvalidDraft('请为业务记录的附件引用字段指定导出标记');
+    }
     const records = selectRecords(snapshot, options.fields, new Set(tags));
-    return publish(file, options, records, passphrase, credentials);
+    return publish(file, options, snapshot.withAttachments?.(records) ?? records, passphrase, credentials);
   }
 
   return {

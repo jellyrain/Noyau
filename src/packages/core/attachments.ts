@@ -1,4 +1,4 @@
-import { InvalidDraft, type Model } from '@rain-noyau/extension-contract';
+import { InvalidDraft, type Model, type SnapshotRecord } from '@rain-noyau/extension-contract';
 import type { StoredModel } from './collection';
 import type { RegisteredModule } from './modules';
 
@@ -33,20 +33,29 @@ export function attachmentChecks(modules: readonly RegisteredModule[],
     }
     declarations.set(source.collection, fields);
   }
+  const readOriginal = (digest: string): SnapshotRecord => {
+    const [item] = originals.get({ digest });
+    if (!item || typeof item.content !== 'string') throw new InvalidDraft('缺少必需附件：' + digest);
+    verify(digest, item.content);
+    return { model: 'attachments:original', ref: item.$ref, fields: { digest, content: item.content } };
+  };
   return {
-    checkAll() {
+    references(collection: StoredModel, fields: Record<string, unknown>) {
+      return attachmentReferences(declarations.get(collection) ?? [], fields);
+    },
+    readOriginal,
+    checkAll(requireReferences = false) {
       const checked = new Set<string>();
       for (const [collection, fields] of declarations) {
         for (const row of collection.scan()) {
           for (const digest of attachmentReferences(fields, row)) {
             if (checked.has(digest)) continue;
-            const [item] = originals.get({ digest });
-            if (!item || typeof item.content !== 'string') throw new InvalidDraft('缺少必需附件：' + digest);
-            verify(digest, item.content);
+            readOriginal(digest);
             checked.add(digest);
           }
         }
       }
+      if (requireReferences && checked.size !== originals.count({})) throw new InvalidDraft('导出包包含未引用的附件');
     },
     checkWrite(collection: StoredModel, fields: Record<string, unknown>) {
       const names = declarations.get(collection);

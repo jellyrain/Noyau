@@ -12,6 +12,8 @@
 
 成功响应为 `{ data: number, version: string }`，其中 `data` 是写入的对象数。产品可通过 `requireEncryption` 为自己的标记指定加密要求。
 
+接入附件模块后，`export` 和 `exportCredentials` 都会[随所选字段导出原件](./index.md#attachments)，返回的对象数包含去重后的原件。必需原件缺失或校验失败返回 400，旧包保持不变。
+
 ## POST /api/modules/transfer/exportCredentials {#export-credentials}
 
 启用 `credentials: true` 后，调用 [凭据状态列表](../credentials/http.md) 供用户选择，再将所选引用和口令传给本端点。示例口令仅供测试。
@@ -29,5 +31,7 @@
 启用凭据迁移后，`import` 和 `exportCredentials` 分别检查管理权限，未授权返回 403。未启用迁移的产品无法导入带凭据的包。提供口令也不能导入含凭据的明文包。
 
 目标已有资料时，新格式包默认返回 409。向用户说明旧资料、附件和任务会被整体替换，取得确认后再传 `replace: true`。旧格式包只支持导入空资料目录。口令错误、文件不匹配或校验失败返回 400。包中缺少必要键字段或出现重复的业务唯一键也返回 400，确认整份替换仍会拒绝导入，原资料不变。
+
+有附件时，`data` 包含读回的原件数。包内缺少必需原件、原件内容校验失败或含未引用的原件时返回 400。即使传入 `replace: true`，原资料和原件也都保留。
 
 [查看导入确认示例](./api.md#import)

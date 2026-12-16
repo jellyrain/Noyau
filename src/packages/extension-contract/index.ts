@@ -102,6 +102,7 @@ export interface CredentialRestore {
 }
 
 export interface ModelSnapshot {
+  withAttachments?(records: Iterable<SnapshotRecord>): Iterable<SnapshotRecord>;
   restoreCredentials?(entries: unknown): Promise<void>;
   exportCredentials?(refs: string[]): Promise<CredentialEntry[]>;
   keyFields(model: string): readonly string[];

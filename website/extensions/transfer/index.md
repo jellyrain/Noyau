@@ -116,6 +116,60 @@ for (const tags of [['设置'], ['设置', '编号']]) {
 
 第一次只选中显示名称，控制台打印 `400 缺少业务唯一键字段：settings:profile.code`。原包保持不变。第二次选齐了标记，控制台打印 `200 1`。在空目录导入后再调用 `settings.addExample`，会返回原来的 `$ref`。模型有多组键时，每一组都要选齐。
 
+## 随笔记导出原图 {#attachments}
+
+如果笔记需要离线查看，请先[注册附件模块并声明引用字段](../attachments/index.md)。再给笔记的字段指定导出标记。下面的例子将标题以「草稿」开头的笔记单独归类，默认只导出公开笔记。
+
+```js
+const { join } = require('node:path')
+const { createTransferModule } = require('@rain-noyau/transfer')
+
+const tags = row => row.fields.title.startsWith('草稿') ? ['草稿'] : ['公开']
+const transfer = createTransferModule({
+  product: 'photos',
+  file: join(__dirname, 'photos.export'),
+  defaultTags: ['公开'],
+  fields: {
+    'notes:note': { title: tags, photo: tags, source: tags }
+  }
+})
+```
+
+将 `transfer` 与 `notes`、`attachments` 一起注册。给必需的 `photo` 和标题使用相同的标记，确保每条导出的笔记都有原图。Transfer 根据命中标记的字段读取附件，多个引用共用一份原件。即使保留了下载地址 `source`，恢复时也无需联网。
+
+### 在两端试一试
+
+[构建仓库示例](../../examples/notes.md#准备示例)后，在仓库根目录运行下面的命令。示例使用 `dist/photos` 存放源资料，使用 `dist/photos-restored` 读回备份。请用空的示例目录复现下列数量。
+
+```sh
+pnpm --filter @noyau-example/desktop exec electron ../photos/run.cjs --transfer
+```
+
+用同一张 PNG 分别保存「上午」和「下午」，再用另一张图片保存「草稿一」。在桌面窗口的开发者工具控制台执行下面的代码。
+
+```js
+await call('transfer/export', { tags: ['公开'], passphrase: '离线相册' }) // 3
+```
+
+`call` 是示例页面提供的请求函数。返回的 `3` 包括两条笔记和一份原图。包写入 `dist/photos.export`，其中没有草稿和它的图片。退出桌面 App，断开外网后启动独立 Server。
+
+```sh
+node src/examples/photos/run.cjs --restored
+```
+
+打开终端打印的本机地址，在页面控制台执行以下代码。
+
+```js
+await call('transfer/import', { passphrase: '离线相册' }) // 3
+const notes = await call('notes/list')
+notes.map(note => note.title) // ['上午', '下午']
+notes[0].photo === notes[1].photo // true
+```
+
+刷新页面，两条笔记都应显示原图。若要使用普通包，在导出和导入时都省略 `passphrase`。要反向演练，用 `node src/examples/photos/run.cjs --transfer` 导出，再用 `pnpm --filter @noyau-example/desktop exec electron ../photos/run.cjs --restored` 在空目录导入。已有资料时请先了解[整份替换的范围](#导入已有资料的目录)。
+
+在仓库根目录运行 `node --test tests/attachment-transfer.test.cjs` 可复验。桌面导出的 PNG 与 Server 导出的 GIF 分别经普通包和加密包在另一端按字节读回。整份替换时，Server 在整理记录阶段强退，桌面接管后仍读到旧笔记和 PNG。在移除旧资料时强退，接管后读到两条新笔记和 GIF。
+
 ## 导入已有资料的目录
 
 目标目录已有资料时，新格式包默认返回 HTTP 409。产品应先向用户说明替换范围，在用户确认后传入 `{ replace: true }`。

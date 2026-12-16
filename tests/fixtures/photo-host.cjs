@@ -1,4 +1,5 @@
 const { createPhotoProduct } = require('../../src/examples/photos/index.cjs');
+const { createPhotoTransferProduct } = require('../../src/examples/photos/transfer.cjs');
 const { request } = require('./task-host.cjs');
 
 async function exercise(call, read, content) {
@@ -15,8 +16,8 @@ async function exercise(call, read, content) {
   return result;
 }
 
-async function main(directory, content) {
-  const product = createPhotoProduct();
+async function main(directory, content, file, passphrase) {
+  const product = file ? createPhotoTransferProduct(file) : createPhotoProduct();
   let call, read, close, show;
   if (process.versions.electron) {
     const { app, dialog } = require('electron');
@@ -47,8 +48,12 @@ async function main(directory, content) {
     close = server.close;
   }
   try {
+    const options = passphrase ? { passphrase } : {};
+    let count;
+    if (file && !content) count = await call(['transfer', 'import', options]);
     const notes = await exercise(call, read, content);
-    console.log(JSON.stringify({ notes, widths: await show?.() }));
+    if (file && content) count = await call(['transfer', 'export', options]);
+    console.log(JSON.stringify({ notes, count, widths: await show?.() }));
   } finally { await close(); }
 }
 

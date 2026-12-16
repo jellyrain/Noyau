@@ -1,8 +1,13 @@
 const { join } = require('node:path');
 const { createPhotoProduct } = require('./index.cjs');
+const { createPhotoTransferProduct } = require('./transfer.cjs');
 
-const directory = join(__dirname, '../../../dist/photos');
-const product = createPhotoProduct();
+const root = join(__dirname, '../../../dist');
+const restored = process.argv.includes('--restored');
+const directory = join(root, restored ? 'photos-restored' : 'photos');
+const product = restored || process.argv.includes('--transfer')
+  ? createPhotoTransferProduct(join(root, 'photos.export'))
+  : createPhotoProduct();
 if (process.versions.electron) {
   require('../../packages/desktop').runDesktop(product, directory);
 } else {

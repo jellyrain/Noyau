@@ -225,6 +225,24 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
         return inserter();
       },
     };
+    const includeAttachments = module.id === 'transfer' && !!original.attachments;
+    if (includeAttachments) {
+      snapshot.withAttachments = function* (records) {
+        const storage = current;
+        const attachments = storage.attachments!;
+        const required = new Set<string>();
+        for (const record of records) {
+          checkActive(storage);
+          const { collection } = source(record.model);
+          for (const digest of attachments.references(collection, record.fields)) required.add(digest);
+          yield record;
+        }
+        for (const digest of required) {
+          checkActive(storage);
+          yield attachments.readOriginal(digest);
+        }
+      };
+    }
     let vault: CredentialRestore | undefined;
     const authorized = (name: string) => module.id === 'transfer' && module.management.has(name) &&
       operation === module.operations.get(name);
@@ -247,7 +265,8 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
       const storage = current;
       return ({ model, ref, fields }) => {
         checkActive(storage);
-        const { collection, owner } = source(model);
+        const { collection, owner } = includeAttachments && model === 'attachments:original'
+          ? storage.sources.get(model)! : source(model);
         collection.restore(ref, fields);
         restored.add(owner);
         markChanged(owner);
@@ -269,7 +288,7 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
         await owner.afterRestore?.(scopedUse(owner));
         checkWrites();
       }
-      if (restored.size) current.attachments?.checkAll();
+      if (restored.size) current.attachments?.checkAll(includeAttachments);
       if (current !== original) {
         current.db.exec('COMMIT');
         current.db.close();
