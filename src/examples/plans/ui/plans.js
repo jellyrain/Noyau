@@ -4,7 +4,21 @@ const cancel = form.querySelector('[type=reset]');
 const message = document.querySelector('output');
 const list = document.querySelector('ul');
 const records = document.querySelector('tbody');
+const { kind, time, timeZone, startAt, seconds } = form.elements;
+const weekdays = document.querySelector('#weekdays');
 let editing;
+
+function showFields() {
+  const weekly = kind.value === 'weekly';
+  const interval = kind.value === 'interval';
+  weekdays.hidden = weekdays.disabled = !weekly;
+  document.querySelector('#time-label').textContent = weekly ? '每周时刻' : '每日时刻';
+  for (const input of [time, timeZone]) input.parentElement.hidden = input.disabled = interval;
+  for (const input of [startAt, seconds]) input.parentElement.hidden = input.disabled = !interval;
+  if (interval && !startAt.value) startAt.value = new Date().toISOString().slice(0, 16);
+}
+
+kind.onchange = showFields;
 
 async function call(operation, input = null, module = 'tasks') {
   const response = await fetch('/api/modules/' + module + '/' + operation, {
@@ -32,20 +46,41 @@ function button(text, action) {
   return node;
 }
 
+function utc(at) {
+  return new Date(at).toISOString().replace('T', ' ').replace(/(\.000)?Z$/, ' UTC');
+}
+
+function describe(plan) {
+  if (plan.kind === 'interval') return '每 ' + plan.intervalMs / 1000 + ' 秒 · 起点 ' + utc(plan.startAt);
+  const days = plan.kind === 'daily' ? '每天' : '每' + plan.weekdays.map(day => '周' + '一二三四五六日'[day - 1]).join('、');
+  return days + ' ' + plan.time + ' · ' + plan.timeZone;
+}
+
 function row(plan) {
-  const { id, time, timeZone, enabled, nextAt } = plan;
+  const { id, enabled, nextAt } = plan;
   const item = document.createElement('li');
   const info = document.createElement('div');
-  info.append(element('strong', '每天 ' + time + ' · ' + timeZone + ' '),
+  info.append(element('strong', describe(plan) + ' '),
     element('span', enabled ? '已启用' : '已暂停'));
-  if (enabled) info.append(element('p', '下次执行 ' + format(nextAt, timeZone)));
+  if (enabled) {
+    const next = plan.kind === 'interval' ? utc(nextAt) : format(nextAt, plan.timeZone);
+    info.append(element('p', '下次执行 ' + next));
+  }
   const edit = button('修改', () => {
     editing = id;
-    form.elements.time.value = time;
-    form.elements.timeZone.value = timeZone;
+    kind.value = plan.kind;
+    if (plan.kind === 'interval') {
+      startAt.value = new Date(plan.startAt).toISOString().slice(0, -1);
+      seconds.value = plan.intervalMs / 1000;
+    } else {
+      time.value = plan.time;
+      timeZone.value = plan.timeZone;
+    }
+    for (const box of weekdays.elements) box.checked = plan.weekdays?.includes(Number(box.value)) ?? false;
+    showFields();
     submit.textContent = '保存修改';
     cancel.hidden = false;
-    form.elements.time.focus();
+    kind.focus();
   });
   item.append(info, edit,
     button(enabled ? '暂停' : '启用', () => change(enabled ? 'pausePlan' : 'enablePlan', { id })),
@@ -83,10 +118,25 @@ form.onreset = () => {
   editing = undefined;
   submit.textContent = '新建计划';
   cancel.hidden = true;
+  queueMicrotask(showFields);
 };
 form.onsubmit = event => {
   event.preventDefault();
-  const schedule = { kind: 'daily', ...Object.fromEntries(new FormData(form)) };
+  const schedule = { kind: kind.value };
+  if (kind.value === 'interval') {
+    schedule.startAt = Date.parse(startAt.value + 'Z');
+    schedule.intervalMs = Math.round(seconds.valueAsNumber * 1000);
+  } else {
+    schedule.time = time.value;
+    schedule.timeZone = timeZone.value;
+    if (kind.value === 'weekly') {
+      schedule.weekdays = new FormData(form).getAll('weekday').map(Number);
+      if (!schedule.weekdays.length) {
+        message.textContent = '请至少选择一天';
+        return;
+      }
+    }
+  }
   if (editing) change('updatePlan', { ...schedule, id: editing });
   else change('createPlan', { ...schedule, name: '检查更新' });
 };

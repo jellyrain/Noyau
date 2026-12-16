@@ -28,7 +28,7 @@ console.log(await response.json())
 
 ## 管理执行计划与手动运行 {#plans}
 
-这些端点使用 `POST` 和 `Content-Type: application/json`。产品按操作名逐项授权，未获授权返回 HTTP 403。无效的时刻、时区、任务名称或不存在的计划标识会返回 HTTP 400。成功时返回 HTTP 200 和 `{ data, version }`，其中 `version` 是框架版本。[计划字段和返回值](./api.md#plans)
+这些端点使用 `POST` 和 `Content-Type: application/json`。产品按操作名逐项授权，未获授权返回 HTTP 403。无效的时刻、时区、星期、起点、间隔、任务名称或不存在的计划标识会返回 HTTP 400。成功时返回 HTTP 200 和 `{ data, version }`，其中 `version` 是框架版本。[计划字段和返回值](./api.md#plans)
 
 | 路径 | JSON 正文示例 | `data` |
 | --- | --- | --- |
@@ -56,4 +56,19 @@ const paused = await task('createPlan', {
 })
 console.log(paused)
 console.log(await task('enablePlan', { id: paused.id }))
+```
+
+继续调用上面的 `task()`。先创建每周一、三上海时间早上 6 点的计划，再把它改为从一分钟后开始，每隔十分钟检查一次。创建结果包含 `weekdays: [1, 3]`。修改后计划标识保持不变，`nextAt` 等于 `startAt`。页面用秒填写间隔，HTTP 请求使用毫秒。
+
+```js
+const weekly = await task('createPlan', {
+  name: '检查更新', kind: 'weekly', weekdays: [1, 3],
+  time: '06:00', timeZone: 'Asia/Shanghai',
+})
+console.log(weekly)
+const startAt = Date.now() + 60_000
+const fixed = await task('updatePlan', {
+  id: weekly.id, kind: 'interval', startAt, intervalMs: 600_000,
+})
+console.log(fixed.id === weekly.id, fixed.nextAt === startAt)
 ```

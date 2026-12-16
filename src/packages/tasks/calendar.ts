@@ -1,19 +1,48 @@
 import { InvalidDraft } from '@rain-noyau/extension-contract';
 
-export const scheduleFields = { kind: '', time: '', timeZone: '' };
+export const scheduleFields = { kind: '', time: '', timeZone: '', weekdays: [] as string[], startAt: 0, intervalMs: 0 };
+
+function validInstant(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && Number.isFinite(new Date(value).getTime());
+}
 
 export function readSchedule(input: unknown) {
-  if (!input || typeof input !== 'object' || !('kind' in input) || input.kind !== 'daily' ||
+  if (!input || typeof input !== 'object' || !('kind' in input)) throw new InvalidDraft('需要指定执行计划类型');
+  if (input.kind === 'interval') {
+    if (!('startAt' in input) || !validInstant(input.startAt) || !('intervalMs' in input) ||
+        typeof input.intervalMs !== 'number' || !Number.isSafeInteger(input.intervalMs) || input.intervalMs <= 0 ||
+        !validInstant(input.startAt + input.intervalMs)) {
+      throw new InvalidDraft('固定间隔计划需要有效的起点时间戳和正整数毫秒间隔');
+    }
+    return { ...scheduleFields, kind: input.kind, startAt: input.startAt, intervalMs: input.intervalMs };
+  }
+  if ((input.kind !== 'daily' && input.kind !== 'weekly') ||
       !('time' in input) || typeof input.time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.time) ||
       !('timeZone' in input) || typeof input.timeZone !== 'string') {
-    throw new InvalidDraft('每日计划需要 HH:mm 格式的时刻和时区');
+    throw new InvalidDraft('每日和每周计划需要 HH:mm 格式的时刻和时区');
   }
-  return { kind: input.kind, time: input.time, timeZone: input.timeZone };
+  const schedule = { ...scheduleFields, kind: input.kind, time: input.time, timeZone: input.timeZone };
+  if (input.kind === 'daily') return schedule;
+
+  const weekdays = 'weekdays' in input ? input.weekdays : undefined;
+  if (!Array.isArray(weekdays) || weekdays.length === 0 || weekdays.length > 7 ||
+      weekdays.some(day => !Number.isInteger(day) || day < 1 || day > 7) || new Set(weekdays).size !== weekdays.length) {
+    throw new InvalidDraft('每周计划需要选择星期一到星期日中的一天或多天，不能重复');
+  }
+  return { ...schedule, weekdays: weekdays.map(String) };
 }
 
 const day = 86_400_000;
 
-export function nextOccurrence({ time, timeZone }: typeof scheduleFields, now: number) {
+export function nextOccurrence(schedule: typeof scheduleFields, now: number) {
+  if (schedule.kind === 'interval') {
+    const { startAt, intervalMs } = schedule;
+    if (startAt > now) return startAt;
+    const nextAt = now + (intervalMs - (now - startAt) % intervalMs);
+    if (!validInstant(nextAt)) throw new InvalidDraft('下次执行时间超出日期范围');
+    return nextAt;
+  }
+  const { time, timeZone, weekdays } = schedule;
   let formatter: Intl.DateTimeFormat;
   try {
     formatter = new Intl.DateTimeFormat('en', {
@@ -27,10 +56,33 @@ export function nextOccurrence({ time, timeZone }: typeof scheduleFields, now: n
     const parts = Object.fromEntries(formatter.formatToParts(at).map(({ type, value }) => [type, Number(value)]));
     return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
   }
+  function resolve(target: number) {
+    // 先试跳变前的时区偏移，重复的当地时刻只选第一次。
+    const before = target - day;
+    const candidate = target + (before - local(before));
+    const wallTime = local(candidate);
+    if (wallTime === target) return candidate;
+
+    const adjusted = candidate + (target - wallTime);
+    if (local(adjusted) === target) return adjusted;
+
+    // 前后两种偏移都无法还原当地时刻，在跳过的区间里找第一个有效时刻。
+    let low = Math.min(candidate, adjusted);
+    let high = Math.max(candidate, adjusted);
+    while (high - low > 1) {
+      const mid = low + Math.floor((high - low) / 2);
+      if (local(mid) < target) low = mid;
+      else high = mid;
+    }
+    return high;
+  }
   const [hour, minute] = time.split(':').map(Number);
   const today = Math.floor(local(now) / day) * day;
-  for (let target = today + (hour * 60 + minute) * 60_000; ; target += day) {
-    const at = target + (target - local(target));
+  const first = today + (hour * 60 + minute) * 60_000;
+  for (let target = first; target <= first + 7 * day; target += day) {
+    if (schedule.kind === 'weekly' && !weekdays.includes(String(new Date(target).getUTCDay() || 7))) continue;
+    const at = resolve(target);
     if (at > now) return at;
   }
+  throw new InvalidDraft('找不到有效的下次执行时间');
 }
