@@ -35,6 +35,59 @@ test('从历史资料依次迁至目标版本，重新打开沿用已验证的�
   assert.throws(() => f.open(undefined), /v3/);
 });
 
+test('新增业务唯一键有冲突时两步迁移回到 v1，产品保留进度较高的记录后两端沿用其引用', { timeout: 60000 }, async t => {
+  const { serve } = require('../src/packages/server');
+  const { request } = require('./fixtures/task-host.cjs');
+  const { product } = require('./fixtures/key-migration.cjs');
+  const { directory, product: { page } } = fixture(t);
+  const desktop = version => runHostFixture(electron, 'key-migration.cjs', [directory, page, version]);
+  const original = await serve(product(page, 1), directory, 0);
+  const records = [];
+  try {
+    for (const episode of [3, 9]) {
+      records.unshift(await request(['series', 'save', { work: '旧名称', season: 1, slug: 'old-' + episode, episode }], original.url));
+    }
+  } finally { await original.close(); }
+
+  await assert.rejects(serve(product(page, 3, false), directory, 0), /业务唯一键冲突.*series:season.*已恢复.*v1/);
+  const restored = (await desktop('1')).records;
+  assert.deepEqual(restored, records);
+  const expected = [{ ...records[0], work: '星空', slug: 'star-1' }];
+  const migrated = await serve(product(page, 3), directory, 0, { retryMigration: true });
+  try {
+    assert.deepEqual(await request(['series'], migrated.url), expected);
+    await assert.rejects(request(['series', 'save', { work: '星空', season: 1, slug: 'another' }], migrated.url), /业务唯一键冲突/);
+  } finally { await migrated.close(); }
+  const reopened = await desktop('3');
+  assert.deepEqual(reopened.records, expected);
+  assert.match(reopened.conflict, /业务唯一键冲突/);
+  t.diagnostic(JSON.stringify({ restored, migrated: reopened.records, conflict: reopened.conflict }));
+});
+
+test('迁移步骤用未声明业务唯一键的旧模型读取时，仍受已有约束保护', async t => {
+  const { serve } = require('../src/packages/server');
+  const { defineModel } = require('../src/packages/extension-contract');
+  const { request } = require('./fixtures/task-host.cjs');
+  const { product } = require('./fixtures/key-migration.cjs');
+  const { directory, product: { page } } = fixture(t);
+  const current = { page, modules: product(page, 3).modules };
+  const server = await serve(current, directory, 0);
+  try {
+    for (const season of [1, 2]) {
+      await request(['series', 'save', { work: '星空', season, slug: 'star-' + season }], server.url);
+    }
+  } finally { await server.close(); }
+  const Legacy = defineModel('season', { work: '', season: 0, episode: 0, slug: '' });
+  const migration = { version: 2, steps: {
+    1(_, use) {
+      const seasons = use('series', Legacy);
+      seasons.update({ season: 2 }, { slug: 'star-1' });
+      seasons.remove({ season: 1 });
+    },
+  }, validate() {} };
+  assert.throws(() => openProduct({ ...current, migration }, directory).close(), /业务唯一键冲突.*已恢复.*v1/);
+});
+
 test('目标库校验后仍无法打开时恢复原库，新资料目录直接使用目标版本', t => {
   const f = fixture(t);
   const migration = { version: 2, steps: {

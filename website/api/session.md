@@ -6,11 +6,27 @@
 
 `migration.version` 是目标资料版本，须为正的安全整数。空资料目录直接以目标版本初始化。已有资料且尚无版本记录的目录从 v1 开始。
 
-`steps[n](directory)` 把 v`n` 升到 v`n + 1`。核心在执行第一步前核对整条路径，并逐字节读取整份资料和迁移副本以比对摘要。保护范围包括未注册模块的记录、附件、设置、未分类文件及缓存。迁移前会拒绝无法隔离的链接（包括绝对链接、指向目录外的链接）和无法复制的文件。
+`steps[n](directory, use)` 把 v`n` 升到 v`n + 1`。核心在执行第一步前核对整条路径，并逐字节读取整份资料和迁移副本以比对摘要。保护范围包括未注册模块的记录、附件、设置、未分类文件及缓存。迁移前会拒绝无法隔离的链接（包括绝对链接、指向目录外的链接）和无法复制的文件。
 
 如果步骤会扩充资料或生成临时文件，用 `additionalBytes` 声明执行整条路径时所需的额外峰值空间，单位为字节，须为非负的安全整数，默认值为 `0`。核心将这项预算加上完整副本的占用量，剩余空间不足时会在第一步前报告失败。
 
 步骤只能改动传入的副本目录。安装完成后，核心将实际资料目录传给 `validate(directory)`。在这里用产品的目标格式读回正文和关联的附件，校验失败时抛出错误。两种回调都同步完成，返回 `undefined`。目标资料通过校验并成功打开后，单独迁移才清理保护点。
+
+### 读写迁移副本中的模型 {#migration-models}
+
+```ts
+type MigrationCollection<F extends ModelFields> =
+  Pick<Collection<F>, 'get' | 'count' | 'update' | 'remove'>
+
+type MigrationStep = (
+  directory: string,
+  use: <F extends ModelFields>(moduleId: string, model: Model<F>) => MigrationCollection<F>
+) => undefined
+```
+
+从 `@rain-noyau/extension-contract` 导入这两个类型。每个步骤的第二个参数 `use(moduleId, model)` 接收模块标识和该步开始时的模型声明，返回仅在这一步可用的[模型集合](./models.md)。同一步内访问同一模型请复用同一个声明。只处理文件时可以省略第二个参数。
+
+`get`、`count`、`update`、`remove` 同步操作迁移副本。已有的业务唯一键在迁移步骤中仍然有效。所有步骤和校验完成后，核心按目标模型声明启用新约束。残留重复记录会触发 `MigrationRecoveryError`，恢复到第一步前的资料版本。[按观看进度处理历史重复记录](../guide/migration.md#unique-keys)
 
 ## openProduct() {#open-product}
 

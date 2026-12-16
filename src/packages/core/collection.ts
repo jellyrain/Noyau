@@ -54,7 +54,7 @@ function paging(value: number) {
   return value;
 }
 
-export function createCollection(db: DatabaseSync, module: string, model: Model) {
+export function createCollection(db: DatabaseSync, module: string, model: Model, mode: 'runtime' | 'migration' = 'runtime') {
   const prefix = `${module}:${model.name}`;
   const main = `"${prefix}"`;
   const scalars = new Map<string, Scalar>();
@@ -91,7 +91,7 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
       return write();
     } catch (error) {
       if (error instanceof Error && 'errcode' in error && error.errcode === 2067) {
-        throw new InvalidDraft('业务唯一键冲突：' + model.name);
+        throw new InvalidDraft('业务唯一键冲突：' + prefix);
       }
       throw error;
     }
@@ -113,12 +113,16 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
     const name = indexPrefix + signature.toLowerCase();
     if (keys.has(name)) throw new Error('重复的业务唯一键：' + signature);
     keys.set(name, [...key]);
-    const fields = key.map(field => `"${column(field)}"`).join(', ');
-    withUniqueKeys(() => db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS "${name}" ON ${main} (${fields})`));
   }
-  for (const { name } of db.prepare('SELECT name FROM pragma_index_list(?)').all(prefix)) {
-    if (typeof name === 'string' && name.startsWith(indexPrefix) && !keys.has(name)) {
-      db.exec(`DROP INDEX "${name.replaceAll('"', '""')}"`);
+  if (mode === 'runtime') {
+    for (const [name, key] of keys) {
+      const fields = key.map(field => `"${column(field)}"`).join(', ');
+      withUniqueKeys(() => db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS "${name}" ON ${main} (${fields})`));
+    }
+    for (const { name } of db.prepare('SELECT name FROM pragma_index_list(?)').all(prefix)) {
+      if (typeof name === 'string' && name.startsWith(indexPrefix) && !keys.has(name)) {
+        db.exec(`DROP INDEX "${name.replaceAll('"', '""')}"`);
+      }
     }
   }
   for (const [field, { values, links }] of lists) {
@@ -340,6 +344,7 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
   }
 
   return {
+    keyFields,
     upsert(key: readonly string[], input: Record<string, unknown>) {
       const id = matchingId(declaredKey(key), input);
       if (!id) return { status: 'created' as const, record: this.create(input) };
@@ -355,7 +360,7 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
       for (const other of keys.values()) {
         if (other === selected || !other.some(field => Object.hasOwn(input, field))) continue;
         const owner = matchingId(other, { ...record, ...input });
-        if (owner && owner !== id) throw new InvalidDraft('业务唯一键冲突：' + model.name);
+        if (owner && owner !== id) throw new InvalidDraft('业务唯一键冲突：' + prefix);
       }
       return { status: 'skipped' as const, record };
     },
