@@ -309,3 +309,45 @@ test('等待回执时换群又切回，接管后保留发送结果待确认，�
   await next.close();
   assert.deepEqual(received.map(item => item.message), ['旧提醒', '新提醒']);
 });
+
+test('不支持去重的渠道在等待回执时切回原群，迟到的明确拒绝不能让旧消息重发', { timeout: 10000 }, async t => {
+  const { open, enable, call, waitFor, bot, received } = await fixture(t);
+  const sending = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  let declined = false;
+  const channel = {
+    ...bot,
+    send(input) {
+      if (!declined) {
+        sending.resolve();
+        declined = true;
+        return reply.promise;
+      }
+      received.push(input);
+      return { status: 'accepted', receipt: '42' };
+    },
+  };
+  const owner = await open({ channel });
+  await enable(group);
+  await call('credentials/set', { ref: 'bot-key', value: 'private-token' });
+  const [old] = await call('updates/save', { episode: 6, reminders: [reminder(group, '旧提醒')] });
+  owner.startBackground();
+  await sending.promise;
+  try {
+    await call('push/configure', { ...group, target: '群 B' });
+    await call('push/configure', group);
+  } finally {
+    reply.resolve({ status: 'failed', retryable: true, reason: '暂不可用，未受理' });
+  }
+  const next = await open({ channel });
+  const [record] = await call('push/list');
+  assert.equal(record.id, old.id);
+  assert.equal(record.result.status, 'skipped');
+  assert.equal(record.attempts, 1);
+  assert.match(record.result.reason, /变更/);
+  const [fresh] = await call('updates/save', { episode: 7, reminders: [reminder(group, '新提醒')] });
+  next.startBackground();
+  await waitFor(fresh.id, 'accepted');
+  await next.close();
+  assert.deepEqual(received, [{ target: '群 A', message: '新提醒' }]);
+});

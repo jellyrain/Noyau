@@ -7,7 +7,7 @@ export type ChannelStatus = Omit<ChannelSettings, 'target'> & {
   availability: ChannelAvailability;
 };
 
-export const Settings = defineModel('channel', { channel: '', target: '', credentialRef: '', enabled: false }, { unique: [['channel']] });
+export const Settings = defineModel('channel', { channel: '', target: '', credentialRef: '', enabled: false, targetVersion: 0 }, { unique: [['channel']] });
 
 export function encodeTarget(target: PushMessage['target']) {
   return JSON.stringify(target, (_, value) => {
@@ -104,7 +104,9 @@ export function channelManagement(registered: ReadonlyMap<string, PushChannel>, 
     const reason = selected.validateTarget?.(target as PushMessage['target'], hasText(credentialRef) ? credentialRef : undefined);
     if (reason) throw new InvalidDraft(reason);
     const encoded = encodeTarget(target as PushMessage['target']);
+    const [previous] = use(Settings).get({ channel });
     const { record } = use(Settings).upsert(['channel'], {
+      ...(previous && previous.target !== encoded && { targetVersion: previous.targetVersion + 1 }),
       channel, target: encoded, credentialRef: hasText(credentialRef) ? credentialRef : '',
     });
     onChange?.(use, record);
@@ -116,8 +118,9 @@ export function channelManagement(registered: ReadonlyMap<string, PushChannel>, 
     if (!hasText(channel) || typeof enabled !== 'boolean') throw new InvalidDraft('请指定渠道和启用状态');
     const [row] = use(Settings).get({ channel });
     if (!row) throw new InvalidDraft('请先配置渠道');
-    use(Settings).update({ channel }, { enabled });
-    onChange?.(use, { ...row, enabled });
+    const changes = { enabled, targetVersion: row.enabled && !enabled ? row.targetVersion + 1 : row.targetVersion };
+    use(Settings).update({ channel }, changes);
+    onChange?.(use, { ...row, ...changes });
     return { ...settings(row), enabled };
   }
 
