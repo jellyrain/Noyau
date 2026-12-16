@@ -4,6 +4,7 @@ const { copyFileSync, cpSync, existsSync, mkdtempSync, readFileSync, realpathSyn
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
+const { setTimeout: delay } = require('node:timers/promises');
 const { promisify } = require('node:util');
 const { load, packFixture, pkg } = require('./fixtures/desktop-update.cjs');
 const { packDesktop } = load('@rain-noyau/desktop/pack');
@@ -48,7 +49,15 @@ test('从发布包移动便携目录并打开副本，在新位置升级、回�
   const archive = pack(join(root, 'v1'), '1.0.0');
   execFileSync('tar', ['-xf', archive, '-C', root]);
   assert.equal((await start(first, '--save=原资料'))[0].title, '原资料');
-  renameSync(first, moved);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(first, moved);
+      break;
+    } catch (error) {
+      if (!windows || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code) || attempt === 20) throw error;
+      await delay(100);
+    }
+  }
   const pending = await start(moved, '--pick=稍后决定');
   assert.equal(pending[0].choice, '稍后决定');
   const original = await start(moved, '--pick=继续使用原资料');
