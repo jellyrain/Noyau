@@ -49,6 +49,9 @@ interface ProductModule {
   allowEmptyImport?: boolean
   attachmentFields?: Readonly<Record<string, readonly string[]>>
   verifyAttachment?(digest: string, content: string): void
+  previewCredentials?(entries: unknown): string[]
+  prepareCredentials?(entries: unknown, use: UseModel): Promise<CredentialRestore>
+  exportCredentials?(refs: string[], use: UseModel): Promise<CredentialEntry[]>
   previewRestore?(record: SnapshotRecord): RestoreEffect | undefined
   afterRestore?(use: UseModel): void | Promise<void>
   scheduleRestoredPlans?(use: UseModel): undefined
@@ -70,6 +73,9 @@ interface ProductModule {
 | `allowEmptyImport` | 仅供 `transfer` 模块保留[普通包导入空目录](../extensions/transfer/api.md#import)的原访问范围。未启用预览和凭据迁移时由扩展设为 `true`。整份替换仍检查 `transfer.import` 权限。 |
 | `attachmentFields` | 由 [Attachments](../extensions/attachments/api.md) 声明哪些模型字段引用附件。 |
 | `verifyAttachment` | 由 `attachments` 模块提供，校验原件的 SHA-256 摘要和 Base64 内容。成功返回 `undefined`，校验失败抛出错误。 |
+| `previewCredentials` | 由 `credentials` 模块校验解密后的条目 `entries`，返回凭据引用列表，不改动凭据库。 |
+| `prepareCredentials` | 接收同一格式的 `entries` 和凭据模块的集合入口 `use`，校验目标密钥并登记引用，异步返回待提交的加密条目及目标文件。 |
+| `exportCredentials` | 根据所选引用 `refs` 和本模块的 `use` 核对导出范围，异步返回对应的明文凭据条目，仅用于[加密迁移](./module-runtime.md#credential-transfer)。 |
 | `previewRestore` | 按本模块的[恢复规则](./module-runtime.md#after-restore)说明一条快照记录的影响，无需访问资料目录。 |
 | `afterRestore` | [备份恢复时整理本模块的记录](./module-runtime.md#after-restore)，例如跳过旧的提醒。 |
 | `scheduleRestoredPlans` | 仅供 `tasks` 模块在[整理结束后](./module-runtime.md#after-restore)同步排定下次执行时间。 |

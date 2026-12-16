@@ -256,3 +256,40 @@ test('预览只区分可迁移凭据和引用，取消、口令错误或本机�
   await send();
   assert.deepEqual(received, ['Bearer private-old', 'Bearer private-old', 'Bearer private-later', 'Bearer private-new']);
 });
+
+test('加密包含非法凭据引用或孤立代理项时，预览与直接导入都拒绝且不暴露内容', async t => {
+  const { open, root, file } = await setup(t);
+  const { createTransferModule } = require('../src/packages/transfer');
+  let entry;
+  const source = await serve({
+    page: join(__dirname, 'fixtures/management-page'),
+    managementAccess: { transfer: { exportCredentials: 'local' } },
+    modules: [
+      { id: 'credentials', operations: {}, async exportCredentials() { return [entry]; } },
+      createTransferModule({ product: 'notify', credentials: true, file, defaultTags: [], fields: {} }),
+    ],
+  }, join(root, 'source'), 0);
+  const preview = open('preview', { preview: 'local' }, undefined, undefined, true);
+  const direct = open('direct', { import: 'local' });
+  try {
+    for (entry of [
+      { ref: 'bot\u0000ref', value: 'secret' },
+      { ref: 'bot\uD800', value: 'secret' },
+      { ref: 'bot', value: 'secret\uDC00' },
+    ]) {
+      const response = await fetch(source.url + '/api/modules/transfer/exportCredentials', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(selection),
+      });
+      assert.equal(response.status, 200);
+      for (const [target, operation] of [[preview, 'preview'], [direct, 'import']]) {
+        await assert.rejects(target('transfer/' + operation, { passphrase }), error => {
+          assert.equal(error.status, 400);
+          assert.match(error.message, /凭据/);
+          assert.doesNotMatch(error.message, /secret/);
+          return true;
+        });
+        assert.deepEqual(await target('credentials/list'), []);
+      }
+    }
+  } finally { await source.close(); }
+});

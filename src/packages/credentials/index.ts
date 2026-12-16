@@ -35,6 +35,17 @@ function credentialValue(input: unknown) {
   return input.value;
 }
 
+function credentialEntries(input: unknown) {
+  if (!Array.isArray(input) || !input.length) throw new InvalidDraft('导出包中的凭据无效');
+  const entries = new Map<string, string>();
+  for (const item of input) {
+    const ref = reference(item);
+    if (entries.has(ref)) throw new InvalidDraft('导出包包含重复的凭据引用');
+    entries.set(ref, credentialValue(item));
+  }
+  return entries;
+}
+
 export function createCredentialsModule({ local, external, exportable }: CredentialsOptions): CredentialsModule {
   const permitted = new Set(exportable);
 
@@ -88,15 +99,12 @@ export function createCredentialsModule({ local, external, exportable }: Credent
         return { ref, value };
       });
     },
+    previewCredentials(input) {
+      return [...credentialEntries(input).keys()];
+    },
     async prepareCredentials(input, use) {
-      if (!Array.isArray(input) || !input.length) throw new InvalidDraft('导出包中的凭据无效');
-      const entries = new Map<string, string>();
-      for (const item of input) {
-        const ref = reference(item);
-        if (entries.has(ref)) throw new InvalidDraft('导出包包含重复的凭据引用');
-        entries.set(ref, credentialValue(item));
-        use(References).insertIgnore(['ref'], { ref });
-      }
+      const entries = credentialEntries(input);
+      for (const ref of entries.keys()) use(References).insertIgnore(['ref'], { ref });
       return withVault(local, vault => {
         vault.verifyKey();
         const sealed = Array.from(entries, ([ref, value]) => {

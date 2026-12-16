@@ -110,6 +110,7 @@ export interface ModelSnapshot {
   confirmReplacement?(token: string): { file: string; version: string };
   cancelReplacement?(token: string): void;
   withAttachments?(records: Iterable<SnapshotRecord>): Iterable<SnapshotRecord>;
+  previewCredentials?(entries: unknown): string[];
   restoreCredentials?(entries: unknown): Promise<void>;
   exportCredentials?(refs: string[]): Promise<CredentialEntry[]>;
   keyFields(model: string): readonly string[];
@@ -142,6 +143,7 @@ export interface ProductModule {
   allowEmptyImport?: boolean;
   attachmentFields?: Readonly<Record<string, readonly string[]>>;
   verifyAttachment?(digest: string, content: string): void;
+  previewCredentials?(entries: unknown): string[];
   prepareCredentials?(entries: unknown, use: UseModel): Promise<CredentialRestore>;
   exportCredentials?(refs: string[], use: UseModel): Promise<CredentialEntry[]>;
   registerPush?(input: Json, use: UseModel): Json;

@@ -14,6 +14,7 @@ export interface RegisteredModule {
   allowEmptyImport: boolean;
   attachmentFields?: ProductModule['attachmentFields'];
   verifyAttachment?: ProductModule['verifyAttachment'];
+  previewCredentials?: ProductModule['previewCredentials'];
   prepareCredentials?: ProductModule['prepareCredentials'];
   exportCredentials?: ProductModule['exportCredentials'];
   registerPush?: ProductModule['registerPush'];
@@ -67,6 +68,7 @@ export function registerModules({ modules, managementAccess = {} }: ProductEntry
       scheduleRestoredPlans: module.id === 'tasks' ? module.scheduleRestoredPlans : undefined,
       attachmentFields: module.id === 'attachments' ? module.attachmentFields : undefined,
       verifyAttachment: module.id === 'attachments' ? module.verifyAttachment : undefined,
+      previewCredentials: module.id === 'credentials' ? module.previewCredentials : undefined,
       prepareCredentials: module.id === 'credentials' ? module.prepareCredentials : undefined,
       exportCredentials: module.id === 'credentials' ? module.exportCredentials : undefined,
       registerPush: module.id === 'push' ? module.registerPush : undefined,

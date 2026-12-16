@@ -143,6 +143,9 @@ interface ModelSnapshot {
   cancelReplacement?(token: string): void
   confirmReplacement?(token: string): { file: string, version: string }
   withAttachments?(records: Iterable<SnapshotRecord>): Iterable<SnapshotRecord>
+  previewCredentials?(entries: unknown): string[]
+  restoreCredentials?(entries: unknown): Promise<void>
+  exportCredentials?(refs: string[]): Promise<CredentialEntry[]>
   keyFields(model: string): readonly string[]
   read(model: string): Iterable<SnapshotRecord>
   restoreIntoEmpty(): (record: SnapshotRecord) => void
@@ -163,6 +166,43 @@ interface ModelSnapshot {
 当前操作成功时，核心发布整份新资料，同时移除旧资料目录中的其他内容。任一记录无效而导致操作抛错时，核心丢弃暂存资料。运行端在完成切换前强制退出时，下次打开目录会先恢复，再受理操作。
 
 接入手动导出时，`createTransferModule()` 会从产品提供的字段规则生成这份模型声明。[Transfer 方法与模块操作](../extensions/transfer/api.md)
+
+### 加密迁移凭据 {#credential-transfer}
+
+在产品入口注册 [Credentials](../extensions/credentials/api.md) 并为 [Transfer](../extensions/transfer/api.md#export-credentials) 开启 `credentials: true`。以下接口用于扩展在宿主中协作。页面调用 `transfer.exportCredentials` 后只能收到导出的对象数量。
+
+```ts
+interface CredentialEntry {
+  ref: string
+  value: string
+}
+
+interface CredentialRestore {
+  file: string
+  entries: {
+    ref: string
+    nonce: Uint8Array
+    ciphertext: Uint8Array
+    tag: Uint8Array
+  }[]
+}
+
+interface ProductModule {
+  previewCredentials?(entries: unknown): string[]
+  prepareCredentials?(entries: unknown, use: UseModel): Promise<CredentialRestore>
+  exportCredentials?(refs: string[], use: UseModel): Promise<CredentialEntry[]>
+}
+```
+
+核心将下列快照方法分别提供给对应的 Transfer 管理操作，操作结束后失效。只有 `credentials` 模块可以提供对应的实现，`use` 只允许访问凭据模块的模型。
+
+| 操作 | 快照方法与模块实现 |
+| --- | --- |
+| `exportCredentials` | `snapshot.exportCredentials(refs)` 调用模块的 `exportCredentials(refs, use)`。`refs` 是用户选中的引用数组。两者都异步返回 `CredentialEntry[]`，每项含引用和明文值，只能交给加密写包流程。未登记、不可导出或本机不可用时拒绝导出。 |
+| `preview` | `snapshot.previewCredentials(entries)` 调用模块的 `previewCredentials(entries)`。两者都接收解密后的原始条目，校验后只返回引用数组，不写入资料或凭据库。 |
+| `import` | `snapshot.restoreCredentials(entries)` 在整份恢复时调用模块的 `prepareCredentials(entries, use)`。后者登记引用并用目标密钥重新加密，异步返回 `CredentialRestore`。`file` 是资料目录外的目标凭据库文件，`entries` 包含引用、随机数、密文和认证标签。核心暂存结果，快照方法完成时返回 `undefined`，凭据随整份资料一起生效。 |
+
+预览和导入都要求 `entries` 是非空的 `CredentialEntry` 数组。引用和值须为含非空白字符的有效 Unicode 文本。引用不能重复或含 U+0000。无效时抛出 `InvalidDraft`。不要把明文值、加密条目或本机路径写入页面响应、日志和错误提示。
 
 ## 备份恢复后整理记录 · afterRestore {#after-restore}
 

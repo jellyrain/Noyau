@@ -286,6 +286,11 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
       operation === module.operations.get(name);
     if (authorized('preview')) {
       preview = undefined;
+      const inspect = credentials?.previewCredentials;
+      if (inspect) snapshot.previewCredentials = entries => {
+        checkActive();
+        return inspect(entries);
+      };
       snapshot.previewRestore = record => {
         checkActive();
         if (module.snapshotModels.has(record.model)) return source(record.model).owner.previewRestore?.(record);

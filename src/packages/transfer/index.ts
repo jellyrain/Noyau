@@ -93,17 +93,6 @@ function identity(info: import('node:fs').BigIntStats) {
   return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':') + ':';
 }
 
-function credentialRefs(input: unknown) {
-  if (!Array.isArray(input) || !input.length) throw new InvalidDraft('导出包中的凭据无效');
-  const refs = new Set<string>();
-  for (const item of input) {
-    if (!object(item) || typeof item.ref !== 'string' || !item.ref.trim() || refs.has(item.ref) ||
-      typeof item.value !== 'string' || !item.value.trim()) throw new InvalidDraft('导出包中的凭据无效');
-    refs.add(item.ref);
-  }
-  return [...refs];
-}
-
 async function importFile(file: string, options: TransferOptions, snapshot: ModelSnapshot, replace: boolean,
   passphrase?: string, preview?: (record: SnapshotRecord) => void, expected?: string) {
   const handle = await open(file, 'r').catch(error => {
@@ -122,7 +111,7 @@ async function importFile(file: string, options: TransferOptions, snapshot: Mode
       if (first.done) throw new InvalidDraft('空的导出包');
       const header = parseLine(first.value);
       const withCredentials = header.format === 3;
-      if (withCredentials && (!options.credentials || (!preview && !snapshot.restoreCredentials) || !encrypted || !passphrase?.trim())) {
+      if (withCredentials && (!options.credentials || (preview ? !snapshot.previewCredentials : !snapshot.restoreCredentials) || !encrypted || !passphrase?.trim())) {
         throw new InvalidDraft('请通过启用凭据迁移的产品恢复加密包');
       }
       if ((!withCredentials && (Object.hasOwn(header, 'credentials') || (header.format !== 1 && header.format !== 2))) ||
@@ -147,7 +136,7 @@ async function importFile(file: string, options: TransferOptions, snapshot: Mode
             const latest = await stat(file, { bigint: true }).catch(() => undefined);
             if (!latest || identity(latest) !== stamp || (expected && expected !== version)) throw changedPackage();
           }
-          const included = preview && withCredentials ? credentialRefs(header.credentials) : [];
+          const included = preview && withCredentials ? snapshot.previewCredentials!(header.credentials) : [];
           if (!preview && withCredentials) await snapshot.restoreCredentials!(header.credentials);
           return { count, version, encrypted, included };
         }
