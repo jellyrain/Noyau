@@ -96,6 +96,43 @@ node src/examples/plans/index.cjs
 
 固定间隔按实际经过的时间计算。例如，从周一早上 6 点开始，每隔 `172800` 秒检查一次，在上海时区接下来会依次在周三、周五和周日早上 6 点检查。如果要在每次启动后重新计时，可以使用 [`every()`](./api.md#every)。
 
+### 停机后补最近一次或跳过 {#catch-up}
+
+在检查更新示例里建两条固定间隔计划，给它们设置相同的起点和 `60` 秒间隔。在「错过执行时间时」中，第一条选择「补最近一次」，第二条选择「跳过」。记下下次时间，在到点前关闭两端。
+
+等过了两个计划时刻，在下一次到点之前启动独立 Server。即使没有打开页面，第一条也会补一次最近的检查，第二条直接排到下一次。打开页面，检查记录中应只多出一条。两条计划的下次时间都沿用原来的起点。再次重启不会重复补跑。
+
+每日和每周计划也可这样设置。比如在上海时间每天 9 点检查，停机三天后在上午 11 点由使用 UTC 的独立 Server 接管。默认只补当天上午 9 点的检查，下一次仍在上海时间次日上午 9 点。设备从休眠中唤醒也遵循相同规则。可以通过 [`lastScheduledAt` 和 `lastRunId`](./api.md#plans) 核对补的是哪一次。
+
+### 从备份恢复计划和历史 {#restore}
+
+如果用户要把检查记录一起带走，请在检查更新示例的产品入口注册 [Transfer](../transfer/index.md)，用 `taskHistoryFields()` 标记计划和任务，再单独标记业务模块中的检查记录。以下代码放在 `createPlansProduct()` 返回产品入口之前，把 `transfer` 加入返回值的 `modules` 数组。
+
+```js
+const { taskHistoryFields } = require('../../packages/tasks')
+const { createTransferModule } = require('../../packages/transfer')
+const tags = ['检查历史']
+const transfer = createTransferModule({
+  product: 'plans',
+  file: join(__dirname, '../../../dist/plans-backup.jsonl'),
+  defaultTags: tags,
+  fields: {
+    ...taskHistoryFields(tags),
+    'checks:check': { runId: tags, checkedAt: tags, result: tags },
+  },
+})
+```
+
+先调用 `transfer.export`。接管原资料目录时，等待中的任务会继续，已开始的任务按产品的重试声明处理。换到空资料目录调用 `transfer.import`，用 `tasks.list` 核对旧标识。等待中的任务显示为 `skipped`，运行中的任务显示为 `unconfirmed`。历史检查结果仍能读到。已启用的计划从恢复后的下一个时刻开始，暂停的计划保持暂停。
+
+也可以直接在构建后的仓库根目录运行以下对照用例。它使用临时资料目录，在同一条时间线上分别验证原目录接管和整份恢复。
+
+```sh
+node --test tests/plan-restore.test.cjs
+```
+
+输出中的 `original` 应有四条已完成任务，包括接管后完成的工作和一次补跑。`restored` 应只有备份中的三条历史，分别为 `completed`、`skipped` 和 `unconfirmed`。恢复后再次重启仍没有新检查，到了次日上海时间 9 点才会出现一个新任务标识。
+
 ### 在自己的产品中接入
 
 在共享产品入口调用 `createTasksModule()`，声明一次「检查更新」。这个任务只用执行计划和手动运行，无需提供 `trigger`。产品按操作名向本机入口开放计划管理和手动运行，保存检查结果的 `checks.save` 仅供后台调用。

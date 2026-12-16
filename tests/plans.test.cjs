@@ -48,7 +48,7 @@ test('本机为同一任务创建多条每日计划，按所选时区核对下�
   const first = await call('createPlan', daily);
   const second = await call('createPlan', { ...daily, timeZone: 'UTC' });
   assert.ok(first.id && second.id && first.id !== second.id);
-  assert.deepEqual(first, { ...daily, id: first.id, enabled: true, nextAt: Date.parse('2026-06-01T01:00Z'), lastRunId: null });
+  assert.deepEqual(first, { ...daily, id: first.id, enabled: true, nextAt: Date.parse('2026-06-01T01:00Z'), catchUp: 'latest', lastRunId: null, lastScheduledAt: null });
   assert.equal(second.nextAt, Date.parse('2026-06-01T09:00Z'));
   await call('createPlan', daily, 403, 'guest');
   await call('createPlan', { ...daily, timeZone: 'No/Zone' }, 400);
@@ -116,7 +116,7 @@ test('就绪后不用打开网页，修改计划会重排定时触发，到点�
   clock.set('2026-06-01T01:00Z');
   const [record] = await completed(call, 1, t.signal);
   assert.deepEqual(await call('listPlans'), [{ ...daily, id, enabled: true,
-    nextAt: Date.parse('2026-06-02T01:00Z'), lastRunId: record.id }]);
+    catchUp: 'latest', nextAt: Date.parse('2026-06-02T01:00Z'), lastScheduledAt: Date.parse('2026-06-01T01:00Z'), lastRunId: record.id }]);
   await call('pausePlan', { id });
   clock.set('2026-06-03T01:30Z');
   await call('enablePlan', { id });
@@ -147,7 +147,7 @@ test('桌面设置上海每天九点，Server 用 UTC 时钟接管后不开网�
     assert.equal(record.name, daily.name);
   } finally { await server.close(); }
   const next = await desktop(directory, '2026-06-01T09:30+08:00');
-  assert.deepEqual(next.plans, [{ ...first, nextAt: Date.parse('2026-06-02T01:00Z'), lastRunId: id }]);
+  assert.deepEqual(next.plans, [{ ...first, nextAt: Date.parse('2026-06-02T01:00Z'), lastScheduledAt: first.nextAt, lastRunId: id }]);
   assert.deepEqual(next.tasks, [{ id, name: daily.name, status: 'completed' }]);
   assert.deepEqual(next.checks.map(row => [row.runId, row.checkedAt]), [[id, Date.parse('2026-06-01T01:00Z')]]);
   t.diagnostic('双端接管 ' + JSON.stringify(next));
@@ -202,7 +202,7 @@ test('默认系统时钟在约定时刻自动受理，未就绪不调度', { tim
   await new Promise(resolve => setImmediate(resolve));
   const [run] = await call('list');
   assert.equal(run?.status, 'completed');
-  assert.deepEqual(await call('listPlans'), [{ ...plan, lastRunId: run.id, nextAt: Date.parse('2026-06-02T01:00Z') }]);
+  assert.deepEqual(await call('listPlans'), [{ ...plan, lastRunId: run.id, lastScheduledAt: plan.nextAt, nextAt: Date.parse('2026-06-02T01:00Z') }]);
 });
 
 const weekly = { ...daily, kind: 'weekly', weekdays: [1, 3], time: '06:00' };
@@ -215,7 +215,7 @@ test('本机为同一任务选择每周多天，按上海日期跨周排期，�
     await call('createPlan', { ...weekly, weekdays }, 400);
   }
   const plan = await call('createPlan', weekly);
-  assert.deepEqual(plan, { ...weekly, id: plan.id, enabled: true, nextAt: Date.parse('2026-05-31T22:00Z'), lastRunId: null });
+  assert.deepEqual(plan, { ...weekly, id: plan.id, enabled: true, nextAt: Date.parse('2026-05-31T22:00Z'), catchUp: 'latest', lastRunId: null, lastScheduledAt: null });
   const id = plan.id;
   await call('pausePlan', { id });
   const revised = await call('updatePlan', { ...weekly, id, time: '07:00', weekdays: [7] });
@@ -283,14 +283,14 @@ test('固定间隔以指定起点为首次触发，手动运行和重新启用�
   }
   session.startBackground();
   const { id } = await call('createPlan', schedule);
-  const plan = { ...schedule, id, enabled: true, nextAt: startAt, lastRunId: null };
+  const plan = { ...schedule, id, enabled: true, nextAt: startAt, catchUp: 'latest', lastRunId: null, lastScheduledAt: null };
   assert.deepEqual(await call('listPlans'), [plan]);
   clock.set('2026-06-01T00:03Z');
   const [first] = await completed(call, 1, t.signal);
   clock.set('2026-06-01T00:09Z');
   const manual = await call('run', { name: daily.name });
   assert.notEqual(manual, first.id);
-  assert.deepEqual(await call('listPlans'), [{ ...plan, lastRunId: first.id, nextAt: Date.parse('2026-06-01T00:13Z') }]);
+  assert.deepEqual(await call('listPlans'), [{ ...plan, lastRunId: first.id, lastScheduledAt: plan.nextAt, nextAt: Date.parse('2026-06-01T00:13Z') }]);
   await call('pausePlan', { id });
   clock.set('2026-06-01T00:33Z');
   assert.equal((await call('enablePlan', { id })).nextAt, Date.parse('2026-06-01T00:43Z'));
@@ -315,6 +315,9 @@ test('本机页面能选择每周日期，并将同一计划改成有 UTC 起点
       const rows = page.getByRole('listitem');
       const kind = page.getByLabel('计划类型');
       await page.goto(server.url);
+      const catchUp = page.getByLabel('错过执行时间时');
+      assert.equal(await catchUp.inputValue(), 'latest');
+      await catchUp.selectOption('skip');
       await kind.selectOption('weekly');
       await page.getByLabel('周一', { exact: true }).check();
       await page.getByLabel('周三', { exact: true }).check();
@@ -324,18 +327,23 @@ test('本机页面能选择每周日期，并将同一计划改成有 UTC 起点
       await rows.getByText(/下次执行.*2026.*6.*1.*06:00/).waitFor();
       const [plan] = await request(['tasks', 'listPlans'], server.url);
       assert.deepEqual(plan.weekdays, [1, 3]);
+      assert.equal(plan.catchUp, 'skip');
+      await rows.getByText('错过时跳过').waitFor();
       await rows.getByText('修改').click();
       assert.equal(await page.getByLabel('周三', { exact: true }).isChecked(), true);
+      assert.equal(await catchUp.inputValue(), 'skip');
+      await catchUp.selectOption('latest');
       await kind.selectOption('interval');
       await page.getByLabel('起点（UTC）').fill('2026-05-31T21:30');
       await page.getByLabel('间隔（秒）').fill('600');
       await page.getByText('保存修改').click();
       await rows.getByText(/每 600 秒/).waitFor();
+      await rows.getByText('错过时补最近一次').waitFor();
       await rows.getByText(/下次执行.*22:00.*UTC/).waitFor();
       const [updated] = await request(['tasks', 'listPlans'], server.url);
       assert.deepEqual(updated, { id: plan.id, name: plan.name, kind: 'interval', enabled: true,
         startAt: Date.parse('2026-05-31T21:30Z'), intervalMs: 600_000,
-        nextAt: Date.parse('2026-05-31T22:00Z'), lastRunId: null });
+        nextAt: Date.parse('2026-05-31T22:00Z'), catchUp: 'latest', lastRunId: null, lastScheduledAt: null });
       await rows.getByText('修改').click();
       assert.equal(await page.getByLabel('起点（UTC）').inputValue(), '2026-05-31T21:30');
       await page.getByText('取消').click();
@@ -369,8 +377,70 @@ test('桌面与 UTC 时钟的 Server 双向接管，上海每周计划和固定�
   assert.deepEqual(next.plans.map(plan => plan.lastRunId).sort(), next.checks.slice(0, 2).map(check => check.runId).sort());
   const [fixed, calendar] = next.plans;
   assert.deepEqual(fixed, { ...interval, id: first.plans.find(plan => plan.kind === 'interval').id,
-    enabled: true, lastRunId: fixed.lastRunId, nextAt: Date.parse('2026-06-04T22:00Z') });
+    enabled: true, catchUp: 'latest', lastScheduledAt: wednesday, lastRunId: fixed.lastRunId, nextAt: Date.parse('2026-06-04T22:00Z') });
   assert.deepEqual(calendar, { ...weekly, id: first.plans.find(plan => plan.kind === 'weekly').id,
-    enabled: true, lastRunId: calendar.lastRunId, nextAt: Date.parse('2026-06-07T22:00Z') });
+    enabled: true, catchUp: 'latest', lastScheduledAt: wednesday, lastRunId: calendar.lastRunId, nextAt: Date.parse('2026-06-07T22:00Z') });
   t.diagnostic('每周和固定间隔双端接管 ' + JSON.stringify(next));
+});
+
+test('上海每天九点停机三天，UTC 的 Server 接管只补当天一次，重启保留任务标识', { timeout: 60000 }, async t => {
+  const { directory } = directoryFor(t);
+  const initial = await desktop(directory, '2026-06-01T11:00+08:00', [daily, { ...daily, catchUp: 'skip' }]);
+  const clock = planClock('2026-06-04T03:00Z');
+  const product = createPlansProduct(clock);
+  let server = await serve(product, directory, 0);
+  const call = operation => request(['tasks', operation], server.url);
+  try {
+    const [record] = await completed(call, 1, t.signal);
+    const plans = await call('listPlans');
+    const latest = plans.find(plan => plan.catchUp === 'latest');
+    const skipped = plans.find(plan => plan.catchUp === 'skip');
+    assert.equal(latest.lastScheduledAt, Date.parse('2026-06-04T01:00Z'));
+    assert.equal(latest.lastRunId, record.id);
+    assert.equal(skipped.lastRunId, null);
+    assert.equal(skipped.lastScheduledAt, null);
+    const tomorrow = Date.parse('2026-06-05T01:00Z');
+    assert.deepEqual(plans.map(plan => plan.nextAt), [tomorrow, tomorrow]);
+    assert.deepEqual(plans.map(plan => plan.id).sort(), initial.plans.map(plan => plan.id).sort());
+    await server.close();
+    server = await serve(product, directory, 0);
+    assert.deepEqual(await call('list'), [record]);
+    assert.deepEqual(await call('listPlans'), plans);
+    const checks = await request(['checks'], server.url);
+    assert.deepEqual(checks.map(row => [row.runId, row.checkedAt]), [[record.id, clock.now()]]);
+    t.diagnostic('停机三天后接管 ' + JSON.stringify({ plans, checks }));
+    clock.set('2026-06-05T01:00Z');
+    assert.equal((await completed(call, 3, t.signal)).length, 3);
+  } finally { await server.close(); }
+});
+
+test('唤醒后每周与固定间隔各按自己的补跑方式推进，按时触发允许定时器略有延迟', { timeout: 5000 }, async t => {
+  const clock = planClock('2026-05-31T21:30Z');
+  const { session, call } = open(t, clock);
+  session.startBackground();
+  const interval = { name: daily.name, kind: 'interval', startAt: Date.parse('2026-05-31T21:45Z'), intervalMs: 3_600_000 };
+  await call('createPlan', { ...interval, catchUp: 'all' }, 400);
+  const weeklyLatest = await call('createPlan', weekly);
+  const hourlyLatest = await call('createPlan', interval);
+  const weeklySkip = await call('createPlan', { ...weekly, catchUp: 'skip' });
+  const hourlySkip = await call('createPlan', interval);
+  await call('updatePlan', { ...interval, id: hourlySkip.id, catchUp: null }, 400);
+  await call('updatePlan', { ...interval, id: hourlySkip.id, catchUp: 'skip' });
+  assert.equal((await call('updatePlan', { ...weekly, id: weeklySkip.id })).catchUp, 'skip');
+
+  clock.set('2026-06-11T02:17Z');
+  const runs = await completed(call, 2, t.signal);
+  assert.equal(runs.length, 2);
+  const plans = await call('listPlans');
+  const find = plan => plans.find(row => row.id === plan.id);
+  assert.deepEqual([find(weeklyLatest).lastRunId, find(hourlyLatest).lastRunId].sort(), runs.map(run => run.id).sort());
+  assert.equal(find(weeklyLatest).lastScheduledAt, Date.parse('2026-06-09T22:00Z'));
+  assert.equal(find(hourlyLatest).lastScheduledAt, Date.parse('2026-06-11T01:45Z'));
+  assert.deepEqual(find(weeklySkip), { ...weeklySkip, nextAt: Date.parse('2026-06-14T22:00Z') });
+  assert.deepEqual(find(hourlySkip), { ...hourlySkip, catchUp: 'skip', nextAt: Date.parse('2026-06-11T02:45Z') });
+  clock.set('2026-06-11T02:45:00.005Z');
+  await completed(call, 3, t.signal);
+  const next = (await call('listPlans')).find(plan => plan.id === hourlySkip.id);
+  assert.equal(next.lastScheduledAt, Date.parse('2026-06-11T02:45Z'));
+  assert.equal(next.nextAt, Date.parse('2026-06-11T03:45Z'));
 });

@@ -46,13 +46,16 @@ interface TaskContext {
 type Daily = { kind: 'daily', time: string, timeZone: string }
 type Weekly = { kind: 'weekly', time: string, timeZone: string, weekdays: number[] }
 type Interval = { kind: 'interval', startAt: number, intervalMs: number }
-type Schedule = Daily | Weekly | Interval
+type CatchUp = 'latest' | 'skip'
+type Schedule = (Daily | Weekly | Interval) & { catchUp?: CatchUp }
 type Plan = Schedule & {
   id: string
   name: string
   enabled: boolean
+  catchUp: CatchUp
   nextAt: number | null
   lastRunId: string | null
+  lastScheduledAt: number | null
 }
 ```
 
@@ -60,8 +63,10 @@ type Plan = Schedule & {
 - `weekdays` 指定每周的执行日期。使用从 `1`（周一）到 `7`（周日）的整数，至少选择一天，不能重复。
 - `startAt` 是固定间隔的起点，使用 Unix 毫秒时间戳。`intervalMs` 是正整数毫秒数，须为安全整数。起点、起点加一次间隔和下次执行时间都须在 JavaScript `Date` 的有效范围内。起点在未来时，首次触发就是起点。起点已到或已过时，按起点加整数倍间隔安排下一次。
 - `id` 标识这条计划，`name` 是已注册的任务名称。同名任务可以有多条计划。
+- `catchUp` 决定如何处理启动、接管或唤醒时已过期且尚未受理的触发。`latest` 补最近一次，`skip` 全部跳过。新建时省略取 `latest`，修改时省略保留原值。
 - `nextAt` 是下一次触发的 Unix 毫秒时间戳。暂停后为 `null`。
 - `lastRunId` 是这条计划最近一次已受理的任务标识，从未触发时为 `null`。用它查询 [tasks.list](#tasks-list) 核对执行结果。
+- `lastScheduledAt` 是 `lastRunId` 对应的计划时间，使用 Unix 毫秒时间戳，从未触发时为 `null`。例如，停机三天后在上海时间 11 点补跑当天 9 点的检查，此字段对应当天的 9 点。跳过和手动运行都不改动这两个字段。
 
 | 操作 | 输入 | 成功时返回的 `data` |
 | --- | --- | --- |
@@ -85,6 +90,20 @@ console.log(plan.id, plan.nextAt, runId)
 
 调用 `updatePlan` 时，传入新类型需要的全部排期字段。新建、修改和重新启用都从未来的时刻开始。对已启用的计划再次调用 `enablePlan` 会保留原定时刻。手动运行单独受理，不推进任何计划。修改、暂停或删除计划后，已经受理的工作继续使用原任务标识。
 
+恰好到点时，两种补跑方式都会触发这一次。已安排定时器的运行端若晚到不足一秒，且还没有跨到下一次计划时间，仍按时受理。重启接管没有这段容差。受理和推进计划一起保存，再次启动不重复受理。
+
+## taskHistoryFields() {#task-history-fields}
+
+```ts
+function taskHistoryFields(
+  tags: readonly string[],
+): Record<'tasks:plan' | 'tasks:run', Record<string, readonly string[]>>
+```
+
+从 `@rain-noyau/tasks` 导入。传入一组导出标记，返回可展开到 [Transfer 的 `fields`](../transfer/api.md#create-transfer-module) 中的字段声明。命中任一标记时，一并导出计划设置、最近已受理的任务标识和计划时间，以及任务历史。检查结果等业务数据由产品另外标记。
+
+导入空目录和整份替换都按恢复时刻重新计算 `nextAt`，只保留严格晚于恢复时刻的安排。暂停的计划仍暂停。导入的 `pending` 变为 `skipped`，`running` 变为 `unconfirmed`，其他历史状态保留。即使声明了 `safeToRetry`，也不会自动执行导入的旧任务。[对照原目录接管和备份恢复](./index.md#restore)
+
 ## every() {#every}
 
 ```ts
@@ -107,11 +126,12 @@ callOperation('tasks', 'list', null)
 | `pending` | 触发已保存，等待运行。接管端登记同名任务后用原标识执行。 |
 | `running` | 已领取此次触发，尚未写入完成记录。 |
 | `completed` | 产品函数成功结束，框架已保存完成记录。 |
+| `skipped` | 从备份恢复的等待任务已跳过，保留原标识供核对。 |
 | `unconfirmed` | 任务结果待确认。产品可按标识核对已经保存的业务资料。 |
 
 任务在宿主正常运行期间抛错时，框架将该标识记为 `unconfirmed`。如果宿主已发出退出信号，任务抛错（例如调用 `signal.throwIfAborted()`）会保留 `running`，留给接管端处理。
 
-接管端启动调度时，`pending` 进入执行队列。对于遗留的 `running`，只有同名任务声明了 `safeToRetry: true` 才会用原标识重新执行，其余记录转为 `unconfirmed`。接管时跳过 `completed` 和已经标为 `unconfirmed` 的记录。
+接管端启动调度时，`pending` 进入执行队列。对于遗留的 `running`，只有同名任务声明了 `safeToRetry: true` 才会用原标识重新执行，其余记录转为 `unconfirmed`。接管时跳过 `completed`、`skipped` 和 `unconfirmed` 的记录。
 
 ## 在任务中确认保存结果
 
