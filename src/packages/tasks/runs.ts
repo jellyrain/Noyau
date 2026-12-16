@@ -1,4 +1,5 @@
-import { defineModel, type Saved, type UseModel } from '@rain-noyau/extension-contract';
+import { defineModel, InvalidDraft, json, nullable, type Json, type UseModel } from '@rain-noyau/extension-contract';
+import type { TaskDefinition } from './index';
 
 export enum RunStatus {
   Pending = 'pending',
@@ -9,8 +10,58 @@ export enum RunStatus {
 }
 
 export const Runs = defineModel('run', { name: '', status: RunStatus.Pending });
-export type TaskRun = Saved<typeof Runs.defaults>;
+export const Requests = defineModel('request', {
+  runId: '', group: '', input: nullable(json({})), position: 0, started: false,
+}, { unique: [['runId']] });
 
-export function acceptRun(use: UseModel, name: string) {
-  return use(Runs).create({ name, status: RunStatus.Pending }).$ref;
+function pendingRuns(use: UseModel) {
+  const requests = use(Requests);
+  return use(Runs).get({ status: RunStatus.Pending })
+    .map(run => ({ ...run, request: requests.get({ runId: run.$ref })[0] }))
+    .sort((a, b) => (a.request?.position ?? 0) - (b.request?.position ?? 0));
+}
+
+export function claimRuns(use: UseModel, definitions: ReadonlyMap<string, TaskDefinition>) {
+  const runs = use(Runs);
+  const requests = use(Requests);
+  const busy = new Set(runs.get({ status: RunStatus.Running })
+    .map(run => requests.get({ runId: run.$ref })[0]?.group ?? ''));
+  const claimed = [];
+  for (const record of pendingRuns(use)) {
+    const task = definitions.get(record.name);
+    const group = record.request?.group ?? '';
+    if (!task || busy.has(group)) continue;
+    busy.add(group);
+    if (record.request) requests.update({ runId: record.$ref }, { started: true });
+    runs.update({ $ref: record.$ref }, { status: RunStatus.Running });
+    claimed.push({ task, id: record.$ref, input: record.request?.input ?? null });
+  }
+  return claimed;
+}
+
+export function taskGroup(task: TaskDefinition, input: Json) {
+  if (task.group === undefined) return '';
+  const group = typeof task.group === 'function' ? task.group(input) : task.group;
+  if (typeof group !== 'string' || !group.trim()) throw new InvalidDraft('任务分组须为非空字符串');
+  return group;
+}
+
+export function acceptRun(use: UseModel, task: TaskDefinition, input: Json = null) {
+  const { name, merge } = task;
+  const group = taskGroup(task, input);
+  const requests = use(Requests);
+  if (merge) {
+    for (const record of pendingRuns(use)) {
+      if (record.name !== name || record.request?.group !== group || record.request.started) continue;
+      const merged = merge(record.request.input, input);
+      if (merged === undefined) continue;
+      if (taskGroup(task, merged) !== group) throw new InvalidDraft('合并不能改变任务分组');
+      requests.update({ runId: record.$ref }, { input: merged });
+      return record.$ref;
+    }
+  }
+  const [last] = requests.get({}, { orderBy: { position: 'desc' }, limit: 1 });
+  const runId = use(Runs).create({ name, status: RunStatus.Pending }).$ref;
+  requests.create({ runId, group, input, position: (last?.position ?? 0) + 1 });
+  return runId;
 }
