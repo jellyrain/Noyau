@@ -3,12 +3,20 @@
 ## createTasksModule()
 
 ```ts
-function createTasksModule(tasks: readonly TaskDefinition[]): ProductModule
+function createTasksModule(
+  tasks: readonly TaskDefinition[],
+  options?: { clock?: TaskClock },
+): ProductModule
+
+interface TaskClock {
+  now(): number
+  schedule(at: number, wake: () => void): () => void
+}
 
 interface TaskDefinition {
   name: string
   safeToRetry?: boolean
-  trigger: TaskTrigger
+  trigger?: TaskTrigger
   run(context: TaskContext): void | Promise<void>
 }
 
@@ -23,10 +31,54 @@ interface TaskContext {
 
 从 `@rain-noyau/tasks` 导入。返回模块标识为 `tasks` 的产品模块，将它加入 `ProductEntry.modules` 即可注册。每个任务使用唯一、非空的 `name`，两端须使用相同的名称才能交接待执行记录。
 
-- `trigger` 在持有目录的宿主就绪后调用一次，用于同步订阅触发条件。条件满足时调用 `submit()`，返回的 Promise 在待执行记录提交后兑现，值为此次触发的任务标识。自定义触发器应在 `signal` 中止时取消订阅。退出后提交新触发会被拒绝。
+- 只使用执行计划或手动运行时，可以省略 `trigger`。提供 `trigger` 时，宿主在持有目录且就绪后调用一次，用于同步订阅触发条件。条件满足时调用 `submit()`，返回的 Promise 在待执行记录提交后兑现，值为此次触发的任务标识。自定义触发器应在 `signal` 中止时取消订阅。退出后提交新触发会被拒绝。
 - `run` 接收已持久保存的 `id`。用 `call()` 调用产品入口已注册的模块操作，默认输入为 `null`，返回操作结果。任务应等待它发起的业务操作完成。函数正常返回后，框架提交该标识的完成记录。
 - `safeToRetry` 默认为 `false`。设为 `true` 表示产品能用原标识重复调用 `run`，且业务结果正确。产品可把标识和副作用一起保存，也可以按标识保存进度，重试时从下一项继续。
 - 收到退出信号时，长任务应收尾并结束访问。业务尚未完成时可以调用 `signal.throwIfAborted()` 报告中断。在途写入可以提交，退出后发起的新业务调用会被拒绝。目录在任务收尾、在途操作完成且资料文件关闭后释放。
+
+默认使用系统时钟。测试执行计划时可传入 `options.clock`。`now()` 返回自 Unix 纪元起的毫秒数。`schedule(at, wake)` 在绝对时刻 `at` 到达时唤醒调度器一次，返回取消本次唤醒的函数。如果安排时已经到点，应尽快调用 `wake()`。时钟前进跨过到期时刻时，也应唤醒调度器。此选项只控制执行计划，`every()` 继续使用运行端的定时器。
+
+## 每日执行计划 {#plans}
+
+从 `@rain-noyau/extension-contract/client` 导入 `callOperation`。下面各操作都属于管理操作，默认仅供后台调用。要在页面上使用，请在产品入口的 `managementAccess.tasks` 中[逐项授权](./index.md#daily)。
+
+```ts
+type Daily = { kind: 'daily', time: string, timeZone: string }
+type Plan = Daily & {
+  id: string
+  name: string
+  enabled: boolean
+  nextAt: number | null
+  lastRunId: string | null
+}
+```
+
+- `time` 使用 24 小时制的 `HH:mm`，`timeZone` 是所选时区，例如 `Asia/Shanghai`。两端按此时区计算。
+- `id` 标识这条计划，`name` 是已注册的任务名称。同名任务可以有多条计划。
+- `nextAt` 是下一次触发的 Unix 毫秒时间戳。暂停后为 `null`。
+- `lastRunId` 是这条计划最近一次已受理的任务标识，从未触发时为 `null`。用它查询 [tasks.list](#tasks-list) 核对执行结果。
+
+| 操作 | 输入 | 成功时返回的 `data` |
+| --- | --- | --- |
+| `tasks.listPlans` | `null` | 全部计划 `Plan[]` |
+| `tasks.createPlan` | `Daily & { name: string, enabled?: boolean }` | 新建的 `Plan`，默认启用 |
+| `tasks.updatePlan` | `Daily & { id: string }` | 修改后的 `Plan`，保留原任务和启用状态 |
+| `tasks.pausePlan` | `{ id: string }` | 已暂停的 `Plan` |
+| `tasks.enablePlan` | `{ id: string }` | 已启用的 `Plan` |
+| `tasks.deletePlan` | `{ id: string }` | `true` |
+| `tasks.run` | `{ name: string }` | 受理后返回任务标识 `string` |
+
+```js
+import { callOperation } from '@rain-noyau/extension-contract/client'
+
+const { data: plan } = await callOperation('tasks', 'createPlan', {
+  name: '检查更新', kind: 'daily', time: '09:00', timeZone: 'Asia/Shanghai',
+})
+const { data: runId } = await callOperation('tasks', 'run', { name: plan.name })
+console.log(plan.id, plan.nextAt, runId)
+```
+
+新建、修改和重新启用都从未来的时刻开始。对已启用的计划再次调用 `enablePlan` 会保留原定时刻。手动运行单独受理，不推进任何计划。修改、暂停或删除计划后，已经受理的工作继续使用原任务标识。
 
 ## every()
 
