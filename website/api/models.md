@@ -10,15 +10,25 @@ type ModelFields = Readonly<Record<string, string | number | boolean | readonly 
 interface Model<F extends ModelFields = ModelFields> {
   readonly name: string
   readonly defaults: F
+  readonly unique?: readonly (readonly string[])[]
 }
 
-function defineModel<F extends ModelFields>(name: string, defaults: F): Model<F>
+type KeyField<F extends ModelFields> = {
+  [K in keyof F]: F[K] extends string | number | boolean ? K : never
+}[keyof F] & string
+
+function defineModel<F extends ModelFields>(
+  name: string,
+  defaults: F,
+  options?: { unique?: readonly (readonly KeyField<F>[])[] },
+): Model<F>
 ```
 
 | 参数 | 说明 |
 | --- | --- |
 | `name` | 模块内的模型名称，以字母开头，后续可用字母、数字和下划线。同一模块内的名称不能重复，比较时忽略大小写。 |
 | `defaults` | 字段名称及默认值。支持字符串、有限数值、布尔值和字符串数组。字段名称遵循与模型名称相同的命名规则。 |
+| `options.unique` | 可选。每个内层数组声明一组业务唯一键。组合中所有字段的值都相同时发生冲突。省略或传入 `[]` 时不约束业务字段。 |
 
 返回模型声明。将它加入模块的 `models` 后，操作才能通过 `use(model)` 访问其记录。名称和字段在产品启动、注册模型时检查。
 
@@ -28,17 +38,30 @@ const { defineModel } = require('@rain-noyau/extension-contract')
 const Note = defineModel('note', { title: '', archived: false, tags: [] })
 ```
 
-同名模型可以分别注册到不同模块，各模块的记录相互独立。
+同名模型可以分别注册到不同模块，各模块的记录和唯一约束相互独立。
+
+```js
+const Season = defineModel('season', { work: '', season: 0, slug: '' }, {
+  unique: [['work', 'season'], ['slug']],
+})
+```
+
+这里的 `work` 与 `season` 共同标识一季，`slug` 单独唯一。每组至少包含一个字段，只能使用模型中已声明的不可空字符串、有限数值或布尔字段。组内不能重复使用同一字段，交换顺序也不能重复声明同一组字段。声明无效或已有记录冲突时产品启动失败。参阅[用业务唯一键防止重复登记](../guide/save-data.md#unique-keys)。
 
 ## use(model) {#use-model}
 
 `use` 由框架传给[模块操作](./product-entry.md#operation)或后台事务回调。
 
 ```ts
-type UseModel = <F extends ModelFields>(model: Model<F>) => Collection<F>
+interface UseModel {
+  <F extends ModelFields>(model: Model<F>): Collection<F>
+  registerPush?(input: Json): Json
+}
 ```
 
 传入当前模块注册的模型，返回对应的集合。集合只能在当前操作或事务内使用，结束后失效。
+
+启用可靠推送后，事务中的 `use` 还支持登记待发消息。业务模块使用推送规范包提供的 [registerPush(use, input)](../extensions/push/api.md#register-push) 获取带类型的返回记录。
 
 以下集合方法中的 `F` 表示模型的默认字段，`Properties<F>` 表示对应的可写字段类型，`Saved<F>` 则在字段上增加只读的 `$ref`。
 
@@ -62,7 +85,7 @@ type Saved<F extends ModelFields> = ObjectRef & Properties<F>
 create(fields: Partial<Properties<F>>): Saved<F>
 ```
 
-`fields` 是要保存的字段对象，省略的字段使用模型默认值。返回新记录及框架分配的 `$ref`。字段类型不符或包含未声明的字段时抛出 `InvalidDraft`。
+`fields` 是要保存的字段对象，所有业务唯一键字段必须显式提供，其他字段省略时使用模型默认值。返回新记录及框架分配的 `$ref`。缺少键字段、与已有键冲突、字段类型不符或包含未声明的字段时抛出 `InvalidDraft`。
 
 ```js
 const saved = use(Note).create({ title: '第一条笔记', tags: ['工作'] })
@@ -74,10 +97,13 @@ const saved = use(Note).create({ title: '第一条笔记', tags: ['工作'] })
 ## collection.get(where, options?) {#get}
 
 ```ts
+type RangeFilter<T> = { gt?: T; gte?: T; lt?: T; lte?: T }
+type FieldFilter<T> = T extends readonly string[] ? readonly string[] | { contains: string } :
+  T extends string ? string | RangeFilter<string> | { contains: string; ignoreCase?: boolean } :
+  T extends number ? number | RangeFilter<number> : T
+
 type Where<F extends ModelFields> = {
-  [K in keyof F]?: F[K] extends readonly string[]
-    ? readonly string[] | { contains: string }
-    : FieldValue<F[K]>
+  [K in keyof F]?: FieldFilter<FieldValue<F[K]>>
 } & Partial<ObjectRef>
 
 interface GetOptions<F extends ModelFields> {
@@ -98,7 +124,17 @@ get(where: Where<F>, options?: GetOptions<F>): Saved<F>[]
 | `options.limit` | 最多返回的记录数，须为非负安全整数。省略时不限制。 |
 | `options.offset` | 跳过的记录数，须为非负安全整数，默认为 `0`。 |
 
-字符串、数值和布尔字段按相等匹配。字符串数组可以按完整数组匹配，也可以用 `{ contains: '值' }` 匹配包含某个成员的记录。完整数组匹配会比较成员顺序和重复次数。
+`get()`、[`count()`](#count)、[`update()`](#update) 和 [`remove()`](#remove) 使用相同的筛选规则。上面的 `RangeFilter` 和 `FieldFilter` 用于展开签名，调用时只需传入 `where` 对象。
+
+| 字段 | 条件示例 | 匹配规则 |
+| --- | --- | --- |
+| 字符串、数值、布尔值 | `{ archived: false }` | 与指定值相等。 |
+| 字符串、数值 | `{ time: { gte: 10, lt: 20 } }` | 大于等于 10 且小于 20。字符串按字典序比较，不解析日期。 |
+| 字符串 | `{ title: { contains: '长安' } }` | 包含指定的连续片段。默认区分大小写，设置 `ignoreCase: true` 时先将两边转成小写。百分号和下划线等字符按字面匹配。 |
+| 字符串数组 | `{ tags: { contains: '工作' } }` | 至少一个成员等于「工作」。仅有「工作日」时不匹配。 |
+| 字符串数组 | `{ tags: ['工作', '工作'] }` | 整个数组相等，包括成员顺序和重复次数。 |
+
+范围条件至少指定一侧边界。下界用 `gt`（大于）或 `gte`（大于等于），上界用 `lt`（小于）或 `lte`（小于等于）。边界值与字段类型须一致。同一侧同时指定两个边界，或把范围与片段条件写在同一个字段上，都会抛出 `InvalidDraft`。
 
 ```js
 const notes = use(Note)
@@ -111,6 +147,23 @@ const page = notes.get(
 
 查询返回的是记录值。直接修改返回对象的属性不会保存，保存修改请使用 `update()`。
 
+## collection.count(where) {#count}
+
+```ts
+count(where: Where<F>): number
+```
+
+`where` 必传，规则见 [`get()`](#get)。返回符合条件的记录总数，没有匹配时返回 `0`。传 `{}` 可统计整个集合。`count()` 不接受分页参数。
+
+```js
+const notes = use(Note)
+const where = { title: { contains: 'Vue', ignoreCase: true } }
+const total = notes.count(where)
+const rows = notes.get(where, { orderBy: { title: 'asc' }, offset: 10, limit: 10 })
+```
+
+在同一个操作中查询总数和本页内容，可以让它们对应同一份资料。完整示例见[筛选与分页](../guide/filter-data.md)。
+
 ## collection.update(where, changes) {#update}
 
 ```ts
@@ -118,6 +171,8 @@ update(where: Where<F>, changes: Partial<Properties<F>>): number
 ```
 
 `where` 与 `get()` 使用相同的筛选规则。`changes` 只包含要修改的字段，未传字段保留原值。字符串数组会整体替换。返回匹配的记录数，没有匹配记录时返回 `0`。
+
+可以修改业务唯一键，记录的 `$ref` 保持不变。若修改后的键与另一条记录冲突，抛出 `InvalidDraft`，本次更新命中的所有记录都保留原值。
 
 ```js
 const changed = use(Note).update({ archived: false }, { tags: ['待整理'] })

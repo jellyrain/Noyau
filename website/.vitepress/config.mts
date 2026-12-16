@@ -24,6 +24,7 @@ export default defineConfig({
           { text: '快速上手', link: '/guide/quick-start' },
           { text: '从页面调用业务模块', link: '/guide/product-entry' },
           { text: '保存与读取资料', link: '/guide/save-data' },
+          { text: '筛选与分页', link: '/guide/filter-data' },
         ] },
         { text: '访问与分发', items: [
           { text: '配置局域网访问', link: '/guide/lan-access' },

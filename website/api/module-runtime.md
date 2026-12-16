@@ -20,6 +20,7 @@ type ModuleAction = (input: unknown, context: ActionContext) => Json | void | Pr
 ```ts
 interface ModuleRuntime {
   readonly signal: AbortSignal
+  changes(): AsyncIterable<void>
   transaction<T>(run: (use: UseModel) => T | Promise<T>): Promise<T>
   call(module: string, operation: string, input?: Json): Promise<Json | void>
 }
@@ -34,8 +35,22 @@ interface ProductModule {
 | 成员 | 用途 |
 | --- | --- |
 | `signal` | 资料目录开始关闭时中止，通知后台函数收尾。 |
+| `changes()` | 无参数，返回异步可迭代对象。首次迭代立即继续，随后在本模块写入提交或整份替换后继续，关闭时结束。多次提交可能合并为一次通知，收到通知后应重新读取当前资料。 |
 | `transaction(run)` | 在本模块的模型上执行一次事务。回调接收 [use](./models.md#use-model)，Promise 在提交后兑现为回调结果。 |
-| `call(module, operation, input?)` | 调用已注册的模块操作，默认输入为 `null`，返回操作结果。请在事务外调用。 |
+| `call(module, operation, input?)` | 调用已注册的模块操作，默认输入为 `null`，返回操作结果。可调用[仅限后台的管理操作](./product-entry.md#management-access)。请在事务外调用。 |
+
+例如，在后台将最新进度同步到本机状态栏时，可以在 `background` 函数内遍历变更。假设 `Progress` 是本模块注册的进度模型，下面的示例先将结果打印到控制台。
+
+```js
+async function background(runtime) {
+  for await (const _ of runtime.changes()) {
+    const progress = await runtime.transaction(use => use(Progress).get({}))
+    console.log(progress)
+  }
+}
+```
+
+启动后先看到当前进度，再次保存后可看到新进度。循环内部提交的写入也会触发下一次通知，仅在需要时写回。
 
 页面与后台共用同一个事务队列。`operations` 中的整个方法作为一次事务排队。`actions` 中的每次 `transaction` 单独排队，等待外部服务期间其他操作仍可读写。
 

@@ -12,6 +12,8 @@ function openStorage(directory: string, modules: readonly RegisteredModule[]) {
   const collections = new Map<RegisteredModule, Map<Model, StoredModel>>();
   const sources = new Map<string, { collection: StoredModel; owner: RegisteredModule }>();
   try {
+    db.function('noyau_lower', { deterministic: true, directOnly: true },
+      value => typeof value === 'string' ? value.toLowerCase() : null);
     db.exec('PRAGMA synchronous = FULL; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE');
     for (const module of modules) {
       const registered = new Map<Model, StoredModel>();
@@ -43,6 +45,7 @@ function openStorage(directory: string, modules: readonly RegisteredModule[]) {
 }
 
 export function openDatabase(directory: string, modules: readonly RegisteredModule[], lock: DirectoryLock) {
+  const push = modules.find(module => module.registerPush);
   function reopen() {
     lock.recover();
     return openStorage(directory, modules);
@@ -81,6 +84,7 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
       return {
         create(fields) { writing(); return stored.create(fields) as ReturnType<Collection<F>['create']>; },
         get(where, options) { checkActive(storage); return stored.get(where, options) as ReturnType<Collection<F>['get']>; },
+        count(where) { checkActive(storage); return stored.count(where); },
         update(where, changes) { writing(); return stored.update(where, changes); },
         remove(where) { writing(); return stored.remove(where); },
       };
@@ -135,7 +139,22 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
     }
     original.db.exec('BEGIN');
     try {
-      const result = await run(scopedUse(module), snapshot);
+      const use = scopedUse(module);
+      let registrationFailure: { error: unknown } | undefined;
+      if (push?.registerPush) {
+        const register = push.registerPush;
+        use.registerPush = input => {
+          checkWritable();
+          try {
+            return register(input, scopedUse(push));
+          } catch (error) {
+            registrationFailure ??= { error };
+            throw error;
+          }
+        };
+      }
+      const result = await run(use, snapshot);
+      if (registrationFailure) throw registrationFailure.error;
       for (const owner of restored) await owner.afterRestore?.(scopedUse(owner));
       if (current !== original) {
         current.db.exec('COMMIT');

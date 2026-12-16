@@ -1,4 +1,5 @@
-import { defineModel, InvalidDraft, type Json, type ProductModule, type Saved } from '@rain-noyau/extension-contract';
+import { createHash } from 'node:crypto';
+import { defineModel, InvalidDraft, type Json, type ModuleRuntime, type ProductModule, type Saved, type UseModel } from '@rain-noyau/extension-contract';
 
 export type PushMessage = { target: string | { [key: string]: Json }; message: string };
 export type PushRequest = PushMessage & { channel: string };
@@ -13,10 +14,32 @@ export interface PushChannel {
   send(input: PushMessage, signal: AbortSignal): ChannelResult | Promise<ChannelResult>;
 }
 
-export type PushResult = ChannelResult | { status: 'unavailable'; reason: string };
-export type PushRecord = { id: string; channel: string; target: PushMessage['target']; result: PushResult };
+export type ReliablePushRequest = PushRequest & { dedupKey: string };
+export type PushResult = ChannelResult | { status: 'unavailable'; reason: string } | { status: 'pending'; reason?: string };
+export type PushRecord = { id: string; channel: string; target: PushMessage['target']; dedupKey?: string; result: PushResult };
 
 const Deliveries = defineModel('delivery', { channel: '', target: '', result: '' });
+
+const Reminders = defineModel('reminder', {
+  channel: '', target: '', dedupKey: '', message: '', result: '', pending: true,
+  digest: '', hidden: false,
+});
+
+function encodeTarget(target: PushMessage['target']) {
+  return JSON.stringify(target, (_, value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
+  });
+}
+
+function reminder(row: Saved<typeof Reminders.defaults>): PushRecord {
+  return { ...record(row), dedupKey: row.dedupKey };
+}
+
+export function registerPush(use: UseModel, input: ReliablePushRequest): PushRecord {
+  if (!use.registerPush) throw new InvalidDraft('请先启用可靠推送');
+  return use.registerPush(input) as PushRecord;
+}
 
 function record(row: Saved<typeof Deliveries.defaults>): PushRecord {
   return { id: row.$ref, channel: row.channel, target: JSON.parse(row.target), result: JSON.parse(row.result) };
@@ -63,7 +86,33 @@ async function deliver(channel: PushChannel, input: PushMessage, signal: AbortSi
   }
 }
 
-export function createPushModule(channels: readonly PushChannel[]): ProductModule {
+async function sendPending(channels: ReadonlyMap<string, PushChannel>, runtime: ModuleRuntime) {
+  const { signal, transaction } = runtime;
+  for await (const _ of runtime.changes()) {
+    const pending = await transaction(use => use(Reminders).get({ pending: true }));
+    for (const row of pending) {
+      if (signal.aborted) return;
+      const channel = channels.get(row.channel);
+      if (!channel) continue;
+      const availability = await availabilityOf(channel, signal);
+      if (signal.aborted) return;
+      const where = { $ref: row.$ref, pending: true };
+      if (!availability.available) {
+        const result = JSON.stringify({ status: 'pending', reason: availability.reason });
+        if (row.result !== result) await transaction(use => use(Reminders).update(where, { result }));
+        continue;
+      }
+      const result = JSON.stringify({ status: 'unconfirmed', reason: '尚未记录渠道回执' });
+      const claimed = await transaction(use => signal.aborted ? 0 :
+        use(Reminders).update(where, { pending: false, result }));
+      if (!claimed || signal.aborted) continue;
+      const receipt = await deliver(channel, { target: JSON.parse(row.target), message: JSON.parse(row.message) }, signal);
+      await transaction(use => use(Reminders).update({ $ref: row.$ref, result }, { result: JSON.stringify(receipt) }));
+    }
+  }
+}
+
+export function createPushModule(channels: readonly PushChannel[], { reliable = false } = {}): ProductModule {
   const registered = new Map<string, PushChannel>();
   for (const channel of channels) {
     if (!hasText(channel.id) || /[\p{Surrogate}\u0000]/u.test(channel.id) || registered.has(channel.id)) {
@@ -76,9 +125,45 @@ export function createPushModule(channels: readonly PushChannel[]): ProductModul
   }
   return {
     id: 'push',
-    models: [Deliveries],
+    management: ['clearHistory'],
+    models: reliable ? [Deliveries, Reminders] : [Deliveries],
+    background: reliable ? runtime => sendPending(registered, runtime) : undefined,
+    registerPush: reliable ? (input, use) => {
+      const { channel, target, message } = request(input);
+      if (!input || typeof input !== 'object' || !('dedupKey' in input) || !hasText(input.dedupKey) ||
+          /[\p{Surrogate}\u0000]/u.test(input.dedupKey)) throw new InvalidDraft('无效的推送去重键');
+      const key = { channel, target: encodeTarget(target), dedupKey: input.dedupKey };
+      const reminders = use(Reminders);
+      const [existing] = reminders.get(key);
+      const text = JSON.stringify(message);
+      const digest = createHash('sha256').update(text).digest('hex');
+      if (existing) {
+        if (existing.digest !== digest) throw new InvalidDraft('推送去重键已对应另一条消息');
+        return reminder(existing);
+      }
+      if (!registered.has(channel)) throw new InvalidDraft('未注册的推送渠道：' + channel);
+      return reminder(reminders.create({ ...key, digest, message: text, result: JSON.stringify({ status: 'pending' }) }));
+    } : undefined,
     operations: {
-      list(_, use) { return use(Deliveries).get({}).map(record); },
+      list(_, use) {
+        const records = use(Deliveries).get({}).map(record);
+        return reliable ? records.concat(use(Reminders).get({ hidden: false }).map(reminder)) : records;
+      },
+      clearHistory(_, use) {
+        let count = 0;
+        const deliveries = use(Deliveries);
+        for (const item of deliveries.get({})) {
+          if (record(item).result.status !== 'unconfirmed') count += deliveries.remove({ $ref: item.$ref });
+        }
+        if (reliable) {
+          const reminders = use(Reminders);
+          for (const item of reminders.get({ hidden: false, pending: false })) {
+            if (reminder(item).result.status === 'unconfirmed') continue;
+            count += reminders.update({ $ref: item.$ref }, { message: '', hidden: true });
+          }
+        }
+        return count;
+      },
     },
     actions: {
       async send(input, { signal, transaction }) {

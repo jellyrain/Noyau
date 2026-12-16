@@ -7,10 +7,16 @@ export type ModelFields = Readonly<Record<string, string | number | boolean | re
 export interface Model<F extends ModelFields = ModelFields> {
   readonly name: string;
   readonly defaults: F;
+  readonly unique?: readonly (readonly string[])[];
 }
 
-export function defineModel<F extends ModelFields>(name: string, defaults: F): Model<F> {
-  return { name, defaults };
+export type KeyField<F extends ModelFields> = {
+  [K in keyof F]: F[K] extends string | number | boolean ? K : never
+}[keyof F] & string;
+
+export function defineModel<F extends ModelFields>(name: string, defaults: F,
+  options?: { unique?: readonly (readonly KeyField<F>[])[] }): Model<F> {
+  return options?.unique === undefined ? { name, defaults } : { name, defaults, unique: options.unique };
 }
 
 type FieldValue<T> = T extends readonly string[] ? string[] :
@@ -28,8 +34,13 @@ export function objectRef(value: unknown): ObjectRef {
   return { $ref: value.$ref };
 }
 
+type RangeFilter<T> = { gt?: T; gte?: T; lt?: T; lte?: T };
+type FieldFilter<T> = T extends readonly string[] ? readonly string[] | { contains: string } :
+  T extends string ? string | RangeFilter<string> | { contains: string; ignoreCase?: boolean } :
+  T extends number ? number | RangeFilter<number> : T;
+
 export type Where<F extends ModelFields> = {
-  [K in keyof F]?: F[K] extends readonly string[] ? readonly string[] | { contains: string } : FieldValue<F[K]>;
+  [K in keyof F]?: FieldFilter<FieldValue<F[K]>>;
 } & Partial<ObjectRef>;
 
 export interface GetOptions<F extends ModelFields> {
@@ -41,11 +52,15 @@ export interface GetOptions<F extends ModelFields> {
 export interface Collection<F extends ModelFields> {
   create(fields: Partial<Properties<F>>): Saved<F>;
   get(where: Where<F>, options?: GetOptions<F>): Saved<F>[];
+  count(where: Where<F>): number;
   update(where: Where<F>, changes: Partial<Properties<F>>): number;
   remove(where: Where<F>): number;
 }
 
-export type UseModel = <F extends ModelFields>(model: Model<F>) => Collection<F>;
+export interface UseModel {
+  <F extends ModelFields>(model: Model<F>): Collection<F>;
+  registerPush?(input: Json): Json;
+}
 export interface SnapshotRecord {
   model: string;
   ref: string;
@@ -62,6 +77,7 @@ export type Operation = (input: unknown, use: UseModel, snapshot?: ModelSnapshot
 
 export interface ModuleRuntime {
   readonly signal: AbortSignal;
+  changes(): AsyncIterable<void>;
   transaction<T>(run: (use: UseModel) => T | Promise<T>): Promise<T>;
   call(module: string, operation: string, input?: Json): Promise<Json | void>;
 }
@@ -74,17 +90,22 @@ export interface ProductModule {
   requires?: readonly string[];
   models?: readonly Model[];
   snapshotModels?: readonly string[];
+  registerPush?(input: Json, use: UseModel): Json;
   afterRestore?(use: UseModel): void | Promise<void>;
   operations: Readonly<Record<string, Operation>>;
   actions?: Readonly<Record<string, ModuleAction>>;
+  management?: readonly string[];
   observable?: readonly string[];
   background?(runtime: ModuleRuntime): Promise<void>;
 }
+
+export type ManagementAccess = 'background' | 'local' | 'guest';
 
 export interface ProductEntry {
   page: string;
   verificationPage?: string;
   modules: readonly ProductModule[];
+  managementAccess?: Readonly<Record<string, Readonly<Record<string, ManagementAccess>>>>;
   maxDraftBytes?: number;
   migration?: {
     version: number;

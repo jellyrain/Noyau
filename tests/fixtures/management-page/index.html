@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>更新检查</title>
+<button>手动检查</button>
+<output></output>
+<script type="module">
+  const button = document.querySelector('button')
+  const result = document.querySelector('output')
+  button.onclick = async () => {
+    const response = await fetch('/api/modules/updates/check', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: 'null',
+    })
+    result.textContent = response.ok ? '检查完成' : '检查失败 ' + response.status
+  }
+</script>
+</html>

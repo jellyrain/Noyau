@@ -3,6 +3,7 @@ import { InvalidDraft, NonEmptyDirectory, operationOutcomeHeader, type ActionCon
 import { openDatabase } from './database';
 import { lockDirectory, type DirectoryLock } from './directory-lock';
 import { registerModules, type RegisteredModule, type RegisteredOperation } from './modules';
+import { ModuleObservation } from './observation';
 import { inside, loadPages } from './pages';
 import { openMigratedData, type MigrationOptions } from './migration';
 import { firstLaunch, recoveryReport, requireDatabase, type HostProduct } from './upgrade';
@@ -73,7 +74,7 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
   const migration = openMigratedData(product, directory, lock, options, () => {
     if (options.upgrading) requireDatabase(directory);
     launch?.start();
-    const registry = registerModules(product.modules);
+    const registry = registerModules(product);
     const servePage = loadPages(product.page, directory);
     return { registry, servePage, ...openDatabase(directory, [...registry.values()], lock) };
   });
@@ -81,7 +82,7 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
   const { registry, servePage } = database;
   let readBack = false;
 
-  async function dispatch(request: Request, url: URL): Promise<Response> {
+  async function dispatch(request: Request, url: URL, entry: 'local' | 'guest'): Promise<Response> {
     const { pathname } = url;
     const match = /^\/api\/modules\/([^/]+)\/([^/]+)$/.exec(pathname);
     if (!match) return new Response(null, { status: 404 });
@@ -95,6 +96,10 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
     const module = registry.get(id);
     const operation = module?.operations.get(name);
     if (!module || !operation) return new Response(null, { status: 404 });
+    const scope = module.management.get(name);
+    if (scope === 'background' || (scope === 'local' && entry !== 'local')) {
+      return rejectedOperation(403, '当前入口无权调用此管理操作');
+    }
     const observation = module.observation;
     if (migration.awaitingConfirmation && !observation?.operations.has(name)) return rejectedOperation(503, '请先确认升级成功');
     if (request.method === 'GET' && observation?.operations.has(name)) {
@@ -205,6 +210,11 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
         if (closed) return;
         await run({
           signal: shutdown.signal,
+          changes() {
+            if (!active) throw new Error('模块后台运行已结束');
+            const observation = owner.observation ??= new ModuleObservation(new Set());
+            return observation.changes(shutdown.signal);
+          },
           async transaction(action) {
             if (!active) throw new Error('模块后台运行已结束');
             return enqueue(() => database.transaction(owner, action));
@@ -225,12 +235,12 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
       }).catch(error => console.error(module.id + ' 后台运行失败', error)).finally(() => { active = false; }));
     }
   }
-  function handle(request: Request): Promise<Response> {
+  function handle(request: Request, entry: 'local' | 'guest' = 'guest'): Promise<Response> {
     if (closed) return Promise.resolve(rejectedOperation(503, '资料目录已停止受理操作'));
     const url = new URL(request.url);
     const { pathname } = url;
     if (pathname === '/api' || pathname.startsWith('/api/')) {
-      return track(dispatch(request, url));
+      return track(dispatch(request, url, entry));
     }
     return track(servePage(request, pathname));
   }
