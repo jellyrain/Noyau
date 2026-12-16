@@ -24,7 +24,7 @@ test('从发布包移动便携目录并打开副本，在新位置升级、回�
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'noyau portable ')));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
   const first = join(root, 'notes');
-  const moved = join(root, '新位置');
+  const moved = join(root, '新位置 🌧');
   const copy = join(root, '副本');
   const windows = process.platform === 'win32';
   const start = async (folder, ...args) => {
@@ -75,6 +75,7 @@ test('从发布包移动便携目录并打开副本，在新位置升级、回�
   const install = '--update-manifest=' + join(updates, 'manifest.json');
   const rejected = join(root, 'rejected.json');
   const rollback = await start(moved, install, '--reject-confirmation=' + rejected);
+  assert.ok(existsSync(rejected), JSON.stringify(rollback));
   assert.equal(JSON.parse(readFileSync(rejected, 'utf8')).actual[0].body, '新版正文：移动前保存');
   assert.ok(rollback.some(entry => /已恢复程序/.test(entry.message)));
   assert.equal(rollback.at(-1).version, '1.0.0');
