@@ -156,10 +156,17 @@ async function verifyUpgrade(root, result, updates) {
         assert.equal(rejected.actual[0].body, after.body);
         records.push({ stage: '首次启动失败后自动回退', rejected, message, expected: before, actual });
       } else {
-        records.push({ stage: '首次启动成功', expected: after, actual });
+        const appearance = await page.evaluate(() => ({
+          size: [innerWidth, innerHeight], controls: typeof window.noyauWindow,
+        }));
+        assert.deepEqual(appearance, { size: [900, 640], controls: 'object' });
+        records.push({ stage: '首次启动成功', expected: after, actual, appearance });
         await page.getByLabel('标题', { exact: true }).fill('新版保存');
         await page.getByRole('button', { name: '保存', exact: true }).click();
         await page.getByText('已保存', { exact: true }).waitFor();
+        const closed = page.waitForEvent('close');
+        await page.evaluate(() => { setTimeout(() => window.noyauWindow.close(), 10); });
+        await closed;
       }
     } finally {
       if (!page.isClosed()) await page.close();

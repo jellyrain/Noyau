@@ -6,6 +6,10 @@ const notes = require('./product.cjs');
 
 module.exports = (directory, desktop) => {
   const product = notes(directory, desktop);
+  product.window = {
+    width: 900, height: 640, minWidth: 480, minHeight: 320,
+    frame: false, titleBarStyle: 'hidden', backgroundColor: '#253648', controls: true,
+  };
   product.migration = {
     version: 2,
     steps: { 1(path) {

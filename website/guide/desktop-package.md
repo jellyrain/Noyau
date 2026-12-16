@@ -62,6 +62,70 @@ sudo tar --extract --gzip --keep-old-files --same-permissions --directory /opt -
 
 [用最小笔记自动复验](../examples/desktop-package.md) · [打包 API](../api/desktop.md#pack-desktop)
 
+## 在页面中绘制标题栏 {#window}
+
+要让标题栏和产品页面使用相同的配色，可以在桌面入口隐藏系统标题栏，启用窗口控制。在[快速上手](./quick-start.md)的项目里，将 `desktop.cjs` 改成下面的写法。这里用一个绿色方块作为窗口图标。
+
+```js [desktop.cjs]
+const { join } = require('node:path')
+const { nativeImage } = require('electron')
+const { runDesktop } = require('@rain-noyau/desktop')
+const product = require('./product.cjs')
+
+const window = {
+  width: 760, height: 540,
+  minWidth: 480, minHeight: 320,
+  frame: false, titleBarStyle: 'hidden',
+  backgroundColor: '#253648',
+  icon: nativeImage.createFromBitmap(
+    Buffer.alloc(32 * 32 * 4, Buffer.from([79, 171, 53, 255])),
+    { width: 32, height: 32 },
+  ),
+  controls: true,
+}
+
+runDesktop({ ...product, window }, join(__dirname, 'data'))
+```
+
+在 `ui/index.html` 的 `<body>` 开头加入下面的内容。把标题栏设为可拖动区域，再给按钮设置 `no-drag`，这样按钮仍能收到点击事件。
+
+```html
+<style>
+  body { margin: 0 }
+  #titlebar {
+    background: #253648;
+    color: white;
+    padding: 8px;
+    app-region: drag;
+  }
+  #titlebar button { app-region: no-drag }
+</style>
+<header id="titlebar" hidden>
+  我的第一个应用
+  <button id="minimize">最小化</button>
+  <button id="maximize">最大化</button>
+  <button id="restore">还原</button>
+  <button id="close">关闭</button>
+</header>
+<script>
+  if (window.noyauWindow) {
+    const bar = document.querySelector('#titlebar')
+    for (const button of bar.querySelectorAll('button')) {
+      button.onclick = () => window.noyauWindow[button.id]()
+    }
+    bar.hidden = false
+  }
+</script>
+```
+
+1. 执行 `pnpm exec electron desktop.cjs`。窗口应为 760 × 540，没有系统边框和标题栏。拖动深色标题栏可以移动窗口，向内缩小时应停在 480 × 320。可以在系统的窗口切换器中核对图标。
+2. 点击「最小化」，从任务栏恢复窗口，再点击「最大化」和「还原」。窗口应回到原来的大小。点击「关闭」退出。如果还传了下方的 `tray`，窗口会隐藏到托盘。
+3. 退出后执行 `node server.cjs`。浏览器会显示同一页的问候语，隐藏桌面专用的标题栏。
+
+打包时，若使用图标文件，将它放在项目里，传入 `icon: join(__dirname, 'icon.png')` 并把 `icon.png` 加入 `files`。启用[应用内更新](#upgrade)时，将同一份 `window` 配置放到产品工厂返回的对象中。新版仍须读回原资料并通过产品确认，窗口出现时不代表升级已经成功。
+
+[查看窗口配置和页面控制方法](../api/desktop.md#window)
+
 ## 关闭主窗口后继续运行 {#tray}
 
 如果产品需要定时检查更新，可以在桌面入口传入 `tray`。关掉主窗口后，已注册的[后台任务](../extensions/tasks/index.md)继续运行。省略 `tray` 时，关掉最后一个窗口仍会退出。
