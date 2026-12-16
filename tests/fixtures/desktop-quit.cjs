@@ -18,7 +18,7 @@ const operations = { ...notes.operations, async create(input, use) {
   return note;
 } };
 
-runDesktop({ ...product, modules: [{ ...notes, operations }] }, app.commandLine.getSwitchValue('data-dir'))
+runDesktop({ page: product.page, modules: [{ ...notes, operations }] }, app.commandLine.getSwitchValue('data-dir'))
   .then(window => window.webContents.executeJavaScript(`void fetch('/api/modules/notes/create', {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ title: '退出中的笔记', body: '完整正文' })

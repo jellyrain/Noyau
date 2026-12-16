@@ -784,7 +784,7 @@ test('Server 停服时桌面仍提示占用，完成在途保存后桌面立即�
     await desktop?.close();
     await rm(directory, { recursive: true, force: true, maxRetries: 3 });
   });
-  server = await serve({ ...product, modules: [{ ...notes, operations }] }, directory, 0);
+  server = await serve({ page: product.page, modules: [{ ...notes, operations }] }, directory, 0);
   browser = await chromium.launch({ channel: 'chrome' });
   const page = await browser.newPage();
   await page.goto(server.url);

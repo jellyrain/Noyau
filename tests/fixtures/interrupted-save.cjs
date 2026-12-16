@@ -10,7 +10,7 @@ const operations = { ...notes.operations, interrupt(_, use) {
     process.stdout.write('已修改标题，尚未提交\n', () => process.kill(process.pid, 'SIGKILL'));
   });
 } };
-const entry = { ...product, modules: [{ ...notes, operations }] };
+const entry = { page: product.page, modules: [{ ...notes, operations }] };
 const endpoint = '/api/modules/notes/interrupt';
 const request = { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'null' };
 
