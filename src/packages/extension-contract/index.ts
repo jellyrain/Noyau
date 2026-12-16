@@ -99,6 +99,7 @@ export interface CredentialRestore {
 export interface ModelSnapshot {
   restoreCredentials?(entries: unknown): Promise<void>;
   exportCredentials?(refs: string[]): Promise<CredentialEntry[]>;
+  keyFields(model: string): readonly string[];
   read(model: string): Iterable<SnapshotRecord>;
   restoreIntoEmpty(): (record: SnapshotRecord) => void;
   replaceAll(): (record: SnapshotRecord) => void;
@@ -134,6 +135,10 @@ export interface ProductModule {
 
 export type ManagementAccess = 'background' | 'local' | 'guest';
 
+export type MigrationCollection<F extends ModelFields> = Pick<Collection<F>, 'get' | 'count' | 'update' | 'remove'>;
+export type MigrationStep = (directory: string,
+  use: <F extends ModelFields>(moduleId: string, model: Model<F>) => MigrationCollection<F>) => undefined;
+
 export interface ProductEntry {
   page: string;
   verificationPage?: string;
@@ -143,7 +148,7 @@ export interface ProductEntry {
   migration?: {
     version: number;
     additionalBytes?: number;
-    steps?: Readonly<Record<number, (directory: string) => undefined>>;
+    steps?: Readonly<Record<number, MigrationStep>>;
     validate(directory: string): undefined;
   };
 }

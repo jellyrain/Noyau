@@ -1,9 +1,12 @@
 import { join } from 'node:path';
 import { readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { InvalidDraft, NonEmptyDirectory, type Collection, type CredentialRestore, type Model, type ModelFields, type ModelSnapshot, type UseModel } from '@rain-noyau/extension-contract';
+import {
+  InvalidDraft, NonEmptyDirectory, type Collection, type CredentialRestore, type MigrationCollection,
+  type MigrationStep, type Model, type ModelFields, type ModelSnapshot, type UseModel,
+} from '@rain-noyau/extension-contract';
 import { createCollection, type StoredModel } from './collection';
-import type { RegisteredModule, RegisteredOperation } from './modules';
+import { registerModules, type RegisteredModule, type RegisteredOperation } from './modules';
 import type { ModuleObservation } from './observation';
 import { directoryLockFiles, type DirectoryLock } from './directory-lock';
 
@@ -42,6 +45,36 @@ function openStorage(directory: string, modules: readonly RegisteredModule[]) {
     return tables.some(({ name }) => db.prepare('SELECT 1 FROM "' + String(name).replaceAll('"', '""') + '" LIMIT 1').get());
   }
   return { db, collections, sources, directoryHasData };
+}
+
+export function runMigrationStep(directory: string, step: MigrationStep) {
+  let db: DatabaseSync | undefined;
+  let active = true;
+  const models = new Map<string, { model: Model; collection: StoredModel }>();
+  function use<F extends ModelFields>(id: string, model: Model<F>): MigrationCollection<F> {
+    if (!active) throw new Error('迁移步骤已经结束');
+    const name = id + ':' + model.name.toLowerCase();
+    let known = models.get(name);
+    if (known && known.model !== model) throw new Error('同一步骤重复声明迁移模型：' + name);
+    if (!known) {
+      registerModules({ page: directory, modules: [{ id, models: [model], operations: {} }] });
+      if (!db) {
+        db = openStorage(directory, []).db;
+        db.exec('BEGIN');
+      }
+      known = { model, collection: createCollection(db, id, model, 'migration') };
+      models.set(name, known);
+    }
+    const { get, count, update, remove } = known.collection;
+    return { get: get as Collection<F>['get'], count, update, remove };
+  }
+  try {
+    if (step(directory, use) !== undefined) throw new Error('迁移步骤须同步完成并返回 undefined');
+    db?.exec('COMMIT');
+  } finally {
+    active = false;
+    db?.close();
+  }
 }
 
 export function openDatabase(directory: string, modules: readonly RegisteredModule[], lock: DirectoryLock) {
@@ -107,6 +140,10 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
       return current.sources.get(name)!;
     }
     const snapshot: ModelSnapshot = {
+      keyFields(model) {
+        checkActive();
+        return [...source(model).collection.keyFields];
+      },
       *read(model) {
         checkActive();
         const storage = current;

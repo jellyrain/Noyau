@@ -16,7 +16,7 @@ interface ProductEntry {
   migration?: {
     version: number
     additionalBytes?: number
-    steps?: Readonly<Record<number, (directory: string) => undefined>>
+    steps?: Readonly<Record<number, MigrationStep>>
     validate(directory: string): undefined
   }
 }
@@ -29,7 +29,7 @@ interface ProductEntry {
 | `modules` | 要注册的业务模块列表。`system` 是内置模块的保留标识。每个业务模块使用唯一的 `id`，页面用这个标识调用它的操作。 |
 | `managementAccess` | 按模块标识、操作名指定[管理操作的调用范围](#management-access)。未授权的管理操作仅供后台使用。 |
 | `maxDraftBytes` | 单次业务模块请求正文的字节数上限，须为正的安全整数。默认值为 1,048,576（1 MiB），超限请求返回 HTTP 413。 |
-| `migration` | [资料迁移声明](./session.md#migration)。省略时使用 v1。 |
+| `migration` | [资料迁移声明](./session.md#migration)。省略时使用 v1。每一步的签名见 [MigrationStep](./session.md#migration-models)。 |
 
 ## ProductModule {#product-module}
 

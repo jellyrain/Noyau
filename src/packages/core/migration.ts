@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProductEntry } from '@rain-noyau/extension-contract';
+import { runMigrationStep } from './database';
 import { directoryLockFiles, type DirectoryLock } from './directory-lock';
 import { syncDirectories, syncTree } from './durability';
 import { copyForMigration, inspectFiles } from './migration-checkpoint';
@@ -110,9 +111,7 @@ export function openMigratedData<T extends { close(): void }>(product: ProductEn
     mkdirSync(candidate);
     mkdirSync(original);
     const digest = copyForMigration(directory, candidate, entries(directory, name), additionalBytes);
-    for (const step of steps) {
-      if (step(candidate) !== undefined) throw new Error('迁移步骤须同步完成并返回 undefined');
-    }
+    for (const step of steps) runMigrationStep(candidate, step);
     const migrated = readdirSync(candidate);
     if (migrated.some(entry => entry === name || directoryLockFiles.has(entry))) throw new Error('迁移步骤创建了保留文件');
     syncTree(candidate);
