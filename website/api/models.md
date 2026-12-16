@@ -97,10 +97,13 @@ const saved = use(Note).create({ title: '第一条笔记', tags: ['工作'] })
 ## collection.get(where, options?) {#get}
 
 ```ts
+type RangeFilter<T> = { gt?: T; gte?: T; lt?: T; lte?: T }
+type FieldFilter<T> = T extends readonly string[] ? readonly string[] | { contains: string } :
+  T extends string ? string | RangeFilter<string> | { contains: string; ignoreCase?: boolean } :
+  T extends number ? number | RangeFilter<number> : T
+
 type Where<F extends ModelFields> = {
-  [K in keyof F]?: F[K] extends readonly string[]
-    ? readonly string[] | { contains: string }
-    : FieldValue<F[K]>
+  [K in keyof F]?: FieldFilter<FieldValue<F[K]>>
 } & Partial<ObjectRef>
 
 interface GetOptions<F extends ModelFields> {
@@ -121,7 +124,17 @@ get(where: Where<F>, options?: GetOptions<F>): Saved<F>[]
 | `options.limit` | 最多返回的记录数，须为非负安全整数。省略时不限制。 |
 | `options.offset` | 跳过的记录数，须为非负安全整数，默认为 `0`。 |
 
-字符串、数值和布尔字段按相等匹配。字符串数组可以按完整数组匹配，也可以用 `{ contains: '值' }` 匹配包含某个成员的记录。完整数组匹配会比较成员顺序和重复次数。
+`get()`、[`count()`](#count)、[`update()`](#update) 和 [`remove()`](#remove) 使用相同的筛选规则。上面的 `RangeFilter` 和 `FieldFilter` 用于展开签名，调用时只需传入 `where` 对象。
+
+| 字段 | 条件示例 | 匹配规则 |
+| --- | --- | --- |
+| 字符串、数值、布尔值 | `{ archived: false }` | 与指定值相等。 |
+| 字符串、数值 | `{ time: { gte: 10, lt: 20 } }` | 大于等于 10 且小于 20。字符串按字典序比较，不解析日期。 |
+| 字符串 | `{ title: { contains: '长安' } }` | 包含指定的连续片段。默认区分大小写，设置 `ignoreCase: true` 时先将两边转成小写。百分号和下划线等字符按字面匹配。 |
+| 字符串数组 | `{ tags: { contains: '工作' } }` | 至少一个成员等于「工作」。仅有「工作日」时不匹配。 |
+| 字符串数组 | `{ tags: ['工作', '工作'] }` | 整个数组相等，包括成员顺序和重复次数。 |
+
+范围条件至少指定一侧边界。下界用 `gt`（大于）或 `gte`（大于等于），上界用 `lt`（小于）或 `lte`（小于等于）。边界值与字段类型须一致。同一侧同时指定两个边界，或把范围与片段条件写在同一个字段上，都会抛出 `InvalidDraft`。
 
 ```js
 const notes = use(Note)
@@ -133,6 +146,23 @@ const page = notes.get(
 ```
 
 查询返回的是记录值。直接修改返回对象的属性不会保存，保存修改请使用 `update()`。
+
+## collection.count(where) {#count}
+
+```ts
+count(where: Where<F>): number
+```
+
+`where` 必传，规则见 [`get()`](#get)。返回符合条件的记录总数，没有匹配时返回 `0`。传 `{}` 可统计整个集合。`count()` 不接受分页参数。
+
+```js
+const notes = use(Note)
+const where = { title: { contains: 'Vue', ignoreCase: true } }
+const total = notes.count(where)
+const rows = notes.get(where, { orderBy: { title: 'asc' }, offset: 10, limit: 10 })
+```
+
+在同一个操作中查询总数和本页内容，可以让它们对应同一份资料。完整示例见[筛选与分页](../guide/filter-data.md)。
 
 ## collection.update(where, changes) {#update}
 

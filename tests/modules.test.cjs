@@ -344,6 +344,46 @@ test('读改删共享条件语义，列表、布尔值和自定义 id 可以组�
   assert.deepEqual(await call('get', {}), []);
 });
 
+test('范围筛选可分别包含或排除上下界，并与等值和列表成员条件组合', async t => {
+  const Item = defineModel('item', { time: 0, day: '', unread: true, tags: [] });
+  const session = fixture(t).open({ modules: [moduleFor('items', Item)] });
+  const create = fields => data(session, 'items', 'create', fields);
+  for (const time of [0, 1, 2]) await create({ time, day: '2026-12-1' + time, tags: ['历史'] });
+  await create({ time: 1, unread: false, tags: ['历史'] });
+  await create({ time: 1, tags: ['历史剧'] });
+  async function times(where) {
+    const rows = await data(session, 'items', 'get', { ...where, unread: true, tags: { contains: '历史' } });
+    return rows.map(row => row.time).sort();
+  }
+  assert.deepEqual(await times({ time: { gte: 0, lte: 2 } }), [0, 1, 2]);
+  assert.deepEqual(await times({ time: { gt: 0, lte: 2 } }), [1, 2]);
+  assert.deepEqual(await times({ time: { gte: 0, lt: 2 } }), [0, 1]);
+  assert.deepEqual(await times({ time: { gt: 0, lt: 2 } }), [1]);
+  assert.deepEqual(await times({ time: { lte: 0 } }), [0]);
+  assert.deepEqual(await times({ day: { gte: '2026-12-11' } }), [1, 2]);
+  for (const time of [{}, { gt: '1' }, { gt: 0, gte: 1 }, { lt: 2, lte: 1 }, { lte: 2, other: 1 }]) {
+    assert.equal((await invoke(session, 'items', 'remove', { time })).status, 400);
+  }
+  assert.deepEqual(await times({}), [0, 1, 2]);
+});
+
+test('标题筛选查找连续片段，按字面匹配符号，只有指定时才忽略大小写', async t => {
+  const session = fixture(t).open({ modules: [notes] });
+  const first = await data(session, 'notes', 'create', { title: '长安十二时辰 Épisode A' });
+  const second = await data(session, 'notes', 'create', { title: '长夜平安 épisode a 100%_完成' });
+  const find = title => data(session, 'notes', 'get', { title });
+  assert.deepEqual(await find({ contains: '长安' }), [first]);
+  assert.deepEqual(await find({ contains: '%_' }), [second]);
+  assert.deepEqual(await find({ contains: 'épisode a' }), [second]);
+  assert.deepEqual(await find({ contains: 'A', ignoreCase: false }), [first]);
+  assert.deepEqual((await find({ contains: 'ÉPISODE A', ignoreCase: true })).map(row => row.$ref).sort(),
+    [first.$ref, second.$ref].sort());
+  for (const title of [{ contains: 3 }, { ignoreCase: true }, { contains: 'a', ignoreCase: 1 }, { contains: '长', lt: '安' }]) {
+    assert.equal((await invoke(session, 'notes', 'remove', { title })).status, 400);
+  }
+  assert.equal((await data(session, 'notes', 'get', {})).length, 2);
+});
+
 test('同一业务操作批量修改和删除多个模型，失败时一起回滚', async t => {
   const Task = defineModel('task', { title: '', labels: [] });
   const Project = defineModel('project', { title: '' });

@@ -12,6 +12,8 @@ function openStorage(directory: string, modules: readonly RegisteredModule[]) {
   const collections = new Map<RegisteredModule, Map<Model, StoredModel>>();
   const sources = new Map<string, { collection: StoredModel; owner: RegisteredModule }>();
   try {
+    db.function('noyau_lower', { deterministic: true, directOnly: true },
+      value => typeof value === 'string' ? value.toLowerCase() : null);
     db.exec('PRAGMA synchronous = FULL; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE');
     for (const module of modules) {
       const registered = new Map<Model, StoredModel>();
@@ -82,6 +84,7 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
       return {
         create(fields) { writing(); return stored.create(fields) as ReturnType<Collection<F>['create']>; },
         get(where, options) { checkActive(storage); return stored.get(where, options) as ReturnType<Collection<F>['get']>; },
+        count(where) { checkActive(storage); return stored.count(where); },
         update(where, changes) { writing(); return stored.update(where, changes); },
         remove(where) { writing(); return stored.remove(where); },
       };
