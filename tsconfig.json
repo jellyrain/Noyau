@@ -17,6 +17,9 @@
       "path": "src/packages/push"
     },
     {
+      "path": "src/packages/push-desktop"
+    },
+    {
       "path": "src/packages/push-qq-bot"
     },
     {

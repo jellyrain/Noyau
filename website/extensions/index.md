@@ -11,6 +11,7 @@
 | 在本机加密保存凭据，换端后检查可用性 | [Credentials](./credentials/index.md) | [方法](./credentials/api.md) · [HTTP](./credentials/http.md) |
 | 检查新版、下载并查看进度 | [Updates](./updates/index.md) | [方法](./updates/api.md) · [HTTP](./updates/http.md) |
 | 自定义推送渠道，查询发送记录 | [Push](./push/index.md) | [方法](./push/api.md) · [HTTP](./push/http.md) |
+| 在关窗驻留时用通知唤回原窗口 | [桌面通知](./push-desktop/index.md) | [渠道配置](./push-desktop/api.md) · [HTTP](./push-desktop/http.md) |
 | 用 QQ 官方机器人发送私聊或群聊提醒 | [QQ 官方机器人](./push-qq-bot/index.md) | [渠道配置](./push-qq-bot/api.md) · [HTTP](./push-qq-bot/http.md) |
 | 通过 OneBot v11 提醒 QQ 好友或群 | [OneBot](./push-qq-onebot/index.md) | [渠道配置](./push-qq-onebot/api.md) · [推送 HTTP](./push/http.md) |
 

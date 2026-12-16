@@ -10,6 +10,7 @@
 interface DesktopProduct extends HostProduct {
   window?: DesktopWindow
   tray?: DesktopTray
+  notifications?: { attach(source: typeof Notification, showWindow: () => void): () => void }
 }
 
 function runDesktop(product: DesktopProduct, directory: string, options?: {
@@ -21,6 +22,7 @@ function runDesktop(product: DesktopProduct, directory: string, options?: {
 ```
 
 - `product` 指定要加载的页面和业务模块。在桌面入口上添加 [`window`](#window) 可定制主窗口，添加 [`tray`](#tray) 可启用后台驻留。
+- `notifications` 接收与推送模块共用的 [桌面通知渠道](../extensions/push-desktop/api.md)。宿主传入 Electron 的 `Notification` 和恢复本次主窗口的函数，退出时解绑。配合 `tray` 可在关窗驻留时点击通知唤回原窗口。
 - `directory` 指定资料目录。普通启动时会创建缺失的目录。升级时必须打开原目录。
 - 自行提供便携入口时，用 [portable](./session.md#portable) 记录实际路径并处理移动或复制的选择。使用便携发布包时，框架已配置此选项。
 - 用户确认重试上一次失败的迁移后，传入 `{ retryMigration: true }`。[迁移历史资料](../guide/migration.md)

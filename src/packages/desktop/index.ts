@@ -1,7 +1,7 @@
-import { app, type BrowserWindow, dialog, protocol } from 'electron';
+import { app, type BrowserWindow, dialog, Notification, protocol } from 'electron';
 import { DataDirectoryInUseError, MigrationRecoveryError, openProduct, type HostMigrationOptions, type HostProduct } from '@rain-noyau/core';
 import { attachTray, claimDesktop, type DesktopTray } from './tray';
-import { createProductWindow, pageUrl, type DesktopWindow } from './window';
+import { createProductWindow, pageUrl, showProductWindow, type DesktopWindow } from './window';
 
 export type { DesktopWindow, DesktopWindowControls } from './window';
 export type { DesktopTray } from './tray';
@@ -9,6 +9,7 @@ export type { DesktopTray } from './tray';
 export interface DesktopProduct extends HostProduct {
   window?: DesktopWindow;
   tray?: DesktopTray;
+  notifications?: { attach(source: typeof Notification, showWindow: () => void): () => void };
 }
 
 export async function runDesktop(product: DesktopProduct, directory: string, options?: HostMigrationOptions<BrowserWindow>) {
@@ -31,7 +32,9 @@ export async function runDesktop(product: DesktopProduct, directory: string, opt
   let handling = false;
   let window: BrowserWindow | undefined;
   let removeTray: (() => void) | undefined;
+  let detachNotifications: (() => void) | undefined;
   function onQuit() {
+    detachNotifications?.();
     removeTray?.();
     protocol.unhandle('noyau');
     handling = false;
@@ -64,8 +67,9 @@ export async function runDesktop(product: DesktopProduct, directory: string, opt
     app.on('window-all-closed', onWindowsClosed);
     window = createProductWindow(product.window);
     if (product.tray) removeTray = attachTray(window, product.tray);
-    await window.loadURL(pageUrl);
     const mainWindow = window;
+    detachNotifications = product.notifications?.attach(Notification, () => showProductWindow(mainWindow));
+    await window.loadURL(pageUrl);
     await session.startHost({
       report(message) { void dialog.showMessageBox({ type: 'warning', message }); },
       confirmUpgrade: () => options?.confirmUpgrade?.(mainWindow),
@@ -82,6 +86,7 @@ export async function runDesktop(product: DesktopProduct, directory: string, opt
     return window;
   } catch (error) {
     try { await session.close(error); } finally {
+      detachNotifications?.();
       removeTray?.();
       if (product.tray) app.releaseSingleInstanceLock();
       app.off('before-quit', onQuit);

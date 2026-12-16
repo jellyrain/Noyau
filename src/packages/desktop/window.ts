@@ -22,6 +22,13 @@ export interface DesktopWindowControls {
 
 export const pageUrl = 'noyau://product/';
 
+export function showProductWindow(window: BrowserWindow) {
+  if (window.isDestroyed()) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+}
+
 export function createProductWindow(options: DesktopWindow = {}) {
   const {
     width = 840, height = 680, minWidth = 0, minHeight = 0, frame = true, titleBarStyle = 'default',
