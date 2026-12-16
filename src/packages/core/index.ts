@@ -19,7 +19,7 @@ export type { HostProduct, UpgradeDeclaration } from './upgrade';
 export { MigrationRecoveryError, type MigrationOptions, type HostMigrationOptions } from './migration';
 export type ProductSession = ReturnType<typeof openProduct>;
 
-export interface HostStartup {
+export interface HostStartup extends Pick<ActionContext, 'canUpdateInPlace'> {
   report(message: string): void | Promise<void>;
   confirmUpgrade?(): void | Promise<void>;
   read(path: string, body: string): Promise<Json>;
@@ -84,6 +84,7 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
   const database = migration.data;
   const { registry, servePage } = database;
   let readBack = false;
+  let canUpdateInPlace: HostStartup['canUpdateInPlace'];
 
   async function dispatch(request: Request, url: URL, entry: 'local' | 'guest'): Promise<Response> {
     const { pathname } = url;
@@ -143,7 +144,7 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
     let settled: Promise<void> | undefined;
     let failure: { error: unknown } | undefined;
     const context: ActionContext = {
-      directory,
+      directory, canUpdateInPlace,
       signal: shutdown.signal,
       transaction(run) {
         if (!active) return Promise.reject(new Error('模块操作已经结束'));
@@ -270,6 +271,7 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
     migration.confirm();
   }
   async function startHost(host: HostStartup) {
+    canUpdateInPlace = host.canUpdateInPlace;
     if (report) {
       await host.report(report.message);
       report.acknowledge();

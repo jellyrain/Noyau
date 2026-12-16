@@ -76,12 +76,15 @@ type UpdateStatus = {
   received?: number
   total?: number
   manifest?: string
+  canUpdateInPlace?: boolean
   reason?: string
   when?: 'now' | 'onExit'
 }
 ```
 
 初始状态为 `idle`。检查时为 `checking`。选中版本后，`data.version` 是目标产品版本。下载时 `received` 和 `total` 以字节计，响应未提供长度时省略 `total`。校验成功后，`manifest` 是只含所选条目的本地清单绝对路径。目标不符、下载中断或摘要不符时，`failed` 附带 `reason`，没有可交付的本地清单。下载失败后可以重试。
+
+`status` 操作在独立 Server 上还会返回 `canUpdateInPlace`，即当前安装是否支持原地升级。通过带 `upgrade` 的 [Server 发布包](../../guide/server-package.md#online)启动、产品标识与当前版本匹配且有 `update` 命令时为 `true`。普通包即使下载成功也返回 `false`。此字段不保证新版能通过安装时的复核。`check`、`download` 的返回值和桌面端的状态省略此字段。
 
 ### 在桌面 App 安装
 

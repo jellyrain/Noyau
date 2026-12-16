@@ -67,6 +67,7 @@ export default defineConfig({
           { name: 'credentials', text: '凭据管理 · Credentials' },
           { name: 'updates', text: '在线更新 · Updates' },
           { name: 'push', text: '推送渠道 · Push' },
+          { name: 'push-qq-bot', text: 'QQ 官方机器人' },
           { name: 'push-qq-onebot', text: 'QQ 提醒 · OneBot' },
         ].map(({ name, text }) => ({
           text,

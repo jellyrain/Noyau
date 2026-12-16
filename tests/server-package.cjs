@@ -1,11 +1,12 @@
 const assert = require('node:assert/strict');
 const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const { once } = require('node:events');
-const { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } = require('node:fs');
+const { createServer: createFeed } = require('node:http');
+const { copyFileSync, createReadStream, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } = require('node:fs');
 const { createRequire } = require('node:module');
 const { createServer } = require('node:net');
 const { machine, tmpdir, version: osVersion } = require('node:os');
-const { join, resolve } = require('node:path');
+const { dirname, join, resolve } = require('node:path');
 const { createInterface } = require('node:readline');
 const test = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -21,7 +22,7 @@ test('解压独立 Server，在本机产品页保存，前台停服后从原命�
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'noyau server ')));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
   const output = process.argv[2] ? resolve(process.argv[2]) : join(root, 'out');
-  execFileSync(process.execPath, [join(example, 'pack.cjs'), output], { stdio: 'inherit' });
+  require(join(example, 'pack.cjs'))(output);
   const { version, dependencies } = require(join(example, 'package.json'));
   const noyauVersion = dependencies['@rain-noyau/server'].replace(/^workspace:/, '');
   const { item, archive, entry } = unpackServer(output, root, { product: 'notes', version, noyauVersion });
@@ -54,7 +55,7 @@ test('解压独立 Server，在本机产品页保存，前台停服后从原命�
     } finally { await server.stop(); }
   }
   const system = windows ? osVersion() : readFileSync('/etc/os-release', 'utf8').match(/^PRETTY_NAME="(.*)"$/m)[1];
-  const upgrade = await verifyUpgrade(root, entry, item, expected, port, output);
+  const upgrade = await verifyUpgrade(t, root, entry, item, expected, port, output);
   const record = { ...item, system, entry, urls, expected, actual, upgrade };
   writeFileSync(archive + '.json', JSON.stringify(record, null, 2) + '\n');
 });
@@ -81,14 +82,68 @@ async function idlePort(requested = 0) {
   return port;
 }
 
-async function verifyUpgrade(root, entry, item, saved, port, output) {
+async function checkDownload(server, verify) {
+  async function call(name) {
+    const response = await fetch(server.url + '/api/modules/updates/' + name, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: 'null',
+    });
+    assert.equal(response.status, 200);
+    return (await response.json()).data;
+  }
+  async function waitFor(predicate) {
+    for (let i = 0; i < 1200; i++) {
+      const result = await call('status');
+      if (predicate(result)) return result;
+      assert.equal(result.status, 'downloading', result.reason);
+      await delay(25);
+    }
+    assert.fail('等待下载超时');
+  }
+  assert.equal((await call('check')).status, 'available');
+  assert.equal((await call('download')).status, 'downloading');
+  const failed = await waitFor(result => result.status === 'failed');
+  assert.match(failed.reason, /SHA-256/);
+  assert.equal(failed.manifest, undefined);
+  await verify('下载损坏，旧版仍在服务', failed);
+  assert.equal((await call('download')).status, 'downloading');
+  const progress = await waitFor(result => result.received > 0);
+  assert.equal(progress.status, 'downloading');
+  const page = await fetch(server.url);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /<html/);
+  await verify('下载期间继续访问网页和业务接口', progress);
+  const ready = await waitFor(result => result.status === 'ready');
+  assert.equal(ready.canUpdateInPlace, true);
+  await verify('下载完成，部署者尚未停服', ready);
+  return ready.manifest;
+}
+
+async function verifyUpgrade(t, root, entry, item, saved, port, output) {
   const updates = join(output, 'updates');
   const update = packUpdate(updates, '0.2.0');
   const command = windows ? 'notes\\update.cmd' : './notes/update';
-  const manifest = join(updates, 'manifest.json');
+  const next = Promise.withResolvers();
+  let corrupted = true;
+  const feed = createFeed((request, response) => {
+    if (request.url === '/manifest.json') return response.end(JSON.stringify([update]));
+    if (request.url !== '/' + update.file) return response.writeHead(404).end();
+    if (corrupted) return response.end('损坏的更新包');
+    const file = join(updates, update.file);
+    const stream = createReadStream(file);
+    stream.once('data', chunk => {
+      stream.pause();
+      response.write(chunk);
+      next.promise.then(() => stream.pipe(response));
+    });
+  });
+  feed.listen(0, '127.0.0.1');
+  await once(feed, 'listening');
+  t.after(() => { feed.close(); feed.closeAllConnections(); });
+  const args = ['--updates-url', 'http://127.0.0.1:' + feed.address().port + '/manifest.json'];
+  let manifest;
   const records = [];
   function prepare(path = manifest, failure) {
-    const result = spawnSync(...serverCommand(command, [path]), {
+    const result = spawnSync(...serverCommand(command, [path, ...args]), {
       cwd: root, windowsHide: true, encoding: 'utf8', timeout: 60000,
     });
     if (failure) {
@@ -111,7 +166,7 @@ async function verifyUpgrade(root, entry, item, saved, port, output) {
   }
   async function reopen(stage, message, recovery) {
     await idlePort(port);
-    const server = await start(root, entry, item.version, port);
+    const server = await start(root, entry, item.version, port, args);
     try {
       if (recovery) assert.match(server.log, recovery);
       assert.match(server.log, /资料版本 v1/);
@@ -119,10 +174,19 @@ async function verifyUpgrade(root, entry, item, saved, port, output) {
     } finally { await server.stop(); }
   }
   const busy = /资料目录正在使用/;
-  const running = await start(root, entry, item.version, port);
+  const running = await start(root, entry, item.version, port, args);
   try {
+    manifest = await checkDownload(running, async (stage, state) => {
+      await verify(running, stage, saved, state);
+      if (state.status === 'failed') corrupted = false;
+      if (state.status === 'downloading') next.resolve();
+    });
+    assert.equal(dirname(dirname(manifest)), join(root, '.noyau/downloads/notes'));
     await verify(running, 'Server 运行时拒绝更新', saved, prepare(manifest, busy));
-  } finally { await running.stop(); }
+  } finally {
+    next.resolve();
+    await running.stop();
+  }
   const { electron } = require('./fixtures/run-host.cjs');
   const desktop = [join(__dirname, 'fixtures/desktop-holds-server.cjs'), command, manifest];
   const held = execFileSync(windows ? electron : 'xvfb-run', windows ? desktop : ['-a', electron, '--no-sandbox', ...desktop],
@@ -133,8 +197,12 @@ async function verifyUpgrade(root, entry, item, saved, port, output) {
   copyFileSync(join(updates, update.file), join(root, update.file));
   writeFileSync(bad, JSON.stringify([{ ...update, sha256: '0'.repeat(64) }]));
   await reopen('更新包损坏', prepare(bad, /SHA-256/), /已恢复程序/);
-  await interrupt(root, command, [manifest], '准备更新');
+  await interrupt(root, command, [manifest, ...args], '准备更新');
   await reopen('更新中断', '准备更新', /检查候选程序.*已恢复程序/);
+  const unreadable = prepare();
+  writeFileSync(join(root, 'scenario'), '读回失败');
+  await reopen('新版首次读回失败', unreadable, /首次启动.*已恢复程序/);
+  rmSync(join(root, 'scenario'));
   const declined = prepare();
   writeFileSync(join(root, 'scenario'), '拒绝就绪');
   await reopen('产品拒绝就绪后自动提供旧版服务', declined, /首次启动.*已恢复程序/);
@@ -142,22 +210,25 @@ async function verifyUpgrade(root, entry, item, saved, port, output) {
   rmSync(join(root, 'scenario'));
   const interrupted = prepare();
   await idlePort(port);
-  await interrupt(root, entry, ['data dir', String(port)], '首次启动');
+  await interrupt(root, entry, ['data dir', String(port), ...args], '首次启动');
   await reopen('记下成功前中断', interrupted, /首次启动.*已恢复程序/);
   await reopen('恢复后再次启动', '未重试升级');
+  const report = join(root, 'background-version');
+  assert.equal(existsSync(report), false, '未就绪前候选程序不能启动后台工作');
   const message = prepare();
   await idlePort(port);
-  const server = await start(root, entry, update.version, port);
+  const server = await start(root, entry, update.version, port, args);
   const migrated = { ...saved, body: '新版正文：' + saved.body };
   try {
     assert.match(server.log, /升级成功.*资料版本 v2/);
     await verify(server, '正常升级', migrated, message);
+    assert.equal(readFileSync(report, 'utf8'), update.version);
   } finally { await server.stop(); }
   const cleanup = packUpdate(join(updates, 'cleanup'), '0.2.1');
   const ready = prepare(join(updates, 'cleanup/manifest.json'));
   await idlePort(port);
-  await interrupt(root, entry, ['data dir', String(port)], '清理保护点');
-  const resumed = await start(root, entry, cleanup.version, port);
+  await interrupt(root, entry, ['data dir', String(port), ...args], '清理保护点');
+  const resumed = await start(root, entry, cleanup.version, port, args);
   const final = { ...migrated, body: '停服时保存的笔记' };
   try {
     assert.match(resumed.log, /升级成功.*清理/);
@@ -183,9 +254,19 @@ async function verifyUpgrade(root, entry, item, saved, port, output) {
     assert.equal((await saving).status, 200);
     await stopping;
   } finally { await resumed.kill(); }
-  const reopened = await start(root, entry, cleanup.version, port);
-  try { await verify(reopened, 'Ctrl+C 等待在途写入后重开', final); }
-  finally { await reopened.stop(); }
+  const reopened = await start(root, entry, cleanup.version, port, args);
+  const latest = { ...final, body: '确认成功后继续保存的笔记' };
+  try {
+    await verify(reopened, 'Ctrl+C 等待在途写入后重开', final);
+    const saved = await fetch(reopened.url + '/api/modules/notes/update', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ where: {}, changes: latest }),
+    });
+    assert.equal((await saved.json()).data, 1);
+  } finally { await reopened.kill(); }
+  const recovered = await start(root, entry, cleanup.version, port, args);
+  try { await verify(recovered, '升级成功后写入并强退', latest); }
+  finally { await recovered.stop(); }
   return { update, cleanup, command, records };
 }
 
@@ -219,8 +300,8 @@ async function interrupt(root, entry, args, stage) {
   }
 }
 
-async function start(root, entry, version, port) {
-  const { child, lines, exit, terminate, kill } = foreground(root, entry, ['data dir', String(port)]);
+async function start(root, entry, version, port, args = []) {
+  const { child, lines, exit, terminate, kill } = foreground(root, entry, ['data dir', String(port), ...args]);
   let log = '';
   child.stderr.setEncoding('utf8').on('data', text => { log += text; });
   let stopped = false;

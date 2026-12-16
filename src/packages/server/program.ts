@@ -1,4 +1,4 @@
-import { writeSync } from 'node:fs';
+import { statSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import type { HostProduct, UpgradeDeclaration } from '@rain-noyau/core';
 import { readPackage } from '@rain-noyau/core/dist/artifact';
@@ -36,7 +36,14 @@ async function main() {
   process.on('SIGTERM', stop);
   process.on('disconnect', stop);
   process.on('message', (message: { stop?: boolean }) => { if (message?.stop) stop(); });
-  server = await serve(product, directory, Number(port), { upgradeId });
+  const command = join(process.argv[1], '../..', process.platform === 'win32' ? 'update.cmd' : 'update');
+  server = await serve(product, directory, Number(port), {
+    upgradeId,
+    canUpdateInPlace(name, version) {
+      return name === productName && version === product.upgrade.version &&
+        !!statSync(command, { throwIfNoEntry: false })?.isFile();
+    },
+  });
   console.log(`${productName} ${product.upgrade.version} · Node.js ${process.versions.node} · ${process.arch}`);
   console.log(`${upgradeId ? '升级成功' : '启动完成'}，资料目录 ${directory}，资料版本 v${dataVersion}。`);
   console.log(server.url);

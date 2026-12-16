@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QQ 提醒</title>
+<style>
+  body { margin: 2rem auto; padding: 0 1rem; max-width: 44rem; font: 1rem/1.6 system-ui; color: #233949 }
+  h1 { margin-bottom: 0 }
+  h2 { margin: 1.25rem 0 .5rem; font-size: 1.15rem }
+  p { margin: .3rem 0 .8rem; color: #4e6270 }
+  fieldset { padding: 0; margin: 0; min-width: 0; border: 0 }
+  .row { display: flex; align-items: end; gap: .7rem; flex-wrap: wrap; margin-top: .7rem }
+  label { flex: 1 1 11rem }
+  input, select, button { border: 1px solid #9aafbd; border-radius: .45rem; font: inherit; padding: .45rem .65rem; color: inherit; background: white }
+  input, select { display: block; margin-top: .2rem; width: 100%; box-sizing: border-box }
+  button { cursor: pointer }
+  button:hover { border-color: #085b77 }
+  button.primary { color: white; background: #086081; border-color: #086081 }
+  output, #state { display: block; padding: .8rem; border-radius: .5rem; white-space: pre-wrap; overflow-wrap: anywhere }
+  #state { background: #edf6f9; margin: 1rem 0 }
+  output { margin-top: 1rem; background: #f6f5ef }
+  output:empty { display: none }
+</style>
+<h1>QQ 提醒</h1>
+<p>本机模拟收件。请使用示例标识，消息只会出现在启动示例的终端里。</p>
+<fieldset disabled>
+  <label>推送渠道<select id="channel"><option value="qq-bot">QQ 官方机器人</option><option value="qq-onebot">OneBot 群聊</option></select></label>
+  <div id="state"></div>
+  <h2>接收目标</h2>
+  <div id="official">
+    <div class="row">
+      <label>应用标识<input id="appId" value="10001"></label>
+      <label>凭据引用<input id="ref" value="notice"></label>
+      <label>会话<select id="kind"><option value="openid">私聊</option><option value="group_openid">群聊</option></select></label>
+    </div>
+  </div>
+  <div class="row">
+    <label><span id="label">OpenID</span><input id="target" placeholder="例如 Alice"></label>
+    <button id="save" class="primary">保存配置</button>
+    <button id="history">查询所填目标的历史</button>
+  </div>
+  <h2>已保存的配置</h2>
+  <div class="row">
+    <button id="enable">启用</button><button id="disable">停用</button><button id="probe">测试连接</button>
+  </div>
+  <div class="row">
+    <label>测试消息<input id="message" value="测试提醒"></label>
+    <button id="send" class="primary">发送到已保存目标</button>
+  </div>
+</fieldset>
+<output id="result" aria-live="polite"></output>
+<script type="module" src="./qq.js"></script>
+</html>
