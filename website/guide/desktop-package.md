@@ -160,7 +160,7 @@ runDesktop({ ...product, tray }, join(__dirname, 'data'))
 2. 再关一次窗口，在另一个终端运行同一条命令。原窗口会重新显示，第二个进程随即退出。
 3. 保持后台驻留，执行 `node server.cjs`。此时应提示「资料目录正在使用」。从托盘选择「退出应用」，等第一个终端回到命令提示符，再执行 `node server.cjs`，应看到 Server 的访问地址。
 
-正式打包前，将资料目录改回用户主目录下的路径。若改用图标文件，可以传入 `icon: join(__dirname, 'tray.png')`，记得把 `tray.png` 加入 `packDesktop()` 的 `files`。启用下方的升级功能时，让产品工厂在返回的对象中包含同一份 `tray` 配置。普通关窗不会安装更新，调用 `update()` 通过校验后会完成收尾并退出。
+正式打包前，将资料目录改回用户主目录下的路径。若改用图标文件，可以传入 `icon: join(__dirname, 'tray.png')`，记得把 `tray.png` 加入 `packDesktop()` 的 `files`。启用下方的升级功能时，让产品工厂在返回的对象中包含同一份 `tray` 配置。普通关窗不会安装更新。默认调用 `update()` 会完成收尾并退出。要让用户下载后继续使用旧版，可选择[退出时安装](../extensions/updates/desktop.md)。
 
 [查看托盘配置和退出行为](../api/desktop.md#tray)
 

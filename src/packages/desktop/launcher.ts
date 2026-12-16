@@ -8,7 +8,7 @@ import { bindProductDirectory } from '@rain-noyau/core';
 import { portable, preparePortable } from './portable';
 import { runDesktop } from './index';
 import { readPackage } from './artifact';
-import { checkUpdate, installUpdate, loadProduct, verifyFile, type DesktopUpdate } from './update';
+import { checkUpdate, installUpdate, loadProduct, verifyFile, type InstallUpdate } from './update';
 
 function installForUser(installation: string) {
   if (existsSync(installation)) return;
@@ -63,14 +63,15 @@ async function main() {
   const directory = selected ? realpathSync.native(selected) :
     bindProductDirectory(installation, dataDirectory, { portable: pkg.portable });
   let updating = false;
-  function update(folder: string, item: DesktopUpdate) {
+  const update: InstallUpdate = (folder, item, when = 'now') => {
+    if (when !== 'now' && when !== 'onExit') throw new Error('无效的安装时机');
     if (updating) throw new Error('正在升级');
     checkUpdate(item, target, pkg.version);
     verifyFile(folder, item);
     writeFileSync(request, JSON.stringify({ folder: resolve(folder), item }), { flag: 'wx', mode: 0o600 });
     updating = true;
-    setImmediate(() => app.quit());
-  }
+    if (when === 'now') setImmediate(() => app.quit());
+  };
   await runDesktop(loadProduct(program, directory, format, update), directory, {
     portable: pkg.portable && !selected ? portable : undefined,
     upgradeId: app.commandLine.getSwitchValue('noyau-upgrade'),
