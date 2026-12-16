@@ -1,7 +1,8 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { copyFileSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { launchProduct, type CandidateInfo, type HostProduct, type ProductLauncher, type UpgradeDeclaration } from '@rain-noyau/core';
+import { launchProduct, type CandidateInfo, type ProductLauncher, type UpgradeDeclaration } from '@rain-noyau/core';
+import type { DesktopProduct } from './index';
 import { fileName, platform, productVersion, readPackage, sha256, type DesktopTarget, type Format } from './artifact';
 
 export interface DesktopUpdate {
@@ -35,7 +36,7 @@ export function loadProduct(program: string, directory: string, format: Format, 
   const app = join(program, 'resources/app');
   const pkg = readPackage(app);
   if (!pkg.entry || pkg.electronVersion !== process.versions.electron) throw new Error('缺少桌面入口');
-  const entry: HostProduct & { upgrade: UpgradeDeclaration } = require(join(app, pkg.entry))(directory, { format, update });
+  const entry: DesktopProduct & { upgrade: UpgradeDeclaration } = require(join(app, pkg.entry))(directory, { format, update });
   if (!entry.upgrade || entry.upgrade.version !== pkg.version) throw new Error('程序版本与升级声明不符');
   return entry;
 }

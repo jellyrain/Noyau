@@ -7,19 +7,43 @@
 从 `@rain-noyau/desktop` 导入。在 Electron 主进程的入口调用它，框架会注册页面协议、等待应用就绪并打开主窗口。
 
 ```ts
-function runDesktop(product: HostProduct, directory: string, options?: {
+interface DesktopProduct extends HostProduct {
+  tray?: DesktopTray
+}
+
+function runDesktop(product: DesktopProduct, directory: string, options?: {
   retryMigration?: boolean
   upgradeId?: string
   confirmUpgrade?(window: BrowserWindow): void | Promise<void>
 }): Promise<BrowserWindow>
 ```
 
-- `product` 指定要加载的页面和业务模块。
+- `product` 指定要加载的页面和业务模块。在产品入口上添加 [`tray`](#tray) 可启用后台驻留。
 - `directory` 指定资料目录。普通启动时会创建缺失的目录。升级时必须打开原目录。
 - 用户确认重试上一次失败的迁移后，传入 `{ retryMigration: true }`。[迁移历史资料](../guide/migration.md)
 - 使用 [固定入口](./launcher.md#launch-product) 时，把它给出的 `upgradeId` 原样传入。首次启动会在主窗口调用 `product.upgrade.read` 指定的操作，产品确认后由核心记录成功。回档后首次打开会显示失败阶段、实际程序版本、目录和资料版本。
 - 自行切换程序时，传入 `confirmUpgrade(window)`。主窗口加载后，通过产品页面读回原目录中的预期数据。确认整次升级成功后返回，框架才清理迁移保护点并启动任务。抛错或返回被拒绝的 Promise 会关闭会话并回到起始资料版本。
-- 启动成功后，Promise 返回 Electron 的 `BrowserWindow`。同一资料目录已由其他实例占用时，Promise 拒绝，通过目录别名启动也遵循这一规则。普通启动会弹出提示。带 `upgradeId` 的候选程序直接报告启动失败并退出，由固定入口处理恢复。
+- 启动成功后，Promise 返回 Electron 的 `BrowserWindow`。启用托盘后，再次启动同一桌面 App 打开同一资料目录时，会唤回原窗口，第二个进程正常退出。其他实例占用目录时，Promise 拒绝。通过目录别名启动也遵循这些规则。普通启动会弹出提示。带 `upgradeId` 的候选程序直接报告启动失败并退出，由固定入口处理恢复。
+
+## tray {#tray}
+
+`DesktopProduct` 和 `DesktopTray` 类型均从 `@rain-noyau/desktop` 导入。省略 `tray` 时，关闭最后一个窗口会退出应用。[运行托盘示例](../guide/desktop-package.md#tray)
+
+```ts
+interface DesktopTray {
+  icon: string | NativeImage
+  tooltip?: string
+  menu?(actions: { show(): void, quit(): void }): Menu
+}
+```
+
+- `icon` 是托盘图标的绝对路径或 Electron 的 `NativeImage`。请使用可见图标。
+- `tooltip` 是鼠标悬停时的提示，默认使用应用名称。
+- `menu(actions)` 在主窗口创建后调用，返回 Electron 的 `Menu`。省略时提供「打开」和「退出」。自定义菜单时，请保留退出入口。
+- `actions.show()` 恢复并聚焦原窗口。点击托盘图标也会恢复窗口。
+- `actions.quit()` 调用 Electron 的 `app.quit()`。两者都返回 `void`。开始退出时停止受理新工作，等已受理的写入和在途任务收尾后释放资料目录。不要用 `app.exit()` 强制退出代替这一流程。
+
+启用后，关闭主窗口会隐藏窗口，后台工作继续运行。应用按资料目录的真实路径在原 Electron `userData` 目录下使用独立子目录，让不同资料可分别启动。请在 Electron 就绪前调用 `runDesktop()`，由框架申请单实例锁。资料目录仍由核心独占，驻留期间独立 Server 无法接管。
 
 ## packDesktop() {#pack-desktop}
 
@@ -71,7 +95,7 @@ type UpdateFile = { version: string; file: string; sha256: string }
 function createProduct(directory: string, desktop: {
   format: 'zip' | 'exe' | 'tar.gz'
   update?(folder: string, item: UpdateFile): void
-}): ProductEntry & { upgrade: UpgradeDeclaration }
+}): DesktopProduct & { upgrade: UpgradeDeclaration }
 ```
 
 - `directory` 是资料目录的实际路径。`format` 是当前安装使用的发布格式。
