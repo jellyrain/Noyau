@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>检查更新</title>
+  <style>
+    body { max-width: 52rem; padding: 1.5rem; margin: auto; color: #1c3331; font: 15px/1.55 system-ui, sans-serif }
+    h1, h2 { margin: 0; font-weight: 650 }
+    h2 { margin: 1.8rem 0 .65rem; font-size: 1.2rem }
+    header, form, li { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap }
+    header, li { justify-content: space-between }
+    form { align-items: end; background: #f0f6f4; padding: 1rem; border-radius: .7rem }
+    button, input { box-sizing: border-box; height: 2.5rem; padding: 0 .7rem; border: 1px solid #b7cdc8; border-radius: .4rem; background: white; color: inherit; font: inherit }
+    input { display: block; margin-top: .25rem; width: 100% }
+    button { cursor: pointer }
+    button:hover { border-color: #147060 }
+    button.primary { background: #10695e; color: white; border-color: #10695e }
+    output { display: block; min-height: 1.55rem; color: #10695e; overflow-wrap: anywhere }
+    ul { padding: 0 }
+    li, td, th { padding: .8rem 0; border-bottom: 1px solid #dee9e6; text-align: left }
+    li div { flex: 1 1 15rem }
+    span { color: #10695e }
+    p { margin: .25rem 0; color: #526963 }
+    table { width: 100%; border-collapse: collapse; font-size: .9rem }
+    td { padding-right: .6rem }
+    td:last-child { overflow-wrap: anywhere; max-width: 18rem }
+  </style>
+</head>
+<body>
+  <header><h1>检查更新</h1><button id="run" class="primary">立即运行</button></header>
+  <output aria-live="polite"></output>
+  <h2>执行计划</h2>
+  <form>
+    <label>每日时刻<input type="time" name="time" required value="09:00"></label>
+    <label>时区<input name="timeZone" required value="Asia/Shanghai" list="zones"></label>
+    <datalist id="zones"><option>Asia/Shanghai</option><option>UTC</option><option>America/New_York</option></datalist>
+    <button class="primary">新建计划</button>
+    <button type="reset" hidden>取消</button>
+  </form>
+  <ul></ul>
+  <p id="empty">还没有执行计划。</p>
+  <h2>检查记录</h2>
+  <table>
+    <thead><tr><th>本机时间</th><th>结果</th><th>任务标识</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <script type="module" src="./plans.js"></script>
+</body>
+</html>

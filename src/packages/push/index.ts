@@ -5,25 +5,32 @@ export type PushMessage = { target: string | { [key: string]: Json }; message: s
 export type PushRequest = PushMessage & { channel: string };
 export type ChannelResult =
   | { status: 'accepted'; receipt: string }
-  | { status: 'failed' | 'unconfirmed'; reason: string };
+  | { status: 'failed'; reason: string; retryable?: boolean }
+  | { status: 'unconfirmed'; reason: string };
 export type ChannelAvailability = { available: true } | { available: false; reason: string };
 
 export interface PushChannel {
   readonly id: string;
+  readonly deduplicates?: boolean;
   availability(signal: AbortSignal): ChannelAvailability | Promise<ChannelAvailability>;
-  send(input: PushMessage, signal: AbortSignal): ChannelResult | Promise<ChannelResult>;
+  send(input: PushMessage, signal: AbortSignal, reminderId?: string): ChannelResult | Promise<ChannelResult>;
 }
 
 export type ReliablePushRequest = PushRequest & { dedupKey: string };
-export type PushResult = ChannelResult | { status: 'unavailable'; reason: string } | { status: 'pending'; reason?: string };
-export type PushRecord = { id: string; channel: string; target: PushMessage['target']; dedupKey?: string; result: PushResult };
+export type PushResult = ChannelResult | { status: 'unavailable' | 'skipped'; reason: string } | { status: 'pending'; reason?: string };
+export type PushRecord = { id: string; channel: string; target: PushMessage['target']; dedupKey?: string; attempts?: number; result: PushResult };
 
 const Deliveries = defineModel('delivery', { channel: '', target: '', result: '' });
 
 const Reminders = defineModel('reminder', {
   channel: '', target: '', dedupKey: '', message: '', result: '', pending: true,
-  digest: '', hidden: false,
+  digest: '', hidden: false, attempts: 0,
 });
+
+type Reminder = Saved<typeof Reminders.defaults>;
+
+const maxAttempts = 3;
+const availabilityCheckMs = 1_000;
 
 function encodeTarget(target: PushMessage['target']) {
   return JSON.stringify(target, (_, value) => {
@@ -32,8 +39,27 @@ function encodeTarget(target: PushMessage['target']) {
   });
 }
 
-function reminder(row: Saved<typeof Reminders.defaults>): PushRecord {
-  return { ...record(row), dedupKey: row.dedupKey };
+function reminder(row: Reminder): PushRecord {
+  return { ...record(row), dedupKey: row.dedupKey, attempts: row.attempts };
+}
+
+export function pushHistoryFields(tags: readonly string[]) {
+  const delivery = { channel: tags, target: tags, result: tags };
+  return {
+    'push:delivery': delivery,
+    'push:reminder': { ...delivery, dedupKey: tags, digest: tags, hidden: tags, attempts: tags },
+  };
+}
+
+function restoreHistory(use: UseModel) {
+  const reminders = use(Reminders);
+  for (const row of reminders.get({})) {
+    const { result } = reminder(row);
+    const history = result.status === 'pending'
+      ? { status: 'skipped', reason: ['从备份恢复，已跳过旧提醒', result.reason].filter(Boolean).join('。') }
+      : result;
+    reminders.update({ $ref: row.$ref }, { result: JSON.stringify(history), pending: false, message: '' });
+  }
 }
 
 export function registerPush(use: UseModel, input: ReliablePushRequest): PushRecord {
@@ -71,13 +97,16 @@ async function availabilityOf(channel: PushChannel, signal: AbortSignal): Promis
   }
 }
 
-async function deliver(channel: PushChannel, input: PushMessage, signal: AbortSignal): Promise<ChannelResult> {
+async function deliver(channel: PushChannel, input: PushMessage, signal: AbortSignal, reminderId?: string): Promise<ChannelResult> {
   try {
-    const result = await channel.send(input, signal);
+    const result = await channel.send(input, signal, reminderId);
     if (result?.status === 'accepted' && hasText(result.receipt)) {
       return { status: 'accepted', receipt: result.receipt };
     }
     if ((result?.status === 'failed' || result?.status === 'unconfirmed') && hasText(result.reason)) {
+      if (result.status === 'failed' && result.retryable === true) {
+        return { status: 'failed', reason: result.reason, retryable: true };
+      }
       return { status: result.status, reason: result.reason };
     }
     return { status: 'unconfirmed', reason: '未取得可核对的渠道回执' };
@@ -86,29 +115,78 @@ async function deliver(channel: PushChannel, input: PushMessage, signal: AbortSi
   }
 }
 
+async function sendReminder(row: Reminder, channel: PushChannel | undefined, { signal, transaction }: ModuleRuntime) {
+  const uncertain = reminder(row).result.status === 'unconfirmed';
+  if (uncertain && channel?.deduplicates !== true) return;
+  const availability = channel && await availabilityOf(channel, signal);
+  if (signal.aborted) return;
+  const where = { $ref: row.$ref, pending: true, result: row.result, attempts: row.attempts };
+  if (!channel || !availability?.available) {
+    const reason = availability && !availability.available ? availability.reason : '当前运行端未注册此渠道';
+    const result = JSON.stringify({ status: 'pending', reason });
+    if (!uncertain && row.result !== result) await transaction(use => use(Reminders).update(where, { result }));
+    return channel ? availabilityCheckMs : undefined;
+  }
+
+  const result = JSON.stringify({ status: 'unconfirmed', reason: '尚未记录渠道回执' });
+  const attempts = row.attempts + 1;
+  const canRepeat = attempts < maxAttempts && channel.deduplicates === true;
+  const claimed = await transaction(use => signal.aborted ? 0 :
+    use(Reminders).update(where, { pending: canRepeat, result, attempts }));
+  if (!claimed) return;
+  const sending = { $ref: row.$ref, result, attempts, message: row.message };
+  if (signal.aborted) {
+    await transaction(use => use(Reminders).update(sending, { pending: true, result: row.result, attempts: row.attempts }));
+    return;
+  }
+
+  const receipt = await deliver(channel, { target: JSON.parse(row.target), message: JSON.parse(row.message) }, signal, row.$ref);
+  const temporary = receipt.status === 'failed' && receipt.retryable === true;
+  const retry = (temporary && attempts < maxAttempts) || (receipt.status === 'unconfirmed' && canRepeat);
+  let outcome: PushResult = receipt;
+  if (receipt.status === 'failed' && uncertain) outcome = { status: 'unconfirmed', reason: receipt.reason };
+  else if (temporary && retry) outcome = { status: 'pending', reason: receipt.reason };
+  await transaction(use => use(Reminders).update(sending, { pending: retry, result: JSON.stringify(outcome) }));
+  if (retry) return attempts * 250;
+}
+
 async function sendPending(channels: ReadonlyMap<string, PushChannel>, runtime: ModuleRuntime) {
   const { signal, transaction } = runtime;
-  for await (const _ of runtime.changes()) {
+  let worker = Promise.resolve();
+  let timer: NodeJS.Timeout | undefined;
+  let deadlines = new Map<string, number>();
+
+  function enqueue() {
+    worker = worker.then(checkPending).catch(error => console.error('待发消息处理失败', error));
+    return worker;
+  }
+
+  async function checkPending() {
+    clearTimeout(timer);
+    if (signal.aborted) return;
     const pending = await transaction(use => use(Reminders).get({ pending: true }));
+    const waiting = new Map<string, number>();
+    let next = Infinity;
     for (const row of pending) {
       if (signal.aborted) return;
-      const channel = channels.get(row.channel);
-      if (!channel) continue;
-      const availability = await availabilityOf(channel, signal);
-      if (signal.aborted) return;
-      const where = { $ref: row.$ref, pending: true };
-      if (!availability.available) {
-        const result = JSON.stringify({ status: 'pending', reason: availability.reason });
-        if (row.result !== result) await transaction(use => use(Reminders).update(where, { result }));
-        continue;
+      let deadline = deadlines.get(row.$ref) ?? 0;
+      if (deadline <= performance.now()) {
+        const delay = await sendReminder(row, channels.get(row.channel), runtime);
+        if (!delay) continue;
+        deadline = performance.now() + delay;
       }
-      const result = JSON.stringify({ status: 'unconfirmed', reason: '尚未记录渠道回执' });
-      const claimed = await transaction(use => signal.aborted ? 0 :
-        use(Reminders).update(where, { pending: false, result }));
-      if (!claimed || signal.aborted) continue;
-      const receipt = await deliver(channel, { target: JSON.parse(row.target), message: JSON.parse(row.message) }, signal);
-      await transaction(use => use(Reminders).update({ $ref: row.$ref, result }, { result: JSON.stringify(receipt) }));
+      waiting.set(row.$ref, deadline);
+      next = Math.min(next, deadline);
     }
+    deadlines = waiting;
+    if (waiting.size && !signal.aborted) timer = setTimeout(enqueue, Math.max(1, next - performance.now()));
+  }
+
+  try {
+    for await (const _ of runtime.changes()) await enqueue();
+  } finally {
+    clearTimeout(timer);
+    await worker;
   }
 }
 
@@ -128,6 +206,7 @@ export function createPushModule(channels: readonly PushChannel[], { reliable = 
     management: ['clearHistory'],
     models: reliable ? [Deliveries, Reminders] : [Deliveries],
     background: reliable ? runtime => sendPending(registered, runtime) : undefined,
+    afterRestore: reliable ? restoreHistory : undefined,
     registerPush: reliable ? (input, use) => {
       const { channel, target, message } = request(input);
       if (!input || typeof input !== 'object' || !('dedupKey' in input) || !hasText(input.dedupKey) ||
