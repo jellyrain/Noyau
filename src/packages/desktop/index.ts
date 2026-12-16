@@ -1,14 +1,15 @@
-import { app, BrowserWindow, dialog, protocol } from 'electron';
+import { app, type BrowserWindow, dialog, protocol } from 'electron';
 import { DataDirectoryInUseError, MigrationRecoveryError, openProduct, type HostMigrationOptions, type HostProduct } from '@rain-noyau/core';
 import { attachTray, claimDesktop, type DesktopTray } from './tray';
+import { createProductWindow, pageUrl, type DesktopWindow } from './window';
 
+export type { DesktopWindow, DesktopWindowControls } from './window';
 export type { DesktopTray } from './tray';
 
 export interface DesktopProduct extends HostProduct {
+  window?: DesktopWindow;
   tray?: DesktopTray;
 }
-
-const pageUrl = 'noyau://product/';
 
 export async function runDesktop(product: DesktopProduct, directory: string, options?: HostMigrationOptions<BrowserWindow>) {
   if (product.tray) directory = claimDesktop(directory, !!(options?.upgradeId || options?.confirmUpgrade));
@@ -61,15 +62,7 @@ export async function runDesktop(product: DesktopProduct, directory: string, opt
     handling = true;
     app.once('before-quit', onQuit);
     app.on('window-all-closed', onWindowsClosed);
-    window = new BrowserWindow({
-      width: 840,
-      height: 680,
-      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
-    });
-    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    window.webContents.on('will-navigate', event => {
-      if (!event.url.startsWith(pageUrl)) event.preventDefault();
-    });
+    window = createProductWindow(product.window);
     if (product.tray) removeTray = attachTray(window, product.tray);
     await window.loadURL(pageUrl);
     const mainWindow = window;
