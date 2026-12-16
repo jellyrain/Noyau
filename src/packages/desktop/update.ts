@@ -41,14 +41,15 @@ export function loadProduct(program: string, directory: string, format: Format, 
   return entry;
 }
 
-function unpackProgram(file: string, stage: string, { product, format }: DesktopTarget, version: string, directory: string) {
+function unpackProgram(file: string, stage: string, { product, format, portable }: DesktopTarget, version: string, directory: string) {
+  const root = portable ? product + '/program' : product;
   if (format === 'exe') execFileSync(file, ['--extract', stage], { windowsHide: true });
-  else execFileSync('tar', ['-xf', file, '-C', stage, product + '/current'], { windowsHide: true });
-  const program = join(stage, product, 'current');
+  else execFileSync('tar', ['-xf', file, '-C', stage, root + '/current'], { windowsHide: true });
+  const program = join(stage, root, 'current');
   const pkg = readPackage(join(program, 'resources/app'));
   if (pkg.productName !== product || pkg.version !== version || !pkg.electronVersion ||
       pkg.electronVersion !== readFileSync(join(program, 'version'), 'utf8').trim() ||
-      pkg.directory !== directory || pkg.platform !== platform || pkg.arch !== process.arch) {
+      !!pkg.portable !== !!portable || pkg.directory !== directory || pkg.platform !== platform || pkg.arch !== process.arch) {
     throw new Error('更新包中的程序与产品、平台或运行时不匹配');
   }
   return program;
@@ -86,7 +87,7 @@ export function installUpdate(options: UpdateOptions) {
   const args = process.argv.slice(1).filter(arg => !arg.startsWith('--noyau-'));
   args.push('--noyau-installation=' + installation, '--noyau-request=' + request);
   return launchProduct({
-    installation, directory: dataDirectory,
+    installation, directory: dataDirectory, portable: target.portable,
     command: (program, directory, id) => [
       executable(program, target), ...args, '--noyau-directory=' + directory, '--noyau-upgrade=' + (id ?? ''),
     ],

@@ -6,6 +6,7 @@ import { registerModules, type RegisteredModule, type RegisteredOperation } from
 import { ModuleObservation } from './observation';
 import { inside, loadPages } from './pages';
 import { openMigratedData, type MigrationOptions } from './migration';
+import { pausePortableWork } from './portable';
 import { firstLaunch, recoveryReport, requireDatabase, type HostProduct } from './upgrade';
 
 const { version } = require('../package.json') as { version: string };
@@ -13,6 +14,7 @@ const { version } = require('../package.json') as { version: string };
 export { DataDirectoryInUseError } from './directory-lock';
 export { loadPages } from './pages';
 export { bindProductDirectory, launchProduct, type CandidateInfo, type ProductLauncher } from './launcher';
+export type { PortableOptions } from './portable';
 export type { HostProduct, UpgradeDeclaration } from './upgrade';
 export { MigrationRecoveryError, type MigrationOptions, type HostMigrationOptions } from './migration';
 export type ProductSession = ReturnType<typeof openProduct>;
@@ -67,6 +69,7 @@ export function openProduct(product: HostProduct, directory: string, options: Mi
 function openSession(product: HostProduct, directory: string, lock: DirectoryLock, options: MigrationOptions) {
   const maxDraftBytes = product.maxDraftBytes ?? 1024 * 1024;
   if (!Number.isSafeInteger(maxDraftBytes) || maxDraftBytes < 1) throw new RangeError('maxDraftBytes 须为正整数');
+  const paused = pausePortableWork(directory, lock, options.portable);
   lock.recover();
   const launch = options.upgradeId ? firstLaunch(product, directory, lock, options.upgradeId) : undefined;
   const report = launch ? undefined : recoveryReport(product, directory, lock);
@@ -200,7 +203,7 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
     return 'transaction' in operation ? enqueue(work) : track(work());
   }
   function startBackground() {
-    if (started || closed || migration.awaitingConfirmation) return;
+    if (paused || started || closed || migration.awaitingConfirmation) return;
     started = true;
     for (const module of product.modules) {
       const run = module.background;

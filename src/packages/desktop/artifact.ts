@@ -5,6 +5,7 @@ export type Format = 'zip' | 'exe' | 'tar.gz';
 export interface DesktopTarget {
   product: string;
   format: Format;
+  portable?: boolean;
 }
 
 export function fileName({ product, format }: DesktopTarget, version: string) {
