@@ -4,7 +4,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
 const { openProduct } = require('../src/packages/core');
-const { notes, tasks } = require('./fixtures/migration-host.cjs');
+const { check } = require('./fixtures/acceptance.cjs');
 const { electron, runHostFixture } = require('./fixtures/run-host.cjs');
 
 function fixture(t) {
@@ -35,6 +35,59 @@ test('从历史资料依次迁至目标版本，重新打开沿用已验证的�
   assert.throws(() => f.open(undefined), /v3/);
 });
 
+test('新增业务唯一键有冲突时两步迁移回到 v1，产品保留进度较高的记录后两端沿用其引用', { timeout: 60000 }, async t => {
+  const { serve } = require('../src/packages/server');
+  const { request } = require('./fixtures/task-host.cjs');
+  const { product } = require('./fixtures/key-migration.cjs');
+  const { directory, product: { page } } = fixture(t);
+  const desktop = version => runHostFixture(electron, 'key-migration.cjs', [directory, page, version]);
+  const original = await serve(product(page, 1), directory, 0);
+  const records = [];
+  try {
+    for (const episode of [3, 9]) {
+      records.unshift(await request(['series', 'save', { work: '旧名称', season: 1, slug: 'old-' + episode, episode }], original.url));
+    }
+  } finally { await original.close(); }
+
+  await assert.rejects(serve(product(page, 3, false), directory, 0), /业务唯一键冲突.*series:season.*已恢复.*v1/);
+  const restored = (await desktop('1')).records;
+  assert.deepEqual(restored, records);
+  const expected = [{ ...records[0], work: '星空', slug: 'star-1' }];
+  const migrated = await serve(product(page, 3), directory, 0, { retryMigration: true });
+  try {
+    assert.deepEqual(await request(['series'], migrated.url), expected);
+    await assert.rejects(request(['series', 'save', { work: '星空', season: 1, slug: 'another' }], migrated.url), /业务唯一键冲突/);
+  } finally { await migrated.close(); }
+  const reopened = await desktop('3');
+  assert.deepEqual(reopened.records, expected);
+  assert.match(reopened.conflict, /业务唯一键冲突/);
+  t.diagnostic(JSON.stringify({ restored, migrated: reopened.records, conflict: reopened.conflict }));
+});
+
+test('迁移步骤用未声明业务唯一键的旧模型读取时，仍受已有约束保护', async t => {
+  const { serve } = require('../src/packages/server');
+  const { defineModel } = require('../src/packages/extension-contract');
+  const { request } = require('./fixtures/task-host.cjs');
+  const { product } = require('./fixtures/key-migration.cjs');
+  const { directory, product: { page } } = fixture(t);
+  const current = { page, modules: product(page, 3).modules };
+  const server = await serve(current, directory, 0);
+  try {
+    for (const season of [1, 2]) {
+      await request(['series', 'save', { work: '星空', season, slug: 'star-' + season }], server.url);
+    }
+  } finally { await server.close(); }
+  const Legacy = defineModel('season', { work: '', season: 0, episode: 0, slug: '' });
+  const migration = { version: 2, steps: {
+    1(_, use) {
+      const seasons = use('series', Legacy);
+      seasons.update({ season: 2 }, { slug: 'star-1' });
+      seasons.remove({ season: 1 });
+    },
+  }, validate() {} };
+  assert.throws(() => openProduct({ ...current, migration }, directory).close(), /业务唯一键冲突.*已恢复.*v1/);
+});
+
 test('目标库校验后仍无法打开时恢复原库，新资料目录直接使用目标版本', t => {
   const f = fixture(t);
   const migration = { version: 2, steps: {
@@ -58,35 +111,32 @@ test('从正式资料目录校验迁移后的附件引用，失效时保留原�
   assert.equal(fs.readFileSync(join(f.directory, '正文'), 'utf8'), '第一版');
 });
 
-test('两端在迁移及自动恢复中先后强退，原端和接管端都能读回 v1', { timeout: 120000 }, async t => {
+test('清缓存后停用任务和主题，迁移及自动恢复中先后强退，两端仍能读回 v1', { timeout: 120000 }, async t => {
   for (const [owner, other] of [[process.execPath, electron], [electron, process.execPath]]) {
     for (const [crash, restore, next] of [['第二步中', '清理副本中', owner], ['安装中', '还原文件中', other]]) {
       const { directory, product } = fixture(t);
-      const writing = openProduct({ ...product, modules: [notes, tasks] }, directory);
-      async function save(module, name, input) {
-        const response = await writing.handle(new Request('http://product/api/modules/' + module + '/' + name, {
-          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
-        }));
-        assert.equal(response.status, 200);
-        return (await response.json()).data;
-      }
-      let id;
-      try {
-        await save('notes', 'save', '已保存正文');
-        id = await save('tasks', 'seed', null);
-      } finally { await writing.close(); }
       fs.writeFileSync(join(directory, '附件'), Buffer.from([0, 255, 80, 128]));
       fs.writeFileSync(join(directory, '设置'), '夜间模式');
       fs.mkdirSync(join(directory, '未分类'));
-      fs.writeFileSync(join(directory, '未分类', '原文'), '手写草稿');
+      fs.writeFileSync(join(directory, '未分类', '原图'), Buffer.from([1, 0, 255]));
       const run = (host, mode, kill) => runHostFixture(host, 'migration-host.cjs', [directory, product.page, mode], kill);
+      const { id, before, removed, after } = await run(owner, '清缓存');
+      assert.ok(id);
+      const expected = {
+        notes: ['已保存正文'], tasks: [{ id, name: '旧扩展任务', status: 'pending' }], theme: 'dark',
+        attachment: [0, 255, 80, 128], setting: '夜间模式', unclassified: [1, 0, 255], thumbnails: [],
+      };
+      const original = { ...expected, thumbnails: ['缩略图'] };
+      assert.deepEqual(before, original);
+      assert.equal(removed, 1);
+      assert.deepEqual(after, expected);
       assert.deepEqual(await run(owner, crash, true), { interrupted: crash });
       assert.deepEqual(await run(next, restore, true), { interrupted: restore });
       assert.match((await run(next, '读取失败报告')).message, /迁移中断.*已恢复.*v1/);
-      assert.deepEqual(await run(other, '核对'), {
-        notes: ['已保存正文'], tasks: [{ id, name: '旧扩展任务', status: 'pending' }],
-        attachment: [0, 255, 80, 128], setting: '夜间模式', unclassified: '手写草稿',
-      });
+      const host = owner === electron ? 'desktop' : 'server';
+      check(t, `migration/${host}/${crash}`, {
+        before: original, removed: 1, after: expected, restored: expected,
+      }, { before, removed, after, restored: await run(other, '核对') });
     }
   }
 });

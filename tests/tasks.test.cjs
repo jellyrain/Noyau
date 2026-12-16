@@ -10,6 +10,7 @@ const { defineModel } = require('../src/packages/extension-contract');
 const { createTasksModule, every } = require('../src/packages/tasks');
 const { limitDatabasePages } = require('./fixtures/limited-storage.cjs');
 const { electron, runHostFixture } = require('./fixtures/run-host.cjs');
+const { check } = require('./fixtures/acceptance.cjs');
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'noyau-tasks-'));
@@ -231,12 +232,16 @@ test('库存加 10 后强退，接管端按安全重试声明处理原标识，�
       assert.deepEqual(first.records, [{ id, name: 'add-stock', status: 'running' }]);
       const recovered = await open(next, 'recover');
       const status = retry === 'safe' ? 'completed' : 'unconfirmed';
-      assert.deepEqual(recovered.records, [{ id, name: 'add-stock', status }]);
-      assert.deepEqual(recovered.calls, retry === 'safe' ? [id] : []);
       const inspected = await open(owner, 'inspect');
-      assert.deepEqual(inspected.records, recovered.records);
-      assert.deepEqual(inspected.calls, []);
-      assert.deepEqual(inspected.stock.map(({ count, applied }) => ({ count, applied })), [{ count: 10, applied: [id] }]);
+      const host = owner === electron ? 'desktop' : 'server';
+      const records = [{ id, name: 'add-stock', status }];
+      check(t, `task/${host}/${retry}`, {
+        recovered: { records, calls: retry === 'safe' ? [id] : [] },
+        reopened: { records, calls: [] }, stock: [{ count: 10, applied: [id] }],
+      }, {
+        recovered, reopened: { records: inspected.records, calls: inspected.calls },
+        stock: inspected.stock.map(({ count, applied }) => ({ count, applied })),
+      });
     }
   }
 });

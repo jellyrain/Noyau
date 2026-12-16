@@ -43,6 +43,12 @@ module.exports = (directory, args) => {
     return true;
   };
   const operations = product.modules[0].operations;
+  if (stage === '读回失败') operations.get = () => { throw new Error('无法读取新版笔记'); };
+  product.modules.push({
+    id: 'report',
+    operations: {},
+    async background() { fs.writeFileSync('background-version', product.upgrade.version); },
+  });
   const update = operations.update;
   operations.update = async (input, use) => {
     const count = update(input, use);

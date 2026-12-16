@@ -12,6 +12,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { promisify } = require('node:util');
 const { chromium, _electron: electron } = require('playwright-core');
 const { limitDatabasePages } = require('./fixtures/limited-storage.cjs');
+const { check } = require('./fixtures/acceptance.cjs');
 
 const examples = path.resolve(__dirname, '../src/examples');
 const fromServer = createRequire(path.join(examples, 'server/package.json'));
@@ -25,9 +26,17 @@ function runDesktopFixture(name, directory) {
   return run(electronExecutable, args, { timeout: 15000 });
 }
 
+async function expectBusy(launch, stream) {
+  let message;
+  await assert.rejects(launch, error => {
+    message = error[stream]?.split(/\r?\n/).find(line => line.includes(directoryBusy))?.replace(/^\w*Error: /, '');
+    return error.code === 1 && message === directoryBusy;
+  });
+  return message;
+}
+
 function expectDesktopBusy(directory) {
-  return assert.rejects(runDesktopFixture('desktop-dialog.cjs', directory),
-    error => error.code === 1 && error.stdout.split(/\r?\n/).includes(directoryBusy));
+  return expectBusy(runDesktopFixture('desktop-dialog.cjs', directory), 'stdout');
 }
 
 async function killAndWait(child, pid = child.pid) {
@@ -648,27 +657,30 @@ test('两端报告占用，持有方强制终止后立即换端读回已保存�
     return [await page.getByLabel('标题', { exact: true }).inputValue(), await page.getByLabel('正文').inputValue()];
   }
 
+  let desktopBusy, serverBusy;
   const server = await openServerPage(browser, directory, 'react');
   try {
     await save(server.page, 'Server 保存', '交接测试 A');
-    await expectDesktopBusy(alias);
+    desktopBusy = await expectDesktopBusy(alias);
   } finally {
     await server.crash();
   }
 
   const desktop = await openDesktopPage(alias, 'vue');
   try {
-    assert.deepEqual(await read(desktop.page), ['Server 保存', '交接测试 A']);
+    check(t, 'handoff/server', { busy: directoryBusy, note: ['Server 保存', '交接测试 A'] },
+      { busy: desktopBusy, note: await read(desktop.page) });
     await save(desktop.page, 'App 保存', '交接测试 B');
-    await assert.rejects(run(process.execPath, [path.join(examples, 'server'), directory, '0'],
-      { timeout: 15000 }), error => error.code === 1 && error.stderr.includes(directoryBusy));
+    serverBusy = await expectBusy(run(process.execPath, [path.join(examples, 'server'), directory, '0'],
+      { timeout: 15000 }), 'stderr');
   } finally {
     await desktop.crash();
   }
 
   const reopened = await openServerPage(browser, directory, 'react');
   try {
-    assert.deepEqual(await read(reopened.page), ['App 保存', '交接测试 B']);
+    check(t, 'handoff/desktop', { busy: directoryBusy, note: ['App 保存', '交接测试 B'] },
+      { busy: serverBusy, note: await read(reopened.page) });
   } finally {
     await reopened.close();
   }
@@ -772,7 +784,7 @@ test('Server 停服时桌面仍提示占用，完成在途保存后桌面立即�
     await desktop?.close();
     await rm(directory, { recursive: true, force: true, maxRetries: 3 });
   });
-  server = await serve({ ...product, modules: [{ ...notes, operations }] }, directory, 0);
+  server = await serve({ page: product.page, modules: [{ ...notes, operations }] }, directory, 0);
   browser = await chromium.launch({ channel: 'chrome' });
   const page = await browser.newPage();
   await page.goto(server.url);
@@ -796,7 +808,7 @@ test('Server 停服时桌面仍提示占用，完成在途保存后桌面立即�
   assert.equal(await desktop.page.getByLabel('正文').inputValue(), '停服前的正文');
 });
 
-test('提交途中强退，原端与接管端都读回完整的一版', { timeout: 60000 }, async () => {
+test('提交途中强退，原端与接管端都读回完整的一版', { timeout: 60000 }, async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'noyau-interrupted-save-'));
   const browser = await chromium.launch({ channel: 'chrome' });
   try {
@@ -816,8 +828,10 @@ test('提交途中强退，原端与接管端都读回完整的一版', { timeou
           await openServerPage(browser, directory, 'react');
         try {
           await editor.page.getByText(/^Noyau \d/).waitFor();
-          assert.equal(await editor.page.getByLabel('标题', { exact: true }).inputValue(), '旧标题');
-          assert.equal(await editor.page.getByLabel('正文').inputValue(), '旧正文');
+          check(t, `save/${host}/${reader}`, ['旧标题', '旧正文'], [
+            await editor.page.getByLabel('标题', { exact: true }).inputValue(),
+            await editor.page.getByLabel('正文').inputValue(),
+          ]);
         } finally {
           await editor.close();
         }

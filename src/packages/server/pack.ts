@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, cpSync, mkdirSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 import { platform, sha256 } from '@rain-noyau/core/dist/artifact';
 import { buildPackages, copyProduct, writeJson, type PackageOptions } from '@rain-noyau/core/dist/pack';
 
@@ -60,7 +60,7 @@ export function packServer(options: ServerPackageOptions) {
     const file = `${product}-${version}-server-${platform}-${arch}.${format}`;
     const path = join(artifacts, file);
     const flags = windows ? ['-acf'] : ['--mode=u-s,g-s,go-w', '-czf'];
-    execFileSync('tar', [...flags, path, '-C', content, product]);
+    execFileSync('tar', [...flags, relative(content, path), product], { cwd: content });
     return [{
       product, version, runtime: 'server', platform, arch, format, file,
       noyauVersion, nodeVersion: process.versions.node, sha256: sha256(path),

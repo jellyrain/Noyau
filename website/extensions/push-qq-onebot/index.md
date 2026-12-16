@@ -7,7 +7,7 @@
 在产品包所在目录安装与宿主版本一致的推送规范包和实现包。
 
 ```sh
-pnpm add --save-exact @rain-noyau/push@0.6.0 @rain-noyau/push-qq-onebot@0.6.0
+pnpm add --save-exact @rain-noyau/push@0.7.0 @rain-noyau/push-qq-onebot@0.7.0
 ```
 
 下面的产品入口从宿主环境读取服务地址和可选的 token。将创建的模块加入产品现有的 `modules`。凭据只传给宿主中的渠道实现。
@@ -35,7 +35,46 @@ for (const target of [{ user_id: '123456789' }, { group_id: '987654321' }]) {
 }
 ```
 
-## 用最小笔记核对四条消息 {#verify}
+要让用户在页面上保存或修改群号、停用 OneBot、单独检查连接和发送测试消息，参阅[分别管理收件箱与 OneBot](../push/index.md#managed)。其中的产品入口只向本机页面授权，连接和测试消息共用后台指定的服务地址。
+
+## 改用凭据引用
+
+按[凭据指南](../credentials/index.md)准备 `credentials`，通过本机凭据库或外部来源提供引用 `bot` 对应的 OneBot token。把入口中的 `qq` 和产品声明换成以下内容。
+
+```js [product.cjs]
+const qq = createOneBotChannel({
+  baseUrl: process.env.ONEBOT_URL,
+  credentialRefs: ['bot'],
+})
+module.exports = {
+  page: join(__dirname, 'ui'),
+  modules: [credentials, createPushModule([qq], { managed: true, reliable: true, credentials })],
+  managementAccess: { push: {
+    configure: 'local', setEnabled: 'local', testConnection: 'local', testSend: 'local',
+  } },
+}
+```
+
+在本机产品页保存测试群，启用后确认连接正常再发送测试消息。请将示例编号换成自己的测试群号。
+
+```js
+import {
+  configurePushChannel, setPushChannelEnabled, testPushConnection, sendTestPush,
+} from '@rain-noyau/push/client'
+
+const channel = 'qq-onebot'
+await configurePushChannel({ channel, target: { group_id: '987654321' }, credentialRef: 'bot' })
+await setPushChannelEnabled({ channel, enabled: true })
+const check = await testPushConnection({ channel })
+if (check.available) console.log(await sendTestPush({ channel, message: '测试提醒' }))
+else console.log(check.reason)
+```
+
+连接正常时，核对群里的「测试提醒」及返回的消息编号。凭据缺失时，页面提示重新授权。使用 [registerPush()](../push/api.md#register-push) 登记的待发消息会保留到授权恢复。停用或换群后，旧提醒会被跳过。
+
+## 用最小笔记手动验证推送 {#verify}
+
+这项验证可选。以下操作会向测试好友和测试群各发送两条真实消息。只想运行仓库的自动化测试时，无需配置 OneBot 服务。
 
 先按[准备示例](../../examples/notes.md#准备示例)构建仓库。选择本机的一个测试资料目录、一位允许接收测试消息的好友和一个测试群。用本机文件保存配置，两个宿主读取同一份文件。
 
@@ -63,14 +102,7 @@ pnpm --filter @noyau-example/desktop exec electron . "--data-dir=$notesDir" "--o
 pnpm serve "$notesDir" 3210 "--onebot-config=$configFile"
 ```
 
-4. 按 `Ctrl+C` 停服，再用原命令打开桌面 App。核对四条记录及编号，确认两个会话均只有本轮预期的两条消息。验收时可用下表记录实际值。
-
-| 发送端 | 会话 | 消息编号 | 已核对的正文与时间 |
-| --- | --- | --- | --- |
-| 桌面 App | 好友 | | |
-| 桌面 App | 群 | | |
-| 独立 Server | 好友 | | |
-| 独立 Server | 群 | | |
+4. 按 `Ctrl+C` 停服，再用原命令打开桌面 App。核对四条记录及编号，确认两个会话均只有本轮预期的两条消息。
 
 若要复验鉴权拒绝，在启用鉴权的测试服务上，临时改用无效 token 并重启示例。再次导出后文件仍生成，提醒记录应显示「发送失败」和 HTTP 状态码。服务仅异步受理、缺消息编号或等候回执时超时、断线，记录会显示「结果待确认」。切换运行端可读回这些结果，打开页面只会查询记录。
 

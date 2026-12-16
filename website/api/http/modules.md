@@ -20,6 +20,8 @@ const { data, version } = await response.json()
 
 成功响应为 `{ data, version }`。`data` 是操作结果，`version` 是框架的版本字符串。独立 Server 的局域网访客须满足当前访问设置。
 
+宿主在执行[管理操作](../product-entry.md#management-access)前核对当前入口。权限不足时返回 HTTP 403，操作不会执行。直接发起请求和页面调用遵守同一规则，正文、查询参数和请求头均不能指定后台身份。
+
 | 状态码 | 含义 |
 | --- | --- |
 | 400 | 请求正文无效，或模块拒绝输入 |
@@ -36,4 +38,4 @@ const { data, version } = await response.json()
 
 ## GET /api/modules/:module/:operation {#observe}
 
-对模块列入 `observable` 的读取操作发起 GET，请求无需正文。响应含 `{ data, version, revision }`，其中 `revision` 是当前运行实例为模块分配的不透明标记。下一次请求可以用 `?since=<编码后的 revision>` 等待已提交的变更。标记过期时立即返回当前快照，标记仍有效且本轮等待结束时返回 HTTP 204。收到 204 后可以带原标记继续等待。[主题端点示例](../../extensions/theme/http.md)
+对模块列入 `observable` 的读取操作发起 GET，请求无需正文。若读取操作同时列入 `management`，宿主会在等待变更前检查与 POST 相同的权限，未授权时返回 HTTP 403。响应含 `{ data, version, revision }`，其中 `revision` 是当前运行实例为模块分配的不透明标记。下一次请求可以用 `?since=<编码后的 revision>` 等待已提交的变更。标记过期时立即返回当前快照，标记仍有效且本轮等待结束时返回 HTTP 204。收到 204 后可以带原标记继续等待。[主题端点示例](../../extensions/theme/http.md)

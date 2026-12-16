@@ -154,6 +154,59 @@ tar -xzf 1.0.0/hello-1.0.0-server-ubuntu-x64.tar.gz
 
 第一次启动会绑定用户主目录下的 `.hello-noyau`。停服时 Server 等待在途写入结束并释放目录。`update` 校验更新包的 SHA-256、目标平台和版本，再用包中的 Node.js 检查产品声明。命令返回时端口仍然关闭。最后一次 `serve` 才切换程序，日志应包含 `hello 1.1.0`、升级成功、实际资料目录和资料版本。此时打开原地址，仍能看到问候语。
 
+### 在运行中下载，再安排停服 {#online}
+
+想让用户在停服前就拿到新版，请在生成两个版本前完成下面的改动。在项目目录执行 `pnpm add --save-exact @rain-noyau/updates`。在 `release.cjs` 读取 `version` 后，加入下面的代码。
+
+```js
+const { homedir } = require('node:os')
+const { join } = require('node:path')
+const { createUpdatesModule, manifestSource } = require('@rain-noyau/updates')
+
+const updates = createUpdatesModule({
+  product: 'hello',
+  version,
+  source: manifestSource('http://127.0.0.1:45211/manifest.json'),
+  directory: join(homedir(), '.hello-downloads'),
+})
+```
+
+在同一文件中，将 `modules: [...product.modules, {` 改成 `modules: [...product.modules, updates, {`，并在 `modules` 前添加以下属性，只允许本机调用。
+
+```js
+managementAccess: { updates: { check: 'local', download: 'local', status: 'local' } },
+```
+
+按上面的步骤打包两个版本。在 `dist` 目录新建 `feed.cjs`，只提供实际打出的新版和清单。
+
+```js [feed.cjs]
+const { createReadStream } = require('node:fs')
+const { createServer } = require('node:http')
+const [item] = require('./1.1.0/manifest.json')
+
+createServer((request, response) => {
+  if (request.url === '/manifest.json') return response.end(JSON.stringify([item]))
+  if (request.url !== '/' + item.file) return response.writeHead(404).end()
+  createReadStream('./1.1.0/' + item.file).pipe(response)
+}).listen(45211, '127.0.0.1')
+```
+
+在 `dist` 运行 `node feed.cjs`。另开终端，在同一目录解压并运行 1.0.0，先保留服务。在第三个终端执行以下命令。使用 Windows PowerShell 时，将 `curl` 写成 `curl.exe`。
+
+```sh
+curl -H "Content-Type: application/json" -d null http://127.0.0.1:3210/api/modules/updates/check
+curl -H "Content-Type: application/json" -d null http://127.0.0.1:3210/api/modules/updates/download
+curl -H "Content-Type: application/json" -d null http://127.0.0.1:3210/api/modules/updates/status
+```
+
+第一条命令应返回 `available` 和版本 `1.1.0`。第二条启动下载。重复最后一条直到 `data.status` 变为 `ready`，此时仍能在原地址浏览网页。记录 `data.manifest` 返回的绝对路径，在停服前核对 `data.canUpdateInPlace`。
+
+- 为 `true` 时，等到计划停服的时间再按 `Ctrl+C`。看到「已停服」后，把上面 `update` 命令的清单参数换成记录的路径。命令退出后服务仍关闭。再次运行原 `serve` 命令，检查日志中的 `hello 1.1.0` 和升级成功提示。
+- 为 `false` 时，当前安装没有可用的原地升级入口。普通包也能下载到 `ready`，请按产品的部署说明另行安装。
+- 如果下载返回 `failed`，根据 `reason` 检查发布文件或网络后重试。没有可交付的清单时，保持原服务运行。
+
+请将下载目录放在程序和资料目录外，只允许受信任的用户写入。正式发布时请使用[可信的更新源](../extensions/updates/index.md)。
+
 ### 更新失败怎么办？
 
 | 终端中的情况 | 接下来怎么做 |

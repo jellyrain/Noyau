@@ -25,6 +25,8 @@ const { data } = await callOperation('app', 'info')
 console.log(data.name)
 ```
 
+调用[管理操作](./product-entry.md#management-access)时，宿主根据产品入口指定的范围决定是否允许当前页面访问。被拒绝时，`callOperation()` 抛出 `status` 为 `403`、`rejected` 为 `true` 的 `OperationError`。
+
 参阅 [system 内置模块](./system-access.md) 查看本机设置和访客验证的操作名。
 
 ## OperationError {#operation-error}

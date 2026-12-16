@@ -11,12 +11,27 @@ let confirmed;
 let started = false;
 let call, report;
 
-function interrupt(mode) {
-  fs.writeSync(1, JSON.stringify({ interrupted: mode }) + '\n');
+function interrupt(mode, blocked) {
+  fs.writeSync(1, JSON.stringify({ interrupted: mode, blocked }) + '\n');
   process.kill(process.pid, 'SIGKILL');
 }
 
-function product(program, version, mode = process.argv.at(-2)) {
+function pauseAfterVerification(probe) {
+  // 只在候选子进程延长真实首次启动读回完成与同步提交之间的间隔，让两端的异步请求能在此时到达。
+  const upgrade = require('../../src/packages/core/dist/upgrade');
+  const { firstLaunch } = upgrade;
+  upgrade.firstLaunch = (...args) => {
+    const launch = firstLaunch(...args);
+    const { verify } = launch;
+    launch.verify = async read => {
+      await verify(read);
+      await probe();
+    };
+    return launch;
+  };
+}
+
+function product(program, version, mode, task) {
   return {
     page: join(program, 'page'),
     upgrade: {
@@ -32,7 +47,6 @@ function product(program, version, mode = process.argv.at(-2)) {
         if (mode === '提前退出') process.exit(0);
         if (mode === '超时') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
         confirmed = true;
-        if (mode === '确认后中断') queueMicrotask(() => interrupt(mode));
         return true;
       },
     },
@@ -50,7 +64,7 @@ function product(program, version, mode = process.argv.at(-2)) {
         save(body, use) { use(Note).create({ body }); },
       } },
       createThemeModule({ themes: ['light', 'dark'], defaultTheme: 'light' }),
-      createTasksModule([{ name: '到期', trigger(submit) { started = true; void submit(); }, run() {} }]),
+      createTasksModule([task ?? { name: '到期', trigger(submit) { started = true; void submit(); }, run() {} }]),
     ],
   };
 }
@@ -65,7 +79,33 @@ exports.install = function (program, version) {
 
 exports.main = async function (program, version) {
   const [directory, mode, id] = process.argv.slice(-3);
-  const entry = product(program, version);
+  const log = join(program, '..', '到期任务.log');
+  const executions = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [];
+  const due = Promise.withResolvers();
+  const completed = Promise.withResolvers();
+  const task = {
+    name: '升级时到期',
+    trigger(submit) {
+      started = true;
+      due.promise.then(submit).catch(completed.reject);
+    },
+    run() {
+      fs.appendFileSync(log, version + '\n');
+      completed.resolve();
+    },
+  };
+  const checkUpgrade = mode === '确认后中断' || mode === '确认后放行';
+  const entry = product(program, version, mode, checkUpgrade || mode === '核对升级' ? task : undefined);
+  let blocked;
+  if (checkUpgrade) {
+    pauseAfterVerification(async () => {
+      const [note, theme] = await Promise.all([
+        call('notes/save', '不应保存'), call('theme/select', 'dark'), due.resolve(),
+      ]);
+      blocked = { note: note.status, theme: theme.status, scheduled: started, executions: executions() };
+      if (mode === '确认后中断') interrupt(mode, blocked);
+    });
+  }
   if (version === '2.0' && ['启动前超时', '迁移前阻塞'].includes(mode)) {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1200);
   }
@@ -97,9 +137,19 @@ exports.main = async function (program, version) {
   if (mode === '保存') assert.equal((await call('notes/save', '升级前')).status, 200);
   if (mode === '另一产品') assert.equal((await call('notes/save', '另一产品的笔记')).status, 200);
   if (confirmed) assert.equal((await call('notes/save', '新版保存')).status, 200);
+  if (blocked) {
+    assert.equal((await call('theme/select', 'dark')).status, 200);
+    await completed.promise;
+  }
   const notes = (await call('notes/list')).data;
   assert.equal(started, true);
-  console.log(JSON.stringify({ version, notes, confirmed, report }));
+  const result = { version, notes, confirmed, report };
+  if (checkUpgrade || mode === '核对升级') {
+    result.blocked = blocked;
+    result.theme = (await call('theme/current')).data;
+    result.executions = executions();
+  }
+  console.log(JSON.stringify(result));
   if (process.versions.electron) require('electron').app.quit();
   else await host.close();
 };

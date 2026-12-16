@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes, scrypt } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes, scrypt, type Hash } from 'node:crypto';
 import type { FileHandle } from 'node:fs/promises';
 import { InvalidDraft } from '@rain-noyau/extension-contract';
 
@@ -42,12 +42,15 @@ async function* chunks(file: FileHandle, start: number, end: number) {
   }
 }
 
-async function* contents(file: FileHandle, passphrase?: string) {
+async function* contents(file: FileHandle, passphrase: string | undefined, authenticated: () => void, fingerprint: Hash) {
   const size = (await file.stat()).size;
   const header = Buffer.alloc(magic.length + saltSize + ivSize);
   const { bytesRead } = await file.read(header, 0, header.length, 0);
   if (!header.subarray(0, magic.length).equals(magic)) {
-    yield* chunks(file, 0, size);
+    for await (const chunk of chunks(file, 0, size)) {
+      fingerprint.update(chunk);
+      yield chunk;
+    }
     return;
   }
   if (!passphrase) throw new InvalidDraft('请输入导出包口令');
@@ -58,30 +61,36 @@ async function* contents(file: FileHandle, passphrase?: string) {
   const salt = header.subarray(magic.length, magic.length + saltSize);
   const iv = header.subarray(magic.length + saltSize);
   const key = await deriveKey(passphrase, salt);
-  async function* decrypt() {
+  async function* decrypt(hash?: Hash) {
+    hash?.update(header);
     const decipher = createDecipheriv('aes-256-gcm', key, iv, { authTagLength: tagSize });
     decipher.setAuthTag(tag);
-    for await (const chunk of chunks(file, header.length, end)) yield decipher.update(chunk);
+    for await (const chunk of chunks(file, header.length, end)) {
+      hash?.update(chunk);
+      yield decipher.update(chunk);
+    }
+    hash?.update(tag);
     try { decipher.final(); }
     catch { throw new InvalidDraft('口令错误或导出包已损坏'); }
   }
   try {
     // 先认证整包，再把解密内容交给记录解析器。两次读取共用文件句柄，并分别检查认证标签。
     for await (const _ of decrypt()) {}
-    yield* decrypt();
+    authenticated();
+    yield* decrypt(fingerprint);
   } finally {
     key.fill(0);
   }
 }
 
-export async function* packageLines(file: FileHandle, passphrase?: string) {
+export async function* packageLines(file: FileHandle, passphrase: string | undefined, authenticated: () => void, fingerprint: Hash) {
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   function decode(chunk?: Buffer) {
     try { return decoder.decode(chunk, { stream: chunk !== undefined }); }
     catch { throw new InvalidDraft('导出包的 UTF-8 编码损坏'); }
   }
   let pending = '';
-  for await (const chunk of contents(file, passphrase)) {
+  for await (const chunk of contents(file, passphrase, authenticated, fingerprint)) {
     const lines = decode(chunk).split('\n');
     if (lines.length === 1) { pending += lines[0]; continue; }
     yield pending + lines[0];

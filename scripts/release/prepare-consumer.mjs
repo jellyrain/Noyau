@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -23,10 +23,10 @@ cpSync('tsconfig.base.json', join(consumer, 'tsconfig.base.json'));
 cpSync('src/examples', join(consumer, 'src/examples'), {
   recursive: true, filter: path => !['node_modules', 'dist'].includes(basename(path)) && !path.endsWith('.tsbuildinfo'),
 });
-for (const project of ['notes', 'desktop', 'server']) {
-  const path = join(consumer, 'src/examples', project, 'package.json');
+for (const file of globSync('src/examples/*/package.json', { cwd: consumer })) {
+  const path = join(consumer, file);
   const manifest = read(path);
-  for (const [name, version] of Object.entries(manifest.dependencies)) {
+  for (const [name, version] of Object.entries(manifest.dependencies ?? {})) {
     manifest.dependencies[name] = version.replace(/^workspace:/, '');
   }
   write(path, manifest);

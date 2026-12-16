@@ -1,14 +1,14 @@
 const assert = require('node:assert/strict');
-const { execFileSync, spawn } = require('node:child_process');
+const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const { once } = require('node:events');
 const { createHash } = require('node:crypto');
-const { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } = require('node:fs');
+const { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } = require('node:fs');
 const { machine, tmpdir, version: osVersion } = require('node:os');
-const { join, relative, resolve } = require('node:path');
+const { join, parse, relative, resolve } = require('node:path');
 const test = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const { chromium } = require('playwright-core');
-const { packUpdate } = require('./fixtures/desktop-update.cjs');
+const { load, packFixture, packUpdate, pkg } = require('./fixtures/desktop-update.cjs');
 const { previous, version: previousElectron } = require('./fixtures/pack-previous.cjs');
 
 const example = resolve(__dirname, '../src/examples/desktop');
@@ -22,7 +22,7 @@ test('最小笔记从桌面发布包升级，首次启动失败回退，成功�
   const output = process.argv[2] ? resolve(process.argv[2]) : join(root, 'out');
   if (windows) {
     if (process.argv[4]) previous(output, resolve(process.argv[4]));
-    else execFileSync(process.execPath, [join(example, 'pack.cjs'), output], { stdio: 'inherit' });
+    else require(join(example, 'pack.cjs'))(output);
   }
   const manifest = JSON.parse(readFileSync(join(output, 'manifest.json')));
   const formats = windows ? ['zip', 'exe'] : ['tar.gz'];
@@ -49,6 +49,73 @@ test('最小笔记从桌面发布包升级，首次启动失败回退，成功�
   }
 });
 
+test('Windows 安装版按产品要求限制安装盘符', { skip: !windows }, t => {
+  const root = mkdtempSync(join(tmpdir(), 'noyau drive '));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  const output = join(root, 'out');
+  const { packDesktop } = load('@rain-noyau/desktop/pack');
+  const allowed = parse(root).root.toUpperCase().startsWith('D:') ? 'E' : 'D';
+  const [item] = packFixture(output, pkg, options => packDesktop({
+    ...options, formats: ['exe'], installDrives: [allowed.toLowerCase()],
+  }));
+  const result = spawnSync(join(output, item.file), ['--install', root, join(root, 'Desktop')], {
+    encoding: 'utf8', windowsHide: true,
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, new RegExp('只允许安装到.*' + allowed + ':'));
+  assert.equal(existsSync(join(root, 'notes')), false);
+  assert.equal(existsSync(join(root, 'Desktop/notes.lnk')), false);
+  assert.throws(() => packFixture(join(root, 'invalid'), pkg, options => packDesktop({
+    ...options, formats: ['exe'], installDrives: ['?'],
+  })), /盘符/);
+});
+
+function verifyShortcut(desktop, bundle) {
+  const entry = join(desktop, 'notes.lnk');
+  assert.ok(existsSync(join(bundle, 'notes.exe')));
+  assert.ok(existsSync(entry));
+  const script = [
+    '[Console]::InputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8',
+    '$folder = (New-Object -ComObject Shell.Application).NameSpace([Console]::ReadLine())',
+    '$link = $folder.ParseName("notes.lnk").GetLink',
+    '$link.Path',
+    '$link.WorkingDirectory',
+  ].join('\n');
+  const paths = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    input: desktop + '\n', encoding: 'utf8', windowsHide: true,
+  }).trim().split(/\r?\n/);
+  assert.deepEqual(paths, [join(bundle, 'notes.exe'), bundle]);
+  return entry;
+}
+
+function verifyConflicts(root, archive, home, desktop) {
+  function reject(folder, reason, linkDirectory = join(root, 'unused-desktop')) {
+    const result = spawnSync(archive, ['--install', folder, linkDirectory], {
+      encoding: 'utf8', windowsHide: true, env: { ...process.env, USERPROFILE: home },
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, reason);
+  }
+  const occupied = join(root, 'occupied');
+  const kept = join(occupied, 'notes', '旧资料.txt');
+  mkdirSync(join(occupied, 'notes'), { recursive: true });
+  writeFileSync(kept, '保留');
+  reject(occupied, /安装目录已存在/);
+  assert.equal(readFileSync(kept, 'utf8'), '保留');
+  reject(kept, /安装位置不可用/);
+  const other = join(root, 'other');
+  reject(other, /快捷方式已存在/, desktop);
+  assert.equal(existsSync(join(other, 'notes')), false);
+  const data = join(home, '.noyau/notes');
+  reject(join(data, 'apps'), /资料目录/);
+  assert.equal(existsSync(join(data, 'apps')), false);
+  mkdirSync(data, { recursive: true });
+  const alias = join(root, 'alias');
+  symlinkSync(data, alias, 'junction');
+  reject(alias, /资料目录/);
+  assert.equal(existsSync(join(data, 'notes')), false);
+}
+
 async function verifyPackage(root, output, item) {
   const { format } = item;
   const platform = windows ? 'windows' : 'ubuntu';
@@ -63,11 +130,33 @@ async function verifyPackage(root, output, item) {
   });
   let bundle;
   let executablePath;
+  let installation;
   if (format === 'exe') {
+    const local = join(root, 'LocalAppData');
+    const defaultDesktop = join(root, 'default-desktop');
+    execFileSync(archive, ['--install-default', local, defaultDesktop]);
+    const installed = join(local, 'Programs/notes');
+    const defaultEntry = verifyShortcut(defaultDesktop, installed);
+    const home = join(root, 'default-home');
+    mkdirSync(home);
+    verifyConflicts(root, archive, home, defaultDesktop);
+    const app = await openEntry(defaultEntry, home);
+    try {
+      await app.page.getByText('Noyau ' + noyauVersion, { exact: true }).waitFor();
+      assert.deepEqual(await readDesktopInfo(app.page), {
+        version, directory: join(home, '.noyau/notes'), dataVersion: 1, format, electronVersion: item.electronVersion,
+      });
+    } finally { await app.close(); }
+
     const desktop = join(root, 'Desktop');
-    execFileSync(archive, ['--install', join(root, 'Programs'), desktop]);
-    bundle = join(root, 'Programs/notes');
-    executablePath = join(desktop, 'notes.lnk');
+    const selected = join(root, '我的 应用 🌧');
+    execFileSync(archive, ['--install', selected, desktop]);
+    bundle = join(selected, 'notes');
+    executablePath = verifyShortcut(desktop, bundle);
+    installation = {
+      default: { folder: relative(root, installed), entry: relative(root, defaultEntry) },
+      selected: { folder: relative(root, bundle), entry: relative(root, executablePath) },
+    };
   } else if (format === 'zip') {
     execFileSync('tar', ['-xf', archive, '-C', root]);
     bundle = join(root, 'notes');
@@ -102,7 +191,7 @@ async function verifyPackage(root, output, item) {
         const actual = { title: await title.inputValue(), body: await body.inputValue() };
         assert.deepEqual(actual, expected);
         const system = windows ? osVersion() : readFileSync('/etc/os-release', 'utf8').match(/^PRETTY_NAME="(.*)"$/m)[1];
-        return { ...item, system, entry: windows ? relative(root, executablePath) : executablePath, expected, actual };
+        return { ...item, system, entry: windows ? relative(root, executablePath) : executablePath, installation, expected, actual };
       }
       const damaged = item.file.replace(version, '0.2.0');
       writeFileSync(join(root, damaged), '损坏的文件');
@@ -118,6 +207,24 @@ async function verifyPackage(root, output, item) {
       await page.getByText('已保存', { exact: true }).waitFor();
     } finally { await app.close(); }
   }
+}
+
+async function holdUpdateFile(folder) {
+  const [worker] = globSync('.noyau-*.worker', { cwd: folder });
+  assert.ok(worker);
+  const script = `
+    $ErrorActionPreference = 'Stop'
+    [Console]::InputEncoding = [Text.Encoding]::UTF8
+    $file = [IO.File]::Open([Console]::ReadLine(), 'Open', 'Read', 'ReadWrite')
+    try { [Console]::WriteLine('open'); Start-Sleep -Milliseconds 1500 }
+    finally { $file.Dispose() }`;
+  const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  child.stdin.end(join(folder, worker, 'version') + '\n');
+  const [line] = await Promise.race([once(child.stdout, 'data'), once(child, 'exit')]);
+  assert.equal(String(line).trim(), 'open');
+  return join(folder, worker);
 }
 
 async function verifyUpgrade(root, result, updates) {
@@ -139,6 +246,7 @@ async function verifyUpgrade(root, result, updates) {
     const app = await openEntry(executable, home, manifest, evidence, report);
     let page = app.page;
     let code;
+    let worker;
     try {
       assert.deepEqual(await readNote(page, result.noyauVersion), before);
       await Promise.all([
@@ -156,16 +264,25 @@ async function verifyUpgrade(root, result, updates) {
         assert.equal(rejected.actual[0].body, after.body);
         records.push({ stage: '首次启动失败后自动回退', rejected, message, expected: before, actual });
       } else {
-        records.push({ stage: '首次启动成功', expected: after, actual });
+        const appearance = await page.evaluate(() => ({
+          size: [innerWidth, innerHeight], controls: typeof window.noyauWindow,
+        }));
+        assert.deepEqual(appearance, { size: [900, 640], controls: 'object' });
+        records.push({ stage: '首次启动成功', expected: after, actual, appearance });
         await page.getByLabel('标题', { exact: true }).fill('新版保存');
         await page.getByRole('button', { name: '保存', exact: true }).click();
         await page.getByText('已保存', { exact: true }).waitFor();
+        if (format === 'exe') worker = await holdUpdateFile(join(root, result.installation.selected.folder));
+        const closed = page.waitForEvent('close');
+        await page.evaluate(() => { setTimeout(() => window.noyauWindow.close(), 10); });
+        await closed;
       }
     } finally {
       if (!page.isClosed()) await page.close();
       [code] = await app.exit;
     }
     assert.equal(code, 0, stage);
+    if (worker) assert.equal(existsSync(worker), false);
     const reopened = await openEntry(executable, home);
     try {
       const actual = await readNote(reopened.page, version);

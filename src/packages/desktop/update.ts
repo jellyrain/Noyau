@@ -1,7 +1,8 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { copyFileSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { launchProduct, type CandidateInfo, type HostProduct, type ProductLauncher, type UpgradeDeclaration } from '@rain-noyau/core';
+import { dirname, join, relative } from 'node:path';
+import { launchProduct, type CandidateInfo, type ProductLauncher, type UpgradeDeclaration } from '@rain-noyau/core';
+import type { DesktopProduct } from './index';
 import { fileName, platform, productVersion, readPackage, sha256, type DesktopTarget, type Format } from './artifact';
 
 export interface DesktopUpdate {
@@ -31,23 +32,26 @@ function executable(program: string, target: DesktopTarget) {
   return join(program, target.product + (platform === 'windows' ? '.exe' : ''));
 }
 
-export function loadProduct(program: string, directory: string, format: Format, update?: (folder: string, item: DesktopUpdate) => void) {
+export type InstallUpdate = (folder: string, item: DesktopUpdate, when?: 'now' | 'onExit') => void;
+
+export function loadProduct(program: string, directory: string, format: Format, update?: InstallUpdate) {
   const app = join(program, 'resources/app');
   const pkg = readPackage(app);
   if (!pkg.entry || pkg.electronVersion !== process.versions.electron) throw new Error('缺少桌面入口');
-  const entry: HostProduct & { upgrade: UpgradeDeclaration } = require(join(app, pkg.entry))(directory, { format, update });
+  const entry: DesktopProduct & { upgrade: UpgradeDeclaration } = require(join(app, pkg.entry))(directory, { format, update });
   if (!entry.upgrade || entry.upgrade.version !== pkg.version) throw new Error('程序版本与升级声明不符');
   return entry;
 }
 
-function unpackProgram(file: string, stage: string, { product, format }: DesktopTarget, version: string, directory: string) {
+function unpackProgram(file: string, stage: string, { product, format, portable }: DesktopTarget, version: string, directory: string) {
+  const root = portable ? product + '/program' : product;
   if (format === 'exe') execFileSync(file, ['--extract', stage], { windowsHide: true });
-  else execFileSync('tar', ['-xf', file, '-C', stage, product + '/current'], { windowsHide: true });
-  const program = join(stage, product, 'current');
+  else execFileSync('tar', ['-xf', relative(stage, file), root + '/current'], { cwd: stage, windowsHide: true });
+  const program = join(stage, root, 'current');
   const pkg = readPackage(join(program, 'resources/app'));
   if (pkg.productName !== product || pkg.version !== version || !pkg.electronVersion ||
       pkg.electronVersion !== readFileSync(join(program, 'version'), 'utf8').trim() ||
-      pkg.directory !== directory || pkg.platform !== platform || pkg.arch !== process.arch) {
+      !!pkg.portable !== !!portable || pkg.directory !== directory || pkg.platform !== platform || pkg.arch !== process.arch) {
     throw new Error('更新包中的程序与产品、平台或运行时不匹配');
   }
   return program;
@@ -63,9 +67,12 @@ function inspect(file: string, args: string[]) {
     let info: CandidateInfo | undefined;
     child.on('message', (message: { info?: CandidateInfo }) => { if (message.info) info = message.info; });
     child.once('error', reject);
-    child.once('close', code => {
+    child.once('close', (code, signal) => {
       if (code === 0 && info) resolve({ ...info, startupTimeoutMs });
-      else reject(new Error('无法使用配套的 Electron 读取产品升级声明'));
+      else {
+        const reason = child.killed ? '启动超时' : signal ?? (code ? '退出码 ' + code : '未收到声明');
+        reject(new Error('无法使用配套的 Electron 读取产品升级声明：' + reason));
+      }
     });
   });
 }
@@ -85,7 +92,7 @@ export function installUpdate(options: UpdateOptions) {
   const args = process.argv.slice(1).filter(arg => !arg.startsWith('--noyau-'));
   args.push('--noyau-installation=' + installation, '--noyau-request=' + request);
   return launchProduct({
-    installation, directory: dataDirectory,
+    installation, directory: dataDirectory, portable: target.portable,
     command: (program, directory, id) => [
       executable(program, target), ...args, '--noyau-directory=' + directory, '--noyau-upgrade=' + (id ?? ''),
     ],

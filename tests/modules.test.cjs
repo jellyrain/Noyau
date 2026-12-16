@@ -7,8 +7,9 @@ const { join } = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const test = require('node:test');
 const { createCacheCleanup, DataDirectoryInUseError, openProduct } = require('../src/packages/core');
-const { defineModel, InvalidDraft } = require('../src/packages/extension-contract');
+const { defineModel, InvalidDraft, json, nullable } = require('../src/packages/extension-contract');
 const { limitDatabasePages } = require('./fixtures/limited-storage.cjs');
+const { catalog, Season, batchProduct, conflictingBatch } = require('./fixtures/seasons.cjs');
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'noyau-modules-'));
@@ -99,6 +100,427 @@ async function data(session, module, op, input) {
   assert.equal(response.status, 200);
   return (await response.json()).data;
 }
+
+test('可空字段区分省略、空值和零值，筛选、整批更新和业务唯一键仍遵守字段约束', async t => {
+  const { open } = fixture(t);
+  const fields = { title: '', episode: nullable(1), finished: nullable(false), note: nullable('') };
+  const show = model => ({ modules: [moduleFor('shows', model)] });
+  assert.throws(() => open(show(defineModel('series', fields, { unique: [['title', 'episode']] }))), /不可空的标量字段/);
+  const session = open(show(defineModel('series', fields)));
+  const call = (op, input) => data(session, 'shows', op, input);
+  const first = await call('create', { title: '默认' });
+  const unknown = await call('create', { title: '未知', episode: null, finished: null, note: null });
+  const zero = await call('create', { title: '零集', episode: 0 });
+  assert.deepEqual([first.episode, unknown.episode, zero.episode], [1, null, 0]);
+  assert.deepEqual([unknown.finished, unknown.note], [null, null]);
+  assert.deepEqual(await call('get', { episode: null }), [unknown]);
+  assert.deepEqual(await call('get', { episode: { gte: 0, lt: 1 }, finished: false }), [zero]);
+  assert.equal((await invoke(session, 'shows', 'update', { where: {}, changes: { episode: null, title: null } })).status, 400);
+  assert.deepEqual(new Set(await call('get', {})), new Set([first, unknown, zero]));
+  assert.equal(await call('update', { where: { episode: null }, changes: { episode: 4 } }), 1);
+  assert.deepEqual(await call('get', { episode: 4 }), [{ ...unknown, episode: 4 }]);
+});
+
+test('可空字符串数组的未知值不匹配空列表，清空后不再匹配原成员', async t => {
+  const Series = defineModel('series', { tags: nullable([]) });
+  const session = fixture(t).open({ modules: [moduleFor('shows', Series)] });
+  const call = (op, input) => data(session, 'shows', op, input);
+  const empty = await call('create', {});
+  const unknown = await call('create', { tags: null });
+  assert.equal(unknown.tags, null);
+  assert.deepEqual(await call('get', { tags: [] }), [empty]);
+  await call('update', { where: { tags: null }, changes: { tags: ['追剧', '追剧'] } });
+  const where = { tags: { contains: '追剧' } };
+  assert.deepEqual(await call('get', where), [{ ...unknown, tags: ['追剧', '追剧'] }]);
+  await call('update', { where, changes: { tags: null } });
+  assert.deepEqual(await call('get', where), []);
+  assert.deepEqual(await call('get', { tags: null }), [unknown]);
+});
+
+test('嵌套 JSON 字段以整值替换，只有显式声明可空时才接受顶层空值', async t => {
+  const { open } = fixture(t);
+  const fields = { title: '', info: json({ seasons: [] }), extra: nullable(json([])) };
+  const show = model => ({ modules: [moduleFor('shows', model)] });
+  assert.throws(() => open(show(defineModel('series', fields, { unique: [['info']] }))), /不可空的标量字段/);
+  const session = open(show(defineModel('series', fields)));
+  const call = (op, input) => data(session, 'shows', op, input);
+  const saved = await call('create', { extra: null });
+  assert.deepEqual(saved.info, { seasons: [] });
+  assert.equal(saved.extra, null);
+  const info = { seasons: [{ number: 1, notes: [null, false, '首季'] }], previous: true };
+  await call('update', { where: { extra: null }, changes: { info } });
+  assert.deepEqual(await call('get', {}), [{ ...saved, info }]);
+  const replacement = { seasons: [{ number: 2 }] };
+  await call('update', { where: {}, changes: { info: replacement, extra: [1, true, ''] } });
+  const rejected = await invoke(session, 'shows', 'update', { where: {}, changes: { title: '无效', info: null } });
+  assert.equal(rejected.status, 400);
+  assert.equal((await invoke(session, 'shows', 'get', { info: { contains: '首季' } })).status, 400);
+  assert.deepEqual(await call('get', {}), [{ ...saved, info: replacement, extra: [1, true, ''] }]);
+});
+
+test('JSON 默认值和操作内生成的资料必须能无损保存，拒绝非法值后回滚同次操作', async t => {
+  const { open } = fixture(t);
+  const cycle = {};
+  cycle.self = cycle;
+  const invalid = [
+    undefined, { value: undefined }, [NaN], { n: Infinity }, [1n], [Symbol()], { f() {} },
+    new Date(), new Map(), Array(2), cycle, { [Symbol()]: 1 },
+  ];
+  const bad = defineModel('series', { info: json({ list: [Infinity] }) });
+  assert.throws(() => open({ modules: [moduleFor('shows', bad)] }), /JSON.*info/);
+  const Series = defineModel('series', { info: json({}) });
+  const shows = moduleFor('shows', Series);
+  shows.operations.attempt = (index, use) => {
+    use(Series).create({});
+    use(Series).update({}, { info: invalid[index] });
+  };
+  const session = open({ modules: [shows] });
+  for (const index of invalid.keys()) {
+    const response = await invoke(session, 'shows', 'attempt', index);
+    assert.equal(response.status, 400, '非法值序号 ' + index);
+    assert.match(await response.text(), /JSON.*info/);
+  }
+  assert.deepEqual(await data(session, 'shows', 'get', {}), []);
+});
+
+test('Server 保存多季资料，桌面 App 显示未知集数和零集并整值更新，交回后读到同一份资料', async t => {
+  const { electron, runHostFixture } = require('./fixtures/run-host.cjs');
+  const { openTaskHost } = require('./fixtures/task-host.cjs');
+  const product = require('../src/examples/series/product.cjs');
+  const { directory } = fixture(t);
+  const server = await openTaskHost(product, directory);
+  let original;
+  try {
+    original = await server.call('series', 'seed');
+    assert.deepEqual(original.map(row => row.episodes), [1, null, 0]);
+    assert.deepEqual(original[0].details, { titles: [{ number: 1, name: '启程' }] });
+  } finally { await server.close(); }
+  const { before, labels, after } = await runHostFixture(electron, 'series-handoff.cjs', [directory]);
+  assert.deepEqual(before, original);
+  assert.deepEqual(labels, ['1 集', '未知', '0 集']);
+  const expected = original.slice();
+  expected[1] = { ...original[1], episodes: 1, details: { titles: [{ number: 1, name: '归途' }] } };
+  assert.deepEqual(after, expected);
+  const next = await openTaskHost(product, directory);
+  try {
+    const restored = await next.read('series');
+    assert.deepEqual(restored, expected);
+    t.diagnostic(JSON.stringify({ before, labels, after, restored }));
+  } finally { await next.close(); }
+});
+
+test('批量写入按输入顺序创建、更新并跳过重复，逐项返回当时的记录', async t => {
+  const session = fixture(t).open({ modules: [catalog] });
+  const fields = { work: 'A', season: 1, slug: 'a1', episode: 5, tags: ['在追'] };
+  const results = await data(session, 'catalog', 'save', [
+    { operation: 'create', fields },
+    { operation: 'upsert', key: ['work', 'season'], fields: { work: 'A', season: 1, episode: 6 } },
+    { operation: 'insertIgnore', key: ['slug'], fields: { slug: 'a1', episode: 7 } },
+  ]);
+  const first = { $ref: results[0].record.$ref, ...fields, id: 0 };
+  const latest = { ...first, episode: 6 };
+  assert.ok(first.$ref);
+  assert.deepEqual(results, [
+    { status: 'created', record: first },
+    { status: 'updated', record: latest },
+    { status: 'skipped', record: latest },
+  ]);
+  assert.deepEqual(await data(session, 'catalog', 'get', {}), [latest]);
+});
+
+test('批量写入拒绝非数组、缺项和不支持的操作，已处理的项一起撤销', async t => {
+  const session = fixture(t).open({ modules: [catalog] });
+  const first = { operation: 'create', fields: { work: 'A', season: 1, slug: 'a1' } };
+  for (const items of [[first, { operation: 'remove', key: {} }], [first, null], first]) {
+    const response = await invoke(session, 'catalog', 'save', items);
+    assert.equal(response.status, 400);
+    assert.deepEqual(await data(session, 'catalog', 'get', {}), []);
+  }
+});
+
+test('批量写入末项违反另一组业务唯一键，即使业务捕获错误也拒绝整次保存', async t => {
+  const session = fixture(t).open({ modules: [{ ...catalog, operations: {
+    ...catalog.operations,
+    attempt(items, use) {
+      use(Season).update({}, { tags: ['更新中'] });
+      try {
+        return use(Season).batch(items);
+      } catch (error) {
+        if (!(error instanceof InvalidDraft)) throw error;
+        return '已处理';
+      }
+    },
+  } }] });
+  const first = await data(session, 'catalog', 'create', { work: 'A', season: 1, slug: 'a1', episode: 5 });
+  const response = await invoke(session, 'catalog', 'attempt', conflictingBatch);
+  assert.equal(response.status, 400);
+  assert.equal(response.headers.get('noyau-operation-outcome'), 'rejected');
+  assert.match(await response.text(), /业务唯一键冲突/);
+  assert.deepEqual(await data(session, 'catalog', 'get', {}), [first]);
+});
+
+test('批量写入提交后订阅者读到整批结果，全部跳过、空批和失败均不通知', async t => {
+  const session = fixture(t).open({ modules: [catalog] });
+  const read = async (since = '') => (await session.handle(new Request(
+    'http://product/api/modules/catalog/list?since=' + since,
+  ))).json();
+  const save = items => data(session, 'catalog', 'save', items);
+  const empty = await read();
+  const changed = read(empty.revision);
+  const items = [1, 3].map(season => ({
+    operation: 'insertIgnore', key: ['slug'], fields: { work: 'A', season, slug: 'a' + season },
+  }));
+  const results = await save(items);
+  assert.deepEqual(results.map(row => row.status), ['created', 'created']);
+  const saved = await changed;
+  assert.notEqual(saved.revision, empty.revision);
+  assert.deepEqual(saved.data, results.map(row => row.record));
+  const retry = await save(items);
+  assert.deepEqual(retry, saved.data.map(record => ({ status: 'skipped', record })));
+  assert.deepEqual(await read(), saved);
+  assert.deepEqual(await save([]), []);
+  assert.deepEqual(await read(), saved);
+  assert.equal((await invoke(session, 'catalog', 'save', conflictingBatch)).status, 400);
+  assert.deepEqual(await read(), saved);
+});
+
+test('Server 后台任务和桌面 App 页面批量写入同一操作，换端只读到成功保存的进度', { timeout: 30000 }, async t => {
+  const { electron, runHostFixture } = require('./fixtures/run-host.cjs');
+  const { openTaskHost, waitForSettledTasks } = require('./fixtures/task-host.cjs');
+  const { page, directory } = fixture(t);
+  const receipt = {};
+  const open = () => openTaskHost(batchProduct(page, receipt), directory);
+  const server = await open();
+  let progress, id;
+  try {
+    id = await server.call('tasks', 'run', { name: '更新进度' });
+    const records = await waitForSettledTasks(server.read, t.signal);
+    assert.deepEqual(records.map(row => [row.id, row.status]), [[id, 'completed']]);
+    assert.match(receipt.rejected, /业务唯一键冲突/);
+    const first = receipt.saved[0].record;
+    progress = { ...first, episode: 6 };
+    assert.deepEqual(receipt.saved, [
+      { status: 'created', record: { ...first, episode: 5 } },
+      { status: 'updated', record: progress },
+    ]);
+    assert.deepEqual(await server.read('catalog'), [progress]);
+  } finally { await server.close(); }
+  const desktop = await runHostFixture(electron, 'seasons.cjs', ['batch', directory, page]);
+  assert.deepEqual(desktop.before, [progress]);
+  const latest = { ...progress, episode: 7 };
+  assert.deepEqual(desktop.saved, [
+    { status: 'updated', record: latest },
+    { status: 'skipped', record: latest },
+  ]);
+  assert.match(desktop.rejected, /业务唯一键冲突/);
+  assert.deepEqual(desktop.after, [latest]);
+  const next = await open();
+  try {
+    assert.deepEqual(await next.read('catalog'), [latest]);
+    t.diagnostic(JSON.stringify({ id, receipt, desktop }));
+  } finally { await next.close(); }
+});
+
+test('按键保存进度时新建或更新同一条记录，保留原引用和未提交的字段', async t => {
+  const session = fixture(t).open({ modules: [catalog] });
+  const key = ['work', 'season'];
+  const fields = { work: 'A', season: 1, slug: 'a1', episode: 5, tags: ['在追'] };
+  const saved = await data(session, 'catalog', 'upsert', { key, fields });
+  assert.equal(saved.status, 'created');
+  assert.ok(saved.record.$ref);
+  assert.equal(saved.record.episode, 5);
+  const updated = await data(session, 'catalog', 'upsert', {
+    key, fields: { work: 'A', season: 1, episode: 6 },
+  });
+  const expected = { ...saved.record, episode: 6 };
+  assert.deepEqual(updated, { status: 'updated', record: expected });
+  assert.deepEqual(await data(session, 'catalog', 'get', { $ref: saved.record.$ref }), [expected]);
+  assert.deepEqual(await data(session, 'catalog', 'get', {}), [expected]);
+});
+
+test('按键登记事件只在首次创建提醒，重复时保留原记录且不通知订阅者', async t => {
+  const session = fixture(t).open({ modules: [catalog] });
+  const read = async () => (await session.handle(new Request('http://product/api/modules/catalog/history'))).json();
+  const empty = await read();
+  const fields = { work: 'A', season: 1, episode: 6, title: '初见' };
+  const first = await data(session, 'catalog', 'discover', fields);
+  assert.equal(first.status, 'created');
+  assert.ok(first.record.$ref);
+  const saved = await read();
+  assert.notEqual(saved.revision, empty.revision);
+  assert.deepEqual(saved.data.events, [first.record]);
+  assert.deepEqual(saved.data.reminders.map(row => row.event), [first.record.$ref]);
+  const retry = await data(session, 'catalog', 'discover', { ...fields, title: '重试' });
+  assert.deepEqual(retry, { status: 'skipped', record: first.record });
+  assert.deepEqual(await read(), saved);
+});
+
+test('按键写入遇到另一条记录占用的业务唯一键时拒绝保存，不能当成重复跳过', async t => {
+  const session = fixture(t).open({ modules: [catalog] });
+  const fields = { work: 'A', season: 1, slug: 'a1', episode: 5 };
+  const first = await data(session, 'catalog', 'create', fields);
+  const second = await data(session, 'catalog', 'create', { work: 'A', season: 2, slug: 'a2' });
+  for (const operation of ['upsert', 'insertIgnore']) {
+    for (const attempt of [
+      { key: ['work', 'season'], fields: { ...fields, season: 3 } },
+      { key: ['work', 'season'], fields: { ...fields, season: 2 } },
+      { key: ['slug'], fields: { ...fields, slug: 'a2' } },
+    ]) {
+      const response = await invoke(session, 'catalog', operation, attempt);
+      assert.equal(response.status, 400, JSON.stringify({ operation, attempt }));
+      assert.match(await response.text(), /业务唯一键冲突/);
+    }
+  }
+  const same = await data(session, 'catalog', 'insertIgnore', { key: ['slug'], fields });
+  assert.deepEqual(same, { status: 'skipped', record: first });
+  assert.deepEqual(new Set(await data(session, 'catalog', 'get', {})), new Set([first, second]));
+});
+
+test('按键写入要求完整的已声明键，重复提交也校验字段', async t => {
+  const session = fixture(t).open({ modules: [catalog] });
+  const fields = { work: 'A', season: 0, slug: 'a0' };
+  const key = ['season', 'work'];
+  const saved = await data(session, 'catalog', 'insertIgnore', { key, fields });
+  assert.equal(saved.status, 'created');
+  for (const operation of ['upsert', 'insertIgnore']) {
+    for (const attempt of [
+      { key: [], fields },
+      { key: ['work'], fields },
+      { key: ['work', 'work'], fields },
+      { key: ['id'], fields: { ...fields, id: 0 } },
+      { key, fields: { work: 'A', slug: 'a0' } },
+      { key, fields: { work: 'B', season: 1 } },
+      { key, fields: { ...fields, episode: null } },
+      { key, fields: { ...fields, season: { gte: 0 } } },
+      { key, fields: { ...fields, unknown: 0 } },
+    ]) {
+      const response = await invoke(session, 'catalog', operation, attempt);
+      assert.equal(response.status, 400, JSON.stringify({ operation, attempt }));
+    }
+  }
+  assert.deepEqual(await data(session, 'catalog', 'get', {}), [saved.record]);
+});
+
+test('按键保存进度并登记事件，桌面 App 接管重试后 Server 读回原引用和唯一提醒', { timeout: 30000 }, async t => {
+  const { electron, runHostFixture } = require('./fixtures/run-host.cjs');
+  const { openTaskHost } = require('./fixtures/task-host.cjs');
+  const { page, directory } = fixture(t);
+  const product = { page, modules: [catalog] };
+  const open = () => openTaskHost(product, directory);
+  const key = ['work', 'season'];
+  const fields = { work: 'A', season: 1, slug: 'a1', episode: 5 };
+  const event = { work: 'A', season: 1, episode: 6, title: '初见' };
+  const server = await open();
+  let first, progress, history;
+  try {
+    first = await server.call('catalog', 'upsert', { key, fields });
+    progress = await server.call('catalog', 'upsert', { key, fields: { ...fields, episode: 6 } });
+    assert.deepEqual(progress, { status: 'updated', record: { ...first.record, episode: 6 } });
+    const attempts = await Promise.all([1, 2].map(() => server.call('catalog', 'discover', event)));
+    assert.deepEqual(attempts.map(result => result.status).sort(), ['created', 'skipped']);
+    history = await server.call('catalog', 'history');
+    assert.deepEqual(history.events, [attempts[0].record]);
+    assert.deepEqual(history.reminders.map(item => item.event), [attempts[0].record.$ref]);
+  } finally { await server.close(); }
+  const desktop = await runHostFixture(electron, 'seasons.cjs', ['retry', directory, page]);
+  const skipped = { status: 'skipped', record: history.events[0] };
+  assert.deepEqual(desktop, { seasons: [progress.record], progress, event: skipped, history });
+  const next = await open();
+  try {
+    assert.deepEqual(await next.call('catalog', 'get', { $ref: first.record.$ref }), [progress.record]);
+    assert.deepEqual(await next.call('catalog', 'discover', event), skipped);
+    assert.deepEqual(await next.call('catalog', 'history'), history);
+    t.diagnostic(JSON.stringify(desktop));
+  } finally { await next.close(); }
+});
+
+test('业务唯一键允许同作品不同季共存，组合键与单字段键分别拒绝重复', async t => {
+  const session = fixture(t).open({ modules: [catalog, moduleFor('archive', Season)] });
+  const first = { work: 'A', season: 1, slug: 'a1', id: 42 };
+  const second = { ...first, season: 2, slug: 'a2' };
+  const a = await data(session, 'catalog', 'create', first);
+  const b = await data(session, 'catalog', 'create', second);
+  assert.notEqual(a.$ref, b.$ref);
+  for (const duplicate of [{ ...first, slug: 'a3' }, { ...second, work: 'B' }]) {
+    const rejected = await invoke(session, 'catalog', 'create', duplicate);
+    assert.equal(rejected.status, 400);
+    assert.match(await rejected.text(), /业务唯一键/);
+  }
+  assert.deepEqual(new Set(await data(session, 'catalog', 'get', { id: 42 })), new Set([a, b]));
+  const copy = await data(session, 'archive', 'create', first);
+  assert.notEqual(copy.$ref, a.$ref);
+});
+
+test('创建时必须显式给出每组业务唯一键，零值有效，更新其他字段时键可省略', async t => {
+  const session = fixture(t).open({ modules: [catalog] });
+  for (const fields of [{ work: 'A', slug: 'a1' }, { work: 'A', season: 0 }, { work: 'B', season: null, slug: 'b' }]) {
+    const response = await invoke(session, 'catalog', 'create', fields);
+    assert.equal(response.status, 400);
+  }
+  const saved = await data(session, 'catalog', 'create', { work: 'A', season: 0, slug: 'a1' });
+  await data(session, 'catalog', 'update', { where: { $ref: saved.$ref }, changes: { id: 2 } });
+  assert.deepEqual(await data(session, 'catalog', 'get', {}), [{ ...saved, id: 2 }]);
+});
+
+test('更新与业务唯一键冲突时保留整组原资料，改到可用的键仍沿用对象引用', async t => {
+  const f = fixture(t);
+  const options = { modules: [catalog] };
+  const session = f.open(options);
+  const first = await data(session, 'catalog', 'create', { work: 'A', season: 1, slug: 'a1' });
+  const second = await data(session, 'catalog', 'create', { work: 'A', season: 2, slug: 'a2' });
+  for (const changes of [{ slug: 'a1' }, { season: 3, tags: ['已修改'] }]) {
+    const rejected = await invoke(session, 'catalog', 'update', { where: { work: 'A' }, changes });
+    assert.equal(rejected.status, 400);
+    assert.match(await rejected.text(), /业务唯一键/);
+    assert.deepEqual(new Set(await data(session, 'catalog', 'get', {})), new Set([first, second]));
+  }
+  await data(session, 'catalog', 'update', { where: { $ref: second.$ref }, changes: { season: 3 } });
+  assert.deepEqual(await data(f.open(options), 'catalog', 'get', { work: 'A', season: 3 }), [{ ...second, season: 3 }]);
+});
+
+test('启动时拒绝空的、重复的或包含非标量字段的业务唯一键', t => {
+  const f = fixture(t);
+  for (const unique of [null, 'id', ['id'], [[]], [['id', 'id']], [['id', 'work'], ['work', 'id']],
+    [['tags']], [['$ref']], [['missing']]]) {
+    const model = defineModel('season', { id: 0, work: '', tags: [] }, { unique });
+    assert.throws(() => f.open({ modules: [moduleFor('catalog', model)] }), /业务唯一键/);
+  }
+});
+
+test('业务唯一键只约束当前模型显式声明的组合，普通 id 和已取消约束的字段允许重复', async t => {
+  const f = fixture(t);
+  const open = unique => f.open({ modules: [
+    moduleFor('catalog', defineModel('season', { id: 0, preview: false }, { unique })),
+  ] });
+  const fields = { id: 0, preview: false };
+  const constrained = open([['id', 'preview']]);
+  await data(constrained, 'catalog', 'create', fields);
+  assert.equal((await invoke(constrained, 'catalog', 'create', fields)).status, 400);
+  await data(constrained, 'catalog', 'create', { ...fields, preview: true });
+  const unrestricted = open(undefined);
+  await data(unrestricted, 'catalog', 'create', fields);
+  assert.equal((await data(unrestricted, 'catalog', 'get', fields)).length, 2);
+});
+
+test('Server 并发登记同一业务唯一键只成功一次，桌面 App 接管后按键读回原引用', { timeout: 30000 }, async t => {
+  const { serve } = require('../src/packages/server');
+  const { electron, runHostFixture } = require('./fixtures/run-host.cjs');
+  const { request } = require('./fixtures/task-host.cjs');
+  const { page, directory } = fixture(t);
+  const server = await serve({ page, modules: [catalog] }, directory, 0);
+  let saved;
+  try {
+    const results = await Promise.allSettled(['a1', 'alias'].map(slug =>
+      request(['catalog', 'create', { work: 'A', season: 1, slug }], server.url)));
+    assert.deepEqual(results.map(result => result.status).sort(), ['fulfilled', 'rejected']);
+    assert.match(results.find(result => result.status === 'rejected').reason.message, /业务唯一键/);
+    saved = results.find(result => result.status === 'fulfilled').value;
+    assert.ok(saved.$ref);
+  } finally { await server.close(); }
+  const { seasons } = await runHostFixture(electron, 'seasons.cjs', [directory, page]);
+  assert.deepEqual(seasons, [saved]);
+  t.diagnostic(JSON.stringify({ saved, seasons }));
+});
 
 test('清理可重建缓存只删除声明模型的记录，空声明与重复清理都保留其他资料', async t => {
   const Thumbnail = defineModel('thumbnail', { bytes: '' });
@@ -255,6 +677,46 @@ test('读改删共享条件语义，列表、布尔值和自定义 id 可以组�
   assert.deepEqual(await call('get', {}), []);
 });
 
+test('范围筛选可分别包含或排除上下界，并与等值和列表成员条件组合', async t => {
+  const Item = defineModel('item', { time: 0, day: '', unread: true, tags: [] });
+  const session = fixture(t).open({ modules: [moduleFor('items', Item)] });
+  const create = fields => data(session, 'items', 'create', fields);
+  for (const time of [0, 1, 2]) await create({ time, day: '2026-12-1' + time, tags: ['历史'] });
+  await create({ time: 1, unread: false, tags: ['历史'] });
+  await create({ time: 1, tags: ['历史剧'] });
+  async function times(where) {
+    const rows = await data(session, 'items', 'get', { ...where, unread: true, tags: { contains: '历史' } });
+    return rows.map(row => row.time).sort();
+  }
+  assert.deepEqual(await times({ time: { gte: 0, lte: 2 } }), [0, 1, 2]);
+  assert.deepEqual(await times({ time: { gt: 0, lte: 2 } }), [1, 2]);
+  assert.deepEqual(await times({ time: { gte: 0, lt: 2 } }), [0, 1]);
+  assert.deepEqual(await times({ time: { gt: 0, lt: 2 } }), [1]);
+  assert.deepEqual(await times({ time: { lte: 0 } }), [0]);
+  assert.deepEqual(await times({ day: { gte: '2026-12-11' } }), [1, 2]);
+  for (const time of [{}, { gt: '1' }, { gt: 0, gte: 1 }, { lt: 2, lte: 1 }, { lte: 2, other: 1 }]) {
+    assert.equal((await invoke(session, 'items', 'remove', { time })).status, 400);
+  }
+  assert.deepEqual(await times({}), [0, 1, 2]);
+});
+
+test('标题筛选查找连续片段，按字面匹配符号，只有指定时才忽略大小写', async t => {
+  const session = fixture(t).open({ modules: [notes] });
+  const first = await data(session, 'notes', 'create', { title: '长安十二时辰 Épisode A' });
+  const second = await data(session, 'notes', 'create', { title: '长夜平安 épisode a 100%_完成' });
+  const find = title => data(session, 'notes', 'get', { title });
+  assert.deepEqual(await find({ contains: '长安' }), [first]);
+  assert.deepEqual(await find({ contains: '%_' }), [second]);
+  assert.deepEqual(await find({ contains: 'épisode a' }), [second]);
+  assert.deepEqual(await find({ contains: 'A', ignoreCase: false }), [first]);
+  assert.deepEqual((await find({ contains: 'ÉPISODE A', ignoreCase: true })).map(row => row.$ref).sort(),
+    [first.$ref, second.$ref].sort());
+  for (const title of [{ contains: 3 }, { ignoreCase: true }, { contains: 'a', ignoreCase: 1 }, { contains: '长', lt: '安' }]) {
+    assert.equal((await invoke(session, 'notes', 'remove', { title })).status, 400);
+  }
+  assert.equal((await data(session, 'notes', 'get', {})).length, 2);
+});
+
 test('同一业务操作批量修改和删除多个模型，失败时一起回滚', async t => {
   const Task = defineModel('task', { title: '', labels: [] });
   const Project = defineModel('project', { title: '' });
@@ -397,4 +859,24 @@ test('笔记通过业务条件增删改查，重开后按标签和更新时间�
     const columns = db.prepare("SELECT name FROM pragma_table_info('notes:note')").all();
     assert.deepEqual(columns.map(column => column.name), ['id', 'title', 'body', 'updatedAt']);
   } finally { db.close(); }
+});
+
+test('业务唯一键拒绝孤立代理项，不能误匹配含替换字符的原记录', async t => {
+  const session = fixture(t).open({ modules: [catalog] });
+  const fields = { work: '星空🌌', season: 1, slug: 'A\uFFFD' };
+  const original = await data(session, 'catalog', 'create', fields);
+  for (const slug of ['A\uD800', 'A\uDC00', 'A\u0000B']) {
+    for (const [operation, input] of [
+      ['upsert', { key: ['slug'], fields: { slug, episode: 7 } }],
+      ['insertIgnore', { key: ['slug'], fields: { slug } }],
+      ['create', { ...fields, season: 2, slug: 'B' + slug }],
+      ['update', { where: { slug }, changes: { episode: 7 } }],
+      ['update', { where: { season: 1 }, changes: { work: slug } }],
+    ]) {
+      const response = await invoke(session, 'catalog', operation, input);
+      assert.equal(response.status, 400, operation);
+      assert.match(await response.text(), /业务唯一键/);
+    }
+  }
+  assert.deepEqual(await data(session, 'catalog', 'list'), [original]);
 });

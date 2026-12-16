@@ -29,10 +29,12 @@ interface UpgradeDeclaration {
 从 `@rain-noyau/core` 导入。适用于普通启动时直接打开当前程序、只在安装更新时调用 `launchProduct()` 的入口。
 
 ```ts
-function bindProductDirectory(installation: string, directory: string): string
+function bindProductDirectory(installation: string, directory: string, options?: { portable?: boolean }): string
 ```
 
 传入可写的安装目录和资料目录。首次调用会创建缺失的资料目录并绑定其实际路径，后续调用返回同一实际路径。两个目录互相包含、原资料目录丢失、路径不符或安装目录被占用时抛出错误。绑定只负责核对路径，运行端打开资料时仍需取得独占权。
+
+设置 `portable: true` 时，资料须位于安装目录同级的 `data` 目录，且已经存在。框架绑定这一相对位置，整体移动后返回新位置的实际路径。不能把固定安装改成便携绑定，也不能把便携入口改成固定安装。启动产品时仍须处理[移动或复制的选择](./session.md#portable)。
 
 ## launchProduct() {#launch-product}
 
@@ -48,6 +50,7 @@ interface CandidateInfo {
 interface ProductLauncher {
   installation: string
   directory: string
+  portable?: boolean
   signal?: AbortSignal
   command(program: string, directory: string, upgradeId?: string): readonly [string, ...string[]]
   updateOnExit?(request: unknown): ProductLauncher['update']
@@ -66,6 +69,7 @@ function launchProduct(options: ProductLauncher): Promise<number>
 
 - `installation` 是该产品独用、可写的安装目录。固定入口放在 `current` 外，当前程序放在 `current` 内。`.noyau-upgrade` 由框架管理，用户另存的安装包请放在这两个目录之外。
 - `directory` 是与该安装目录配对的资料目录，二者不能互相包含。首次普通启动可以创建资料目录。后续启动使用同一实际路径。
+- `portable` 默认为 `false`。便携入口传入 `true`，目录约束与 [bindProductDirectory()](#bind-product-directory) 相同。
 - `signal` 用于前台停服。中止时，固定入口通过进程间通信向运行中的子进程发送 `{ stop: true }`，等待它退出，并停止拉起后续进程。子进程收到消息后应完成在途操作并退出。[支持升级的 Server 包](./server.md#commands)已处理这条消息。
 - `command` 返回可执行文件及其参数。直接启动 Electron 或 Node.js 进程，保留与固定入口的进程间通信。把传入的实际程序目录、资料目录和可选的 `upgradeId` 交给程序。候选程序须将标识传给 [runDesktop()](./desktop.md#run-desktop) 或 [serve()](./server.md#serve)。正常启动与恢复旧程序时省略标识。
 
