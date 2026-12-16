@@ -25,6 +25,7 @@ export interface PushOptions {
 export interface PushChannel {
   readonly id: string;
   readonly credentialRefs?: readonly string[];
+  readonly immediateOnly?: boolean;
   readonly deduplicates?: boolean;
   validateTarget?(target: PushMessage['target'], credentialRef?: string): string | undefined;
   testConnection?(signal: AbortSignal, credential?: PushCredential): ChannelAvailability | Promise<ChannelAvailability>;
@@ -47,6 +48,7 @@ const Reminders = defineModel('reminder', {
 type Reminder = Saved<typeof Reminders.defaults>;
 
 const maxAttempts = 3;
+const immediateOnlyReason = '此渠道仅支持即时发送';
 const availabilityCheckMs = 1_000;
 
 function reminder(row: Reminder): PushRecord {
@@ -131,6 +133,10 @@ type PrepareChannel = ReturnType<typeof channelManagement>['prepare'];
 
 async function sendReminder(row: Reminder, channel: PushChannel | undefined, { signal, transaction }: ModuleRuntime,
   prepare?: PrepareChannel) {
+  if (channel?.immediateOnly) {
+    await transaction(use => skipReminder(use, row, immediateOnlyReason));
+    return;
+  }
   const uncertain = reminder(row).result.status === 'unconfirmed';
   if (uncertain && channel?.deduplicates !== true) return;
   const config = prepare && await transaction(use => {
@@ -322,10 +328,12 @@ export function createPushModule(channels: readonly PushChannel[], options: Push
         if (existing.digest !== digest) throw new InvalidDraft('推送去重键已对应另一条消息');
         return reminder(existing);
       }
-      if (!registered.has(channel)) throw new InvalidDraft('未注册的推送渠道：' + channel);
-      const reason = managed && skipReason(use(Settings).get({ channel })[0], key.target);
+      const selected = registered.get(channel);
+      if (!selected) throw new InvalidDraft('未注册的推送渠道：' + channel);
+      const reason = selected.immediateOnly ? immediateOnlyReason :
+        managed && skipReason(use(Settings).get({ channel })[0], key.target);
       const result = JSON.stringify(reason ? { status: 'skipped', reason } : { status: 'pending' });
-      return reminder(reminders.create({ ...key, digest, message: text, result, pending: !reason }));
+      return reminder(reminders.create({ ...key, digest, message: reason ? '' : text, result, pending: !reason }));
     } : undefined,
     operations: {
       ...managed && { configure, setEnabled },

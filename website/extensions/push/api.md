@@ -109,6 +109,7 @@ type PushCredential = { readonly ref: string; readonly value: string }
 interface PushChannel {
   readonly id: string
   readonly credentialRefs?: readonly string[]
+  readonly immediateOnly?: boolean
   readonly deduplicates?: boolean
   validateTarget?(target: PushMessage['target'], credentialRef?: string): string | undefined
   testConnection?(signal: AbortSignal, credential?: PushCredential): ChannelAvailability | Promise<ChannelAvailability>
@@ -120,6 +121,7 @@ interface PushChannel {
 - `id` 使用有效 Unicode 文本，至少含一个非空白字符，且不能含空字符（U+0000）。
 - `credentialRefs` 列出产品允许本渠道使用的凭据引用。传入时必须启用 `managed`，并提供非空列表。每个引用的文本要求与 `id` 相同。未声明时，渠道方法的 `credential` 为 `undefined`。
 - 每次检查或投递前，框架按保存的引用向当前端取值。渠道的检查和本次发送共用只读的 `credential`。仅用 `value` 向受信任的服务鉴权，避免在日志、回执和错误中包含任何敏感内容。传入凭据时，框架不回显抛出的异常，并会隐藏包含完整凭据原文的 `reason` 或 `receipt`。渠道仍应自行过滤服务返回的内容。
+- `immediateOnly` 默认为 `false`。[桌面通知](../push-desktop/index.md)等仅允许即时发送的渠道设为 `true`。即使模块启用了可靠推送，首次登记这类消息也只留下 `skipped` 历史和去重依据，不进入待发队列。接管时会跳过这类渠道已有的待发消息。使用 `send` 或 `testSend` 在本端尝试一次。
 - `deduplicates` 默认为 `false`。仅当渠道能保证同一 `reminderId` 的重复请求不会产生多条消息时才声明为 `true`。这项保证必须覆盖两端交接和进程重启。
 - `validateTarget()` 在保存目标前同步检查其格式。使用凭据引用的渠道还会收到 `credentialRef`，并在每次取用凭据前重新校验，方便核对[应用和凭据引用的组合](../push-qq-bot/api.md)。返回 `undefined` 表示通过，返回错误说明时拒绝保存。实现应只接受产品允许的目标，服务地址和鉴权信息由宿主提供。
 - `testConnection()` 在启用状态和本端可用性检查通过后，单独检查连接并返回结果。没有提供此方法时，测试会提示渠道不支持连接检查。检查和发送返回的原因及回执会展示给用户，请勿包含凭据。

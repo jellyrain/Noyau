@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>桌面通知</title>
+<style>
+  body { max-width: 40rem; margin: 3rem auto; padding: 0 1.5rem; font: 1rem/1.6 system-ui; color: #173245 }
+  h1 { font-size: 1.8rem; margin: 0 0 .5rem }
+  p { margin: .5rem 0 1.5rem; color: #466474 }
+  fieldset { min-width: 0; padding: 0; margin: 0; border: 0 }
+  .row { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center }
+  #state { flex: 1 1 12rem; font-weight: bold; color: #07595d }
+  input, button { color: inherit; font: inherit; padding: .45rem .8rem; border: 1px solid #94adba; background: white; border-radius: .4rem }
+  button { cursor: pointer }
+  button:enabled:hover { border-color: #016365 }
+  button:disabled { opacity: .6; cursor: default }
+  #send { background: #016365; color: white; border-color: #016365 }
+  label { display: block; margin-top: 1.5rem }
+  input { display: block; box-sizing: border-box; width: 100%; margin: .4rem 0 .9rem }
+  output { display: block; padding: 1rem; margin-top: 1.5rem; background: #f0f6f6; border-radius: .5rem; white-space: pre-wrap; overflow-wrap: anywhere }
+  output:empty { display: none }
+</style>
+<h1>桌面通知</h1>
+<p>桌面 App 可以在关窗后继续接收通知。独立 Server 只保留发送结果，切回桌面后不会补发。</p>
+<fieldset disabled>
+  <div class="row">
+    <span id="state"></span>
+    <button id="enable">启用</button>
+    <button id="disable">停用</button>
+    <button id="probe">检查本端</button>
+  </div>
+  <label>消息内容<input id="message" value="第 6 集已更新"></label>
+  <div class="row">
+    <button id="send">立即发送</button>
+    <button id="hide" hidden>隐藏窗口并发送</button>
+    <button id="history">查看发送记录</button>
+  </div>
+</fieldset>
+<output id="result" aria-live="polite"></output>
+<script type="module" src="./notifications.js"></script>
+</html>

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { app, Menu, Tray, type BrowserWindow, type NativeImage } from 'electron';
+import { showProductWindow } from './window';
 
 export interface DesktopTray {
   icon: string | NativeImage;
@@ -24,12 +25,7 @@ export function claimDesktop(directory: string, upgrading: boolean) {
 }
 
 export function attachTray(window: BrowserWindow, options: DesktopTray) {
-  function show() {
-    if (window.isDestroyed()) return;
-    if (window.isMinimized()) window.restore();
-    window.show();
-    window.focus();
-  }
+  const show = () => showProductWindow(window);
   const quit = () => app.quit();
   const menu = options.menu?.({ show, quit }) ?? Menu.buildFromTemplate([
     { label: '打开', click: show },
