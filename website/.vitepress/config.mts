@@ -85,6 +85,9 @@ export default defineConfig({
           { text: '从保存到定时导出', link: '/examples/note-export' },
           { text: '试用局域网和扩展包', link: '/examples/features' },
         ] },
+        { text: '检查更新', items: [
+          { text: '定时检查更新并提醒', link: '/examples/update-reminders' },
+        ] },
         { text: '验证发布包', items: [
           { text: '桌面 App', link: '/examples/desktop-package' },
           { text: '独立 Server', link: '/examples/server-package' },
