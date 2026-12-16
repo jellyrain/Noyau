@@ -2,7 +2,20 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 
 export const operationOutcomeHeader = 'noyau-operation-outcome';
 
-export type ModelFields = Readonly<Record<string, string | number | boolean | readonly string[]>>;
+type Scalar = string | number | boolean;
+export type JsonField = { readonly kind: 'json'; readonly value: NonNullable<Json> };
+type ModelField = Scalar | readonly string[] | JsonField;
+export type NullableField<T extends ModelField> = { readonly kind: 'nullable'; readonly value: T };
+
+export function json(value: NonNullable<Json>): JsonField {
+  return { kind: 'json', value };
+}
+
+export function nullable<T extends ModelField>(value: T): NullableField<T> {
+  return { kind: 'nullable', value };
+}
+
+export type ModelFields = Readonly<Record<string, ModelField | NullableField<ModelField>>>;
 
 export interface Model<F extends ModelFields = ModelFields> {
   readonly name: string;
@@ -19,7 +32,9 @@ export function defineModel<F extends ModelFields>(name: string, defaults: F,
   return options?.unique === undefined ? { name, defaults } : { name, defaults, unique: options.unique };
 }
 
-type FieldValue<T> = T extends readonly string[] ? string[] :
+type FieldValue<T> = T extends NullableField<infer V> ? FieldValue<V> | null :
+  T extends JsonField ? NonNullable<Json> :
+  T extends readonly string[] ? string[] :
   T extends string ? string : T extends number ? number : boolean;
 
 type Properties<F extends ModelFields> = { -readonly [K in keyof F]: FieldValue<F[K]> };
@@ -35,12 +50,14 @@ export function objectRef(value: unknown): ObjectRef {
 }
 
 type RangeFilter<T> = { gt?: T; gte?: T; lt?: T; lte?: T };
-type FieldFilter<T> = T extends readonly string[] ? readonly string[] | { contains: string } :
+type FieldFilter<T> = T extends NullableField<infer V> ? FieldFilter<V> | null :
+  T extends JsonField ? never :
+  T extends readonly string[] ? readonly string[] | { contains: string } :
   T extends string ? string | RangeFilter<string> | { contains: string; ignoreCase?: boolean } :
-  T extends number ? number | RangeFilter<number> : T;
+  T extends number ? number | RangeFilter<number> : boolean;
 
 export type Where<F extends ModelFields> = {
-  [K in keyof F]?: FieldFilter<FieldValue<F[K]>>;
+  [K in keyof F]?: FieldFilter<F[K]>;
 } & Partial<ObjectRef>;
 
 export interface GetOptions<F extends ModelFields> {

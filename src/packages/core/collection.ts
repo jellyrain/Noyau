@@ -20,6 +20,22 @@ function scalarValue(name: string, value: unknown, sample: Scalar) {
   throw new InvalidDraft('数值须为有限数：' + name);
 }
 
+function jsonValue(name: string, value: unknown): string {
+  if (value === null) throw new InvalidDraft('JSON 字段不可为空：' + name);
+  try {
+    return JSON.stringify(value, function (key, item: unknown) {
+      // stringify 会先调用 toJSON，不能把转换后的字符串当作原始值。
+      if (this[key] !== item) throw new TypeError();
+      if (item === null || typeof item === 'string' || typeof item === 'boolean' || Number.isFinite(item)) return item;
+      if (Array.isArray(item) && Reflect.ownKeys(item).length === item.length + 1) return item;
+      if (plainObject(item) && Reflect.ownKeys(item).length === Object.keys(item).length) return item;
+      throw new TypeError();
+    });
+  } catch {
+    throw new InvalidDraft('无效的 JSON 值：' + name);
+  }
+}
+
 function strings(name: string, value: unknown): string[] {
   if (!Array.isArray(value) || !value.every(item => typeof item === 'string')) {
     throw new InvalidDraft('字段须为文本列表：' + name);
@@ -42,20 +58,30 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
   const prefix = `${module}:${model.name}`;
   const main = `"${prefix}"`;
   const scalars = new Map<string, Scalar>();
+  const json = new Map<string, string>();
+  const nullable = new Set<string>();
   const lists = new Map<string, { defaults: string[]; values: string; links: string }>();
   const columns = ['id TEXT PRIMARY KEY NOT NULL'];
   const names = new Set<string>();
-  for (const [field, sample] of Object.entries(model.defaults)) {
+  for (const [field, declaration] of Object.entries(model.defaults)) {
     if (!/^[a-z][a-z0-9_]*$/i.test(field) || names.has(field.toLowerCase())) {
       throw new Error('无效或重复的模型字段：' + field);
     }
     names.add(field.toLowerCase());
+    const allowsNull = plainObject(declaration) && declaration.kind === 'nullable';
+    const sample = allowsNull ? declaration.value : declaration;
+    if (allowsNull) nullable.add(field);
     if (typeof sample === 'string' || typeof sample === 'number' || typeof sample === 'boolean') {
       scalarValue(field, sample, sample);
       scalars.set(field, sample);
       const type = typeof sample === 'string' ? 'TEXT' : typeof sample === 'number' ? 'REAL' : 'INTEGER';
-      columns.push(`"${column(field)}" ${type} NOT NULL`);
+      columns.push(`"${column(field)}" ${type}${allowsNull ? '' : ' NOT NULL'}`);
+    } else if (plainObject(sample) && sample.kind === 'json') {
+      json.set(field, jsonValue(field, sample.value));
+      columns.push(`"${column(field)}" TEXT${allowsNull ? '' : ' NOT NULL'}`);
     } else {
+      // 空列表和 null 都没有成员，仅可空列表需要额外保存长度。
+      if (allowsNull) columns.push(`"${column(field)}" INTEGER`);
       lists.set(field, { defaults: [...strings(field, sample)], values: `"${prefix}:${field}:values"`, links: `"${prefix}:${field}:links"` });
     }
   }
@@ -80,7 +106,7 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
       throw new Error('每组业务唯一键须包含至少一个字段，且字段不能重复');
     }
     for (const field of key) {
-      if (!scalars.has(field)) throw new Error('业务唯一键须使用不可空的标量字段：' + String(field));
+      if (!scalars.has(field) || nullable.has(field)) throw new Error('业务唯一键须使用不可空的标量字段：' + String(field));
       keyFields.add(field);
     }
     const signature = [...key].sort().join(':');
@@ -116,9 +142,13 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
       const item: Item = { $ref: prefix + '/' + key };
       for (const [field, sample] of scalars) {
         const value = row[column(field)];
-        item[field] = typeof sample === 'boolean' ? Boolean(value) : value as string | number;
+        item[field] = value === null ? null : typeof sample === 'boolean' ? Boolean(value) : value as string | number;
       }
-      for (const field of lists.keys()) item[field] = [];
+      for (const field of json.keys()) {
+        const value = row[column(field)];
+        item[field] = value === null ? null : JSON.parse(value as string);
+      }
+      for (const field of lists.keys()) item[field] = nullable.has(field) && row[column(field)] === null ? null : [];
       items.set(key, item);
     }
     const ids = [...items.keys()];
@@ -141,19 +171,32 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
   function parseFields(input: Record<string, unknown>, creating: boolean) {
     if (!plainObject(input)) throw new InvalidDraft('字段须为对象');
     for (const name of Object.keys(input)) {
-      if (!scalars.has(name) && !lists.has(name)) throw new InvalidDraft('未声明的模型字段：' + name);
+      if (!scalars.has(name) && !json.has(name) && !lists.has(name)) throw new InvalidDraft('未声明的模型字段：' + name);
     }
     if (creating) {
       for (const field of keyFields) {
         if (!Object.hasOwn(input, field)) throw new InvalidDraft('缺少业务唯一键字段：' + field);
       }
     }
-    const fields = [...scalars.keys()].filter(field => creating || Object.hasOwn(input, field));
-    const params = fields.map(field => scalarValue(field, Object.hasOwn(input, field) ? input[field] : scalars.get(field), scalars.get(field)!));
+    const fields = [...scalars.keys(), ...json.keys()].filter(field => creating || Object.hasOwn(input, field));
+    const params = fields.map(field => {
+      if (input[field] === null && nullable.has(field)) return null;
+      if (json.has(field)) return Object.hasOwn(input, field) ? jsonValue(field, input[field]) : json.get(field)!;
+      const sample = scalars.get(field)!;
+      const value = Object.hasOwn(input, field) ? input[field] : sample;
+      return scalarValue(field, value, sample);
+    });
     const changedLists = new Map<string, string[]>();
     for (const [field, { defaults }] of lists) {
-      if (Object.hasOwn(input, field)) changedLists.set(field, strings(field, input[field]));
-      else if (creating && defaults.length) changedLists.set(field, defaults);
+      const provided = Object.hasOwn(input, field);
+      if (!provided && !creating) continue;
+      const value = provided ? input[field] : defaults;
+      const members = value === null && nullable.has(field) ? null : strings(field, value);
+      if (nullable.has(field)) {
+        fields.push(field);
+        params.push(members?.length ?? null);
+      }
+      if (provided || defaults.length) changedLists.set(field, members ?? []);
     }
     return { fields, params, changedLists };
   }
@@ -190,11 +233,16 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
         params.push(match.slice(scope.length));
         continue;
       }
+      if (match === null && nullable.has(field)) {
+        conditions.push(`"${column(field)}" IS NULL`);
+        continue;
+      }
       const list = lists.get(field);
       if (list) {
         if (Array.isArray(match)) {
           const values = strings(field, match);
-          conditions.push(`(SELECT count(*) FROM ${list.links} WHERE owner = ${main}.id) = ?
+          const length = nullable.has(field) ? `"${column(field)}"` : `(SELECT count(*) FROM ${list.links} WHERE owner = ${main}.id)`;
+          conditions.push(`${length} = ?
             AND NOT EXISTS (
               SELECT l.position, v.value FROM ${list.links} l JOIN ${list.values} v ON v.id = l.member
               WHERE l.owner = ${main}.id EXCEPT SELECT key, value FROM json_each(?)
