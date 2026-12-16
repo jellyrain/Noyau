@@ -130,6 +130,7 @@ test('后台下载时可读进度，校验完成后向既有更新流程交付�
   const done = await waitStatus(call, result => result.status !== 'downloading');
   assert.equal(done.status, 'ready');
   assert.equal(done.received, content.length);
+  assert.equal(done.canUpdateInPlace, false);
   assert.deepEqual(JSON.parse(await readFile(done.manifest, 'utf8')), [latest]);
   const { folder, item: downloaded } = updates.downloaded();
   assert.deepEqual(downloaded, latest);

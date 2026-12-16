@@ -32,7 +32,9 @@ function executable(program: string, target: DesktopTarget) {
   return join(program, target.product + (platform === 'windows' ? '.exe' : ''));
 }
 
-export function loadProduct(program: string, directory: string, format: Format, update?: (folder: string, item: DesktopUpdate) => void) {
+export type InstallUpdate = (folder: string, item: DesktopUpdate, when?: 'now' | 'onExit') => void;
+
+export function loadProduct(program: string, directory: string, format: Format, update?: InstallUpdate) {
   const app = join(program, 'resources/app');
   const pkg = readPackage(app);
   if (!pkg.entry || pkg.electronVersion !== process.versions.electron) throw new Error('缺少桌面入口');

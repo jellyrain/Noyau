@@ -1,11 +1,12 @@
 import type { Socket } from 'node:net';
 import Fastify from 'fastify';
-import { loadPages, openProduct, type HostMigrationOptions, type HostProduct } from '@rain-noyau/core';
+import { loadPages, openProduct, type HostMigrationOptions, type HostProduct, type HostStartup } from '@rain-noyau/core';
 import { operationOutcomeHeader } from '@rain-noyau/extension-contract';
 import { createAccess } from './access';
 import { accessRoutes, localEntry, requestOrigin } from './access-routes';
 
-export async function serve(product: HostProduct, directory: string, port = 3210, options?: HostMigrationOptions<string>) {
+export async function serve(product: HostProduct, directory: string, port = 3210,
+  options?: HostMigrationOptions<string> & Pick<HostStartup, 'canUpdateInPlace'>) {
   const session = openProduct(product, directory, { ...options, upgrading: !!options?.confirmUpgrade });
   if (session.migrationFailure) console.warn(session.migrationFailure);
   let verificationPage: ReturnType<typeof loadPages> | undefined;
@@ -85,6 +86,7 @@ export async function serve(product: HostProduct, directory: string, port = 3210
   try {
     const url = await server.listen({ host: '127.0.0.1', port });
     await session.startHost({
+      canUpdateInPlace: options?.canUpdateInPlace,
       report: message => console.warn(message),
       confirmUpgrade: () => options?.confirmUpgrade?.(url),
       active: () => server.server.listening,

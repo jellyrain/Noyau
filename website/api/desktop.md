@@ -141,12 +141,13 @@ type UpdateFile = { version: string; file: string; sha256: string }
 
 function createProduct(directory: string, desktop: {
   format: 'zip' | 'exe' | 'tar.gz'
-  update?(folder: string, item: UpdateFile): void
+  update?(folder: string, item: UpdateFile, when?: 'now' | 'onExit'): void
 }): DesktopProduct & { upgrade: UpgradeDeclaration }
 ```
 
 - `directory` 是资料目录的实际路径。`format` 是当前安装使用的发布格式。
-- `update(folder, item)` 由运行中的 App 调用。`folder` 是本地更新包所在的目录，`item` 是可信发布清单中与当前产品、平台、架构和格式匹配的条目。调用前请由产品确认来源和版本。不要直接采用页面传入的文件路径或摘要。
+- `update(folder, item, when?)` 由运行中的 App 调用。`folder` 是本地更新包所在的目录，`item` 是可信发布清单中与当前产品、平台、架构和格式匹配的条目。调用前请由产品确认来源和版本。不要直接采用页面传入的文件路径或摘要。
+- `when` 默认为 `'now'`，校验通过后请求正常退出。设为 `'onExit'` 会安排在真正退出时安装，关闭主窗口进入后台驻留不触发安装。可以将 `update` 作为 [Updates 的安装选项](../extensions/updates/desktop.md)，让页面只选择时机。
 - 只有运行中的 App 会收到 `update`。在程序切换前，框架还会调用工厂读取新旧声明，此时省略 `update`。请将发起升级等操作放进事件处理函数，避免在创建产品入口时打开窗口或修改资料。`upgrade.version` 须与应用自身的 `package.json` 一致。
 
-文件名、版本或 SHA-256 校验失败时，`update` 抛出错误，App 仍可使用。校验通过后返回 `undefined`，请求正常退出。框架在退出后再次校验缓存中的副本，用候选包自己的 Electron 读取升级声明，再切换完整程序并打开新版。新版首次启动未通过确认时，自动恢复旧版程序、运行时和资料。[接入桌面升级](../guide/desktop-package.md#upgrade)
+文件名、版本或 SHA-256 校验失败时，`update` 抛出错误，App 仍可使用。校验通过后返回 `undefined`。框架在退出后再次校验缓存中的副本，用候选包自己的 Electron 读取升级声明，再切换完整程序并打开新版。新版首次启动未通过确认时，自动恢复旧版程序、运行时和资料。[接入桌面升级](../guide/desktop-package.md#upgrade)

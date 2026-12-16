@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } = require('node:fs');
+const { copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } = require('node:fs');
 const { createRequire } = require('node:module');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -28,14 +28,14 @@ test('不能让产品资源中的 node_modules 覆盖清单锁定的运行依赖
   }), /node_modules/);
 });
 
-test('独立 Server 清单与解压后实际运行的产品、Node.js 和框架版本一致', t => {
+test('独立 Server 普通包按清单版本运行，下载成功仍不能原地升级', t => {
   const project = mkdtempSync(join(example, 'pack-'));
   const root = mkdtempSync(join(tmpdir(), 'noyau server '));
   t.after(() => {
     for (const dir of [project, root]) rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   });
   writeFileSync(join(project, 'package.json'), JSON.stringify({
-    version: '1.2.3', dependencies: { '@rain-noyau/server': framework, editor: '1.0.0' },
+    version: '1.2.3', dependencies: { '@rain-noyau/server': framework, '@rain-noyau/updates': framework, editor: '1.0.0' },
   }));
   const editor = join(project, 'editor');
   mkdirSync(join(editor, 'dist'), { recursive: true });
@@ -47,17 +47,8 @@ test('独立 Server 清单与解压后实际运行的产品、Node.js 和框架�
   if (windows) writeFileSync(join(editor, 'index.js'), 'module.exports = require("./dist")');
   else symlinkSync('dist/index.js', join(editor, 'index.js'));
   mkdirSync(join(project, 'ui'));
-  writeFileSync(join(project, 'ui/title.txt'), '产品页面');
-  writeFileSync(join(project, 'server.cjs'), `
-    const { serve } = require('@rain-noyau/server');
-    console.log(JSON.stringify({
-      version: require('./package.json').version,
-      noyauVersion: require('@rain-noyau/server/package.json').version,
-      nodeVersion: process.versions.node, arch: process.arch,
-      title: require('node:fs').readFileSync(__dirname + '/ui/title.txt', 'utf8'),
-      api: typeof serve, args: process.argv.slice(2), editor: require('editor'),
-    }));
-  `);
+  writeFileSync(join(project, 'ui/index.html'), '产品页面');
+  copyFileSync(join(__dirname, 'fixtures/ordinary-server.cjs'), join(project, 'server.cjs'));
   const output = join(root, 'out');
   const options = { project, product: 'hello', entry: 'server.cjs', files: ['ui'], output };
   if (windows) {
@@ -76,5 +67,6 @@ test('独立 Server 清单与解压后实际运行的产品、Node.js 和框架�
   assert.deepEqual(JSON.parse(result), {
     version: '1.2.3', noyauVersion: framework, nodeVersion: process.versions.node, arch: process.arch,
     title: '产品页面', api: 'function', args: ['data dir', '0'], editor: '编辑器',
+    status: 'ready', canUpdateInPlace: false,
   });
 });

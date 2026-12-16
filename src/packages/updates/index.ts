@@ -13,6 +13,7 @@ export interface UpdatesOptions {
   intervalMs?: number;
   source: UpdateSource;
   format?: UpdateItem['format'];
+  install?(folder: string, item: UpdateItem, when: 'now' | 'onExit'): void;
 }
 
 export type UpdateStatus = {
@@ -20,8 +21,10 @@ export type UpdateStatus = {
   received?: number;
   total?: number;
   manifest?: string;
+  canUpdateInPlace?: boolean;
   version?: string;
   reason?: string;
+  when?: 'now' | 'onExit';
 };
 
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[\w.-]+)?(?:\+[\w.-]+)?$/;
@@ -61,7 +64,7 @@ export function createUpdatesModule(options: UpdatesOptions): UpdatesModule {
   let downloaded: DownloadedUpdate | undefined;
   let pending: Promise<void> | undefined;
   async function check(signal: AbortSignal) {
-    if (state.status === 'checking' || state.status === 'downloading') return state;
+    if (state.when || state.status === 'checking' || state.status === 'downloading') return state;
     state = { status: 'checking' };
     selected = undefined;
     downloaded = undefined;
@@ -99,11 +102,30 @@ export function createUpdatesModule(options: UpdatesOptions): UpdatesModule {
   return {
     id: 'updates',
     downloaded() { return structuredClone(downloaded); },
-    management: ['check', 'status', 'download'],
+    management: ['check', 'status', 'download', ...(runtime === 'desktop' ? ['install'] : [])],
     operations: {},
     actions: {
+      ...(runtime === 'desktop' && {
+        install(input: unknown) {
+          if (!input || typeof input !== 'object' || Object.keys(input).length !== 1 ||
+              !('when' in input) || (input.when !== 'now' && input.when !== 'onExit')) throw new InvalidDraft('请只指定安装时机');
+          if (!options.install) throw new InvalidDraft('请从可升级桌面包启动');
+          if (!downloaded || state.status !== 'ready') throw new InvalidDraft('请先下载可安装的更新包');
+          if (state.when && state.when !== input.when) throw new InvalidDraft('已选择安装时机');
+          if (!state.when) {
+            const { folder, item } = structuredClone(downloaded);
+            try { options.install(folder, item, input.when); }
+            catch { throw new InvalidDraft('无法安装，请核对更新包或重新下载'); }
+            state = { ...state, when: input.when };
+          }
+          return { when: input.when, version: downloaded.item.version };
+        },
+      }),
       check(_, { signal }) { return check(signal); },
-      status() { return state; },
+      status(_, { canUpdateInPlace }) {
+        if (runtime !== 'server') return state;
+        return { ...state, canUpdateInPlace: canUpdateInPlace?.(product, version) ?? false };
+      },
       download(input, { signal, directory }) {
         if (input !== null || !selected) throw new InvalidDraft('请先检查更新，下载时无需指定文件');
         if (state.status === 'downloading' || state.status === 'ready') return state;

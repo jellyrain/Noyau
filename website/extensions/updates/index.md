@@ -1,6 +1,6 @@
 # 在桌面 App 和独立 Server 检查更新
 
-用户可以在页面检查新版、开始下载和查看进度。配置定时检查后，独立 Server 在没有浏览器连接时也能检查。下载完成后，用户仍在使用原来的程序。
+用户可以在页面检查新版、开始下载和查看进度。配置定时检查后，独立 Server 在没有浏览器连接时也能检查。下载完成后，用户仍在使用原来的程序。如果已有可升级桌面包，可以接着[选择立即安装或退出时安装](./desktop.md)。
 
 ## 准备本机更新源
 
@@ -106,6 +106,10 @@ module.exports = {
 2. 打开 Server 打印的地址。点击「检查更新」，页面显示 `available` 和 `1.1.0`。点击「下载」，先看到 `received` 为 3，随后看到 `ready` 和本地清单路径。清单中只有匹配当前平台的 Server 文件。
 3. 按 `Ctrl+C` 停止 Server，运行 `pnpm exec electron desktop.cjs`。重复上述操作，新清单中的 `runtime` 为 `desktop`。两次下载都不会切换程序。
 4. 将 `feed.cjs` 中的 `response.end(content.subarray(3))` 改成 `response.destroy()`，重启更新源，再次检查并下载。页面显示 `failed` 和中断提示，仍可继续检查。
+
+## 安排 Server 停服时间
+
+`status` 操作返回的 `canUpdateInPlace` 表示当前安装是否支持原地升级。以上示例直接运行脚本，下载完成后仍为 `false`。要让部署者在原终端安装，请从首版开始[打包带更新命令的独立 Server](../../guide/server-package.md#online)。下载完成不会关闭监听、启动新版或改变资料。
 
 ## 使用 GitHub Releases
 
