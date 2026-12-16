@@ -27,7 +27,7 @@ xvfb-run -a node tests/desktop-package.cjs dist/desktop
 
 ## 核对重开和升级结果
 
-Windows 会生成并分别验收免安装版和安装版，Ubuntu 会验收解压后的程序。测试从图形入口启动最小笔记，把最终文件名写入标题，把「从图形入口重开」写入正文。看到「已保存」后关闭窗口，再从同一入口打开并核对这两个值。安装版在临时目录中安装和创建快捷方式。
+Windows 会生成并分别验收免安装版和安装版，Ubuntu 会验收解压后的程序。测试从图形入口启动最小笔记，把最终文件名写入标题，把「从图形入口重开」写入正文。看到「已保存」后关闭窗口，再从同一入口打开并核对这两个值。安装版使用真实的 `.exe` 文件，在临时目录中分别按默认位置和自选位置安装，核对两个快捷方式的目标、工作目录和启动结果。脚本还会检查安装位置不可用、目标或快捷方式已存在、目录联接指向资料目录、产品限制安装盘符等情形。后续保存、升级和回档使用自选位置的原快捷方式。[手动验证安装位置](../guide/desktop-package.md#windows-install)
 
 验收脚本还会把带有资料迁移的 0.2.0 打包到 `dist/desktop/updates`，并在每种格式的主窗口点击「安装更新」。先用损坏的文件确认旧版拒绝升级且仍能保存，再用同一份完整更新包验证以下两种结果。
 
@@ -40,4 +40,4 @@ Windows 会生成并分别验收免安装版和安装版，Ubuntu 会验收解�
 
 ## 检查验收记录
 
-在 `dist/desktop` 中可以找到验过的原文件、`manifest.json` 和每份文件对应的 `.json` 记录。核对 `entry`、新旧包文件名和摘要。展开 `upgrade`，逐项比较 `expected` 和 `actual` 的程序版本、Electron 版本、资料目录、资料版本、标题与正文。上面的命令使用同一版 Electron。仓库的「双端基本读写」工作流另用 Electron 44.10.2 构建旧版测试包，核对升级后主进程实际运行的 Electron 是否与新清单相符。[为自己的产品接入升级](../guide/desktop-package.md#upgrade)
+在 `dist/desktop` 中可以找到验过的原文件、`manifest.json` 和每份文件对应的 `.json` 记录。核对 `entry`、新旧包文件名和摘要。Windows 安装版的 `installation.default` 和 `installation.selected` 分别记录默认位置和自选位置的安装目录、快捷方式路径。展开 `upgrade`，逐项比较 `expected` 和 `actual` 的程序版本、Electron 版本、资料目录、资料版本、标题与正文。上面的命令使用同一版 Electron。仓库的「双端基本读写」工作流另用 Electron 44.10.2 构建旧版测试包，核对升级后主进程实际运行的 Electron 是否与新清单相符。[为自己的产品接入升级](../guide/desktop-package.md#upgrade)

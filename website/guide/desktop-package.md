@@ -46,7 +46,7 @@ console.table(manifest)
 | Windows 11 ARM64 | `.zip`、`.exe` | 与 Windows x64 相同 |
 | Ubuntu 24.04 x64、ARM64 | `.tar.gz` | 管理员解压后，普通用户在文件管理器中打开 `/opt/hello/hello` |
 
-沿用快速上手的页面时，每个入口都应打开显示「你好，Noyau！」的窗口。Windows 安装版默认装到当前用户的 `%LOCALAPPDATA%\Programs\hello`。已有同名目录或快捷方式时，安装程序会提示并停止。只交付免安装版时，在上面的选项里加上 `formats: ['zip']`。
+沿用快速上手的页面时，每个入口都应打开显示「你好，Noyau！」的窗口。Windows 用户可以[选择安装位置](#windows-install)。只交付免安装版时，在上面的选项里加上 `formats: ['zip']`。
 
 ## 核对最终文件
 
@@ -61,6 +61,35 @@ sudo tar --extract --gzip --keep-old-files --same-permissions --directory /opt -
 在本地 Windows 11 x64、Windows 11 ARM64 或对应架构的 Ubuntu 24.04 上，分别验收每个准备交付的文件。用自己的产品保存一条可识别的内容，关闭窗口，从同一入口重新打开，核对读回值。免安装版和安装版分别记录文件名、摘要、入口和实测结果。
 
 [用最小笔记自动复验](../examples/desktop-package.md) · [打包 API](../api/desktop.md#pack-desktop)
+
+### 在 Windows 上选择安装位置 {#windows-install}
+
+双击 `.exe` 安装包，核对窗口中的完整路径。直接点「安装」会把程序放到当前用户的 `%LOCALAPPDATA%\Programs\hello`。要把程序放到其他位置，点「更改位置…」，选择可写的父目录。例如，选中 `D:\应用` 后，窗口应显示 `D:\应用\hello`。安装完成后，桌面上 `hello` 快捷方式的目标是 `D:\应用\hello\hello.exe`。
+
+如果已存在同名目录、文件或快捷方式，安装程序会停止并提示冲突的位置。请保留已有资料，另选位置或确认是否已安装。对于[支持升级的产品](#upgrade)，安装目录与 `upgrade.directory` 指定的资料目录不能重叠。更换安装位置不会改变产品的资料路径。已经安装的用户请从 App 安装更新，成功或回档后都从原快捷方式重开。
+
+默认不限制盘符。如果产品只允许安装到指定磁盘，例如 D 盘和 E 盘，在 `packDesktop()` 选项里加上 `installDrives: ['D', 'E']`。重新打包后，用户选择其他磁盘会看到允许使用的盘符。这个选项只影响 Windows 安装版。
+
+#### 在临时目录中验证两种位置
+
+沿用上面未限制盘符的 `hello` 发布包。在项目根目录新建以下脚本。这两个命令分别提供临时的本地应用数据目录和自选父目录，还会分别指定存放快捷方式的位置，方便在一台电脑上验证两次安装。
+
+```js [check-installer.cjs]
+const { execFileSync } = require('node:child_process')
+const { mkdtempSync } = require('node:fs')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
+
+const output = join(__dirname, 'dist/hello-1.0.0')
+const { file } = require(join(output, 'manifest.json')).find(item => item.format === 'exe')
+const installer = join(output, file)
+const root = mkdtempSync(join(tmpdir(), 'hello-'))
+execFileSync(installer, ['--install-default', join(root, 'Local'), join(root, '桌面一')])
+execFileSync(installer, ['--install', join(root, '我的应用'), join(root, '桌面二')])
+console.log(root)
+```
+
+在 Windows 上运行 `node check-installer.cjs`，打开打印出的目录。检查两个 `hello.lnk` 的属性，目标应分别位于 `Local\Programs\hello` 和 `我的应用\hello`。从两个快捷方式依次启动产品，均应显示问候页面。退出后可以删除本次测试创建的临时目录。脚本只隔离安装位置和快捷方式，产品仍使用桌面入口指定的资料目录。
 
 ## 在页面中绘制标题栏 {#window}
 

@@ -105,6 +105,7 @@ function packDesktop(options: {
   files?: readonly string[]
   output: string
   formats?: readonly Format[]
+  installDrives?: readonly string[]
   upgrade?: { directory: string; portable?: false } | { portable: true; directory?: never }
 }): Array<{
   product: string
@@ -125,12 +126,25 @@ function packDesktop(options: {
 - `entry` 是 Electron 主进程入口。`files` 列出附带的文件和目录，默认为空数组。两者都用相对项目目录的路径，目录会递归复制。请避开符号链接、资料目录和输出目录。资源目录的任何一层都不能包含 `node_modules`，请在 `dependencies` 里声明运行依赖。
 - `output` 是尚未创建的输出目录。它和 `project` 的相对路径均从调用脚本时的工作目录解析。
 - `formats` 默认选择本机的全部格式。Windows 可选 `zip`、`exe` 中的一种或两种。Linux 构建机生成面向 Ubuntu 24.04 的 `tar.gz`。清单中的 `platform` 表示交付目标，验收时请在对应架构的目标系统上运行最终文件。
+- `installDrives` 仅在生成 Windows 安装版时生效。省略时不限制盘符。提供时使用非空数组，每项是一个不区分大小写的英文字母，如 `['D', 'E']`。格式不符时打包抛错。默认位置和用户选择的位置都要符合此限制。
 - `upgrade` 可选。设置后，`entry` 指向下方的产品工厂。用相对用户主目录的路径指定 `directory`，例如 `.noyau/notes`。首次启动会绑定实际资料目录，新旧版必须使用相同的路径。省略 `upgrade` 时仍直接运行原来的 Electron 入口。
 - 使用 `upgrade: { portable: true }` 生成[便携目录](../guide/desktop-package.md#portable)。不再传入 `directory`。Windows 只生成 `zip`，Ubuntu 只生成 `tar.gz`，不支持 `exe`。更新包也要采用相同模式。桌面入口会忽略 `--data-dir`，始终打开随包移动的 `data`。
 
 打包时会找到工作区依赖的实际目录并复制。对于依赖目录内部的符号链接，Ubuntu 包会保留指向包内文件的相对链接，指向包外时会报错。Windows 包不支持依赖目录内部的链接，请先将这些依赖构建为普通文件。
 
 返回值与输出目录中的 `manifest.json` 内容相同。每项包含产品标识和版本、运行端、平台、架构、格式、文件名、实际使用的 Noyau 和 Electron 版本及最终文件的 SHA-256 十六进制摘要。依赖缺失、框架版本不一致、平台或格式不受支持、输出目录已存在或打包失败时抛出错误。
+
+### Windows 安装程序 {#windows-install}
+
+```text
+<安装包.exe> --install-default <本地应用数据目录> <快捷方式目录>
+<安装包.exe> --install <安装父目录> <快捷方式目录>
+```
+
+- 不传参数时显示安装窗口，默认使用当前用户的本地应用数据目录和桌面。可点「更改位置…」选择父目录。[验证安装位置](../guide/desktop-package.md#windows-install)
+- `--install-default` 在本地应用数据目录下的 `Programs\<product>` 安装。`--install` 在安装父目录下的 `<product>` 安装。两者均不显示窗口，在快捷方式目录创建 `<product>.lnk`。
+- 已有同名安装目录、文件或快捷方式时拒绝覆盖。启用升级时，程序和资料目录不能相同或互相包含。安装程序按实际路径核对盘符和资料目录。
+- 成功或用户取消时退出码为 `0`，安装失败时为 `1`，命令行参数不符合上述格式时为 `2`。命令行安装失败会将 UTF-8 编码的提示写入标准错误。
 
 ## 支持升级的桌面包 {#desktop-update}
 
