@@ -27,6 +27,8 @@ function strings(name: string, value: unknown): string[] {
   return value;
 }
 
+const comparisons = new Map([['gt', '>'], ['gte', '>='], ['lt', '<'], ['lte', '<=']]);
+
 function column(field: string) {
   return field.toLowerCase() === 'id' ? 'field:' + field : field;
 }
@@ -166,13 +168,42 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
         conditions.push(`id IN (SELECT l.owner FROM ${list.links} l JOIN ${list.values} v ON v.id = l.member WHERE v.value = ?)`);
         params.push(match.contains);
       } else {
-        if (!scalars.has(field)) throw new InvalidDraft('无效的筛选字段：' + field);
-        conditions.push(`"${column(field)}" = ?`);
-        params.push(scalarValue(field, match, scalars.get(field)!));
+        const sample = scalars.get(field);
+        if (sample === undefined) throw new InvalidDraft('无效的筛选字段：' + field);
+        if (plainObject(match)) {
+          if (typeof sample === 'string' && Object.hasOwn(match, 'contains')) {
+            if (typeof match.contains !== 'string' || ('ignoreCase' in match && typeof match.ignoreCase !== 'boolean') ||
+                Reflect.ownKeys(match).some(key => key !== 'contains' && key !== 'ignoreCase')) {
+              throw new InvalidDraft('无效的文本片段条件：' + field);
+            }
+            const text = `"${column(field)}"`;
+            conditions.push(`instr(${match.ignoreCase ? `noyau_lower(${text})` : text}, ?) > 0`);
+            params.push(match.ignoreCase ? match.contains.toLowerCase() : match.contains);
+            continue;
+          }
+          const bounds = Object.entries(match);
+          if (typeof sample === 'boolean' || !bounds.length || bounds.length !== Reflect.ownKeys(match).length ||
+              ('gt' in match && 'gte' in match) || ('lt' in match && 'lte' in match)) {
+            throw new InvalidDraft('无效的范围条件：' + field);
+          }
+          for (const [key, value] of bounds) {
+            const comparison = comparisons.get(key);
+            if (!comparison) throw new InvalidDraft('无效的范围条件：' + field);
+            conditions.push(`"${column(field)}" ${comparison} ?`);
+            params.push(scalarValue(field, value, sample));
+          }
+        } else {
+          conditions.push(`"${column(field)}" = ?`);
+          params.push(scalarValue(field, match, sample));
+        }
         index.set(column(field), 'asc');
       }
     }
     return { sql: conditions.length ? ' WHERE ' + conditions.join(' AND ') : '', params, index };
+  }
+
+  function countMatching(sql: string, params: SQLInputValue[]) {
+    return Number(db.prepare(`SELECT count(*) AS n FROM ${main}${sql}`).get(...params)!.n);
   }
 
   function get(where: object, { orderBy = {}, limit, offset = 0 }: Options = {}) {
@@ -221,6 +252,10 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
       }
     },
     get,
+    count(where: object) {
+      const { sql, params } = filter(where);
+      return countMatching(sql, params);
+    },
     *scan() {
       const page = db.prepare(`SELECT * FROM ${main} WHERE id > ? ORDER BY id LIMIT 16`);
       let after = '';
@@ -237,7 +272,7 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
       const set = fields.map(field => `"${column(field)}" = ?`).join(', ');
       if (!changedLists.size) {
         if (set) return Number(db.prepare(`UPDATE ${main} SET ${set}${sql}`).run(...values, ...params).changes);
-        return Number(db.prepare(`SELECT count(*) AS n FROM ${main}${sql}`).get(...params)!.n);
+        return countMatching(sql, params);
       }
       // 修改筛选字段或标签前，先固定本次更新命中的对象。
       const ids = db.prepare(`SELECT id FROM ${main}${sql}`).all(...params).map(row => row.id as string);

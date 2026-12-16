@@ -145,6 +145,6 @@ pnpm exec electron desktop.cjs
 
 ## 接下来
 
-- 要保存多条记录、筛选或分页，请查阅[模型与集合](../api/models.md)。
+- 要按时间和标题查找记录并显示总数，请看[筛选与分页](./filter-data.md)。
 - 要用其他设备访问这份资料，可以[配置局域网访问](./lan-access.md)。
 - 想体验列表、附件和 Vue 或 React 编辑器，可以[运行最小笔记](../examples/notes.md)。
