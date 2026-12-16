@@ -148,22 +148,7 @@ node --test tests/task-merge.test.cjs
 
 ### 从备份恢复计划和历史 {#restore}
 
-如果用户要把检查记录一起带走，请在检查更新示例的产品入口注册 [Transfer](../transfer/index.md)，用 `taskHistoryFields()` 标记计划和任务，再单独标记业务模块中的检查记录。以下代码放在 `createPlansProduct()` 返回产品入口之前，把 `transfer` 加入返回值的 `modules` 数组。
-
-```js
-const { taskHistoryFields } = require('../../packages/tasks')
-const { createTransferModule } = require('../../packages/transfer')
-const tags = ['检查历史']
-const transfer = createTransferModule({
-  product: 'plans',
-  file: join(__dirname, '../../../dist/plans-backup.jsonl'),
-  defaultTags: tags,
-  fields: {
-    ...taskHistoryFields(tags),
-    'checks:check': { runId: tags, checkedAt: tags, result: tags },
-  },
-})
-```
+检查更新示例的启动脚本已注册 [Transfer](../transfer/index.md)。用 `taskHistoryFields()` 标记任务和计划，用 `pushHistoryFields()` 标记提醒历史，再标记产品自己的检查记录、进度和更新事件。[核对可靠提醒与备份恢复](../../examples/update-reminders.md#restore)
 
 先调用 `transfer.export`。接管原资料目录时，等待中的任务会继续，已开始的任务按产品的重试声明处理。换到空资料目录调用 `transfer.import`，用 `tasks.list` 核对旧标识。等待中的任务显示为 `skipped`，运行中的任务显示为 `unconfirmed`。历史检查结果仍能读到。已启用的计划从恢复后的下一个时刻开始，暂停的计划保持暂停。
 
@@ -183,7 +168,7 @@ node --test tests/plan-restore.test.cjs
 <<< ../../../src/examples/plans/product.cjs{js}
 :::
 
-复制到自己的项目时，把 `../../packages/extension-contract` 和 `../../packages/tasks` 换成对应的 `@rain-noyau` 包名，按产品需要替换更新检查逻辑。页面可通过[模块操作](./api.md#plans)或 [HTTP 端点](./http.md#plans)管理计划。
+复制到自己的项目时，把 `../../packages/` 下的 `extension-contract`、`tasks`、`push` 和 `transfer` 换成对应的 `@rain-noyau` 包名，按产品需要替换更新检查逻辑。页面可通过[模块操作](./api.md#plans)或 [HTTP 端点](./http.md#plans)管理计划。
 
 ## 让中断的任务安全重试
 

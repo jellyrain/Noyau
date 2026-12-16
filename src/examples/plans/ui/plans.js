@@ -3,8 +3,9 @@ const submit = form.querySelector('button');
 const cancel = form.querySelector('[type=reset]');
 const message = document.querySelector('output');
 const list = document.querySelector('ul');
-const records = document.querySelector('tbody');
-const { kind, time, timeZone, startAt, seconds, catchUp } = form.elements;
+const manual = document.querySelector('#manual');
+const { kind, time, timeZone, startAt, seconds, catchUp, scope } = form.elements;
+for (const option of manual.options) scope.append(option.cloneNode(true));
 const weekdays = document.querySelector('#weekdays');
 let editing;
 
@@ -62,13 +63,16 @@ function row(plan) {
   const info = document.createElement('div');
   info.append(element('strong', describe(plan) + ' '),
     element('span', enabled ? '已启用' : '已暂停'),
+    element('p', [...scope.options].find(option => option.value === (plan.input ?? ''))?.textContent),
     element('p', plan.catchUp === 'skip' ? '错过时跳过' : '错过时补最近一次'));
   if (enabled) {
     const next = plan.kind === 'interval' ? utc(nextAt) : format(nextAt, plan.timeZone);
     info.append(element('p', '下次执行 ' + next));
   }
+  if (plan.lastRunId) info.append(element('p', '上次触发 ' + plan.lastRunId));
   const edit = button('修改', () => {
     editing = id;
+    scope.value = plan.input ?? '';
     kind.value = plan.kind;
     catchUp.value = plan.catchUp;
     if (plan.kind === 'interval') {
@@ -90,7 +94,56 @@ function row(plan) {
   return item;
 }
 
-let previous;
+const taskStates = { pending: '等待中', running: '检查中', completed: '已完成', skipped: '已跳过', unconfirmed: '结果待确认' };
+const pushStates = {
+  pending: '待发送', accepted: '已接受', failed: '未接受', unavailable: '渠道不可用',
+  unconfirmed: '发送结果待确认', skipped: '已跳过',
+};
+
+function showRows(selector, rows, empty) {
+  const body = document.querySelector(selector);
+  const headings = body.closest('table').rows[0].cells;
+  if (!rows.length) {
+    const tr = document.createElement('tr');
+    const td = element('td', empty);
+    td.colSpan = headings.length;
+    tr.append(td);
+    body.replaceChildren(tr);
+    return;
+  }
+  body.replaceChildren(...rows.map(values => {
+    const tr = document.createElement('tr');
+    for (const [index, value] of values.entries()) {
+      const td = document.createElement('td');
+      td.dataset.label = headings[index].textContent;
+      td.append(value);
+      tr.append(td);
+    }
+    return tr;
+  }));
+}
+
+function delivery({ result, target, dedupKey, id }) {
+  const state = element('span', pushStates[result.status]);
+  state.className = ['failed', 'unavailable', 'unconfirmed'].includes(result.status) ? 'state warning' : 'state';
+  const outcome = document.createElement('div');
+  outcome.append(state, element('p', result.receipt ?? result.reason ?? ''));
+  return [dedupKey?.replace('/', ' ') ?? '即时发送', target, outcome, id];
+}
+
+function progressCard(track, progress) {
+  const current = progress.find(row => row.track === track);
+  const card = document.createElement('div');
+  card.append(element('p', track + ' · 上次检查'), element('strong', current ? '版本 ' + current.version : '尚未检查'));
+  if (current) {
+    const id = element('small', current.runId);
+    id.className = 'ref';
+    card.append(id);
+  }
+  return card;
+}
+
+let previous, previousHistory;
 async function refresh() {
   const plans = await call('listPlans');
   const current = JSON.stringify(plans);
@@ -99,12 +152,24 @@ async function refresh() {
     document.querySelector('#empty').hidden = plans.length > 0;
     previous = current;
   }
-  const checks = await call('list', null, 'checks');
-  records.replaceChildren(...checks.map(check => {
-    const tr = document.createElement('tr');
-    tr.append(element('td', format(check.checkedAt)), element('td', check.result), element('td', check.runId));
-    return tr;
-  }));
+  const history = await Promise.all([
+    call('list', null, 'checks'), call('list'), call('updates', null, 'checks'), call('list', null, 'push'),
+  ]);
+  const snapshot = JSON.stringify(history);
+  if (snapshot === previousHistory) return;
+  previousHistory = snapshot;
+  const [checks, tasks, { progress, events }, deliveries] = history;
+  document.querySelector('#progress').replaceChildren(...['正式版', '预览版'].map(track => progressCard(track, progress)));
+  const checkedAt = new Map(checks.map(row => [row.runId, format(row.checkedAt)]));
+  const statuses = new Map(tasks.map(row => [row.id, taskStates[row.status]]));
+  showRows('#events', events.map(row => [
+    row.track + ' ' + row.version, checkedAt.get(row.runId) ?? '—', row.runId,
+  ]), '尚未发现新版本');
+  showRows('#deliveries', deliveries.map(delivery), '尚无提醒');
+  const pending = tasks.filter(task => !checkedAt.has(task.id)).map(task => ['—', '—', statuses.get(task.id), task.id]);
+  showRows('#checks', pending.concat(checks.map(row => [
+    checkedAt.get(row.runId), row.result, statuses.get(row.runId) ?? '—', row.runId,
+  ])), '尚无检查记录');
 }
 
 async function change(operation, input) {
@@ -124,7 +189,7 @@ form.onreset = () => {
 };
 form.onsubmit = event => {
   event.preventDefault();
-  const schedule = { kind: kind.value, catchUp: catchUp.value };
+  const schedule = { kind: kind.value, catchUp: catchUp.value, input: scope.value || null };
   if (kind.value === 'interval') {
     schedule.startAt = Date.parse(startAt.value + 'Z');
     schedule.intervalMs = Math.round(seconds.valueAsNumber * 1000);
@@ -142,7 +207,7 @@ form.onsubmit = event => {
   if (editing) change('updatePlan', { ...schedule, id: editing });
   else change('createPlan', { ...schedule, name: '检查更新' });
 };
-document.querySelector('#run').onclick = () => change('run', { name: '检查更新' });
+document.querySelector('#run').onclick = () => change('run', { name: '检查更新', input: manual.value });
 
 async function update() {
   try { await refresh(); }
