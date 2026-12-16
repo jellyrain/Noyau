@@ -179,16 +179,90 @@ console.log(await post('push/list'))
 
 只在示例资料目录中运行 `await post('push/clearHistory')`。这会清理已结束的发送记录。用相同内容再次保存仍会取得原记录，新发送需换用新的去重键。若沿用原键却更改正文，本次保存失败，进度、事件和新提醒都会撤销。
 
+## 换端后核对待发消息 {#handoff}
+
+沿用可靠推送示例，把 `episode` 改为 `7`，并把 `message` 改为 `'第7集已更新'`。暂时把示例的 `inbox` 目录改名，运行 `pnpm exec electron desktop.cjs`。在桌面页面的控制台中重新定义上面的 `post()`，调用 `await post('updates/save')`。稍后运行 `await post('push/list')`，新记录为 `pending`，`attempts` 为 `0`，`reason` 说明当前机器缺少可写的收件箱。
+
+退出桌面 App，恢复目录名，再用 `node server.cjs` 启动 Server。无需打开网页，`inbox/messages.jsonl` 就会多出一条第 7 集的提醒。再次打开产品页面，核对同一 `id` 的记录，状态应为 `accepted`，`attempts` 为 `1`。接管时会沿用已保存的回执，再次启动不会多写一条消息。
+
+## 模拟渠道收到消息后丢失回执 {#lost-receipt}
+
+只有渠道能按同一提醒编号去重时，才可声明 `deduplicates: true`。例如，下面用独立的 SQLite 文件模拟收件箱，把提醒编号作为主键。保存成功后，第一次故意抛错。再次收到相同编号时，收件箱直接返回原回执。
+
+```js [inbox.cjs]
+const { randomUUID } = require('node:crypto')
+const { join } = require('node:path')
+const { DatabaseSync } = require('node:sqlite')
+
+const inbox = new DatabaseSync(join(__dirname, 'demo-inbox.sqlite'))
+inbox.exec('CREATE TABLE IF NOT EXISTS letters (id TEXT PRIMARY KEY, target TEXT, message TEXT)')
+const receive = inbox.prepare('INSERT OR IGNORE INTO letters VALUES (?, ?, ?)')
+
+module.exports = {
+  id: 'inbox',
+  deduplicates: true,
+  availability() {
+    return { available: true }
+  },
+  send({ target, message }, signal, reminderId) {
+    const id = reminderId ?? randomUUID()
+    const saved = receive.run(id, JSON.stringify(target), message)
+    if (saved.changes) throw new Error('模拟回执丢失')
+    return { status: 'accepted', receipt: id }
+  },
+}
+```
+
+把可靠推送示例的集数和消息改成第 8 集，重启后调用 `await post('updates/save')`。稍后用 `await post('push/list')` 核对新提醒，`attempts` 为 `2`，`result.status` 为 `accepted`。在产品根目录运行以下命令，收件箱中对应的消息只有一条。
+
+```sh
+node -e "const { DatabaseSync } = require('node:sqlite'); console.log(new DatabaseSync('demo-inbox.sqlite').prepare('SELECT * FROM letters').all())"
+```
+
+删除 `deduplicates: true` 后，再换一个集数试一次。收件箱仍能收到消息，但运行端只尝试一次，记录保留为 `unconfirmed`。请用记录的 `id` 查收件箱，确认实际结果后再决定是否补发。
+
+## 恢复历史时跳过旧提醒 {#restore-history}
+
+在示例项目根目录安装与宿主版本一致的导入导出包。
+
+```sh
+pnpm add --save-exact @rain-noyau/transfer@0.6.0
+```
+
+把下面的代码加到可靠推送示例的 `product.cjs` 末尾。示例只导出推送历史。要一并备份业务进度和事件，请在 `fields` 中为它们[指定导出标记](../transfer/api.md#create-transfer-module)。
+
+```js [product.cjs]
+const { createTransferModule } = require('@rain-noyau/transfer')
+const { pushHistoryFields } = require('@rain-noyau/push')
+
+module.exports.modules.push(createTransferModule({
+  product: 'updates',
+  file: join(__dirname, 'history.jsonl'),
+  defaultTags: ['推送历史'],
+  fields: pushHistoryFields(['推送历史']),
+}))
+```
+
+回到[换端示例](#handoff)，在收件箱不可用、仍有待发消息时调用 `await post('transfer/export')`。导出后退出，恢复收件箱。让示例使用另一个空资料目录启动，在页面控制台重新定义 `post()`，依次运行以下代码。
+
+```js
+await post('transfer/import')
+console.log(await post('push/list'))
+```
+
+原来的待发消息显示为 `skipped`，收件箱不会收到旧提醒。原来的 `accepted`、`failed` 和 `unconfirmed` 仍可核对。即使渠道能去重，恢复的历史也不会触发自动重试。
+
 ## 判断是否需要再发一次 {#push-result}
 
 每次调用 `sendPush()` 都会发起一次新发送。如果请求中断，先用 `listPushRecords()` 读取记录，按记录的 `id` 核对本次发送的 `result.status`。
 
 | 状态 | 如何处理 |
 | --- | --- |
-| `pending` | 业务保存已生效。等运行端处理待发消息，暂时不可用时查看 `reason`。 |
+| `pending` | 业务保存已生效。`attempts` 为 `0` 表示尚未开始发送，大于 `0` 表示渠道暂时未受理，正在等待重试。查看 `reason` 了解原因。 |
 | `accepted` | 渠道已接受消息。用 `receipt` 核对渠道返回的凭证。 |
 | `unavailable` | 本端无法使用该渠道。查看 `reason`，核对当前运行端的配置。 |
-| `failed` | 渠道明确报告失败。查看 `reason`，处理失败原因后再决定是否重发。 |
+| `failed` | 渠道明确拒绝，或暂时未受理已达到重试上限。查看 `reason`，处理失败原因后再决定是否重发。 |
 | `unconfirmed` | 尚未取得明确回执。先核对接收端的实际结果，避免重复发送。 |
+| `skipped` | 已跳过。查看 `reason` 核对原因，例如从备份恢复的旧提醒。 |
 
 [渠道与调用方法](./api.md) · [HTTP 端点](./http.md)
