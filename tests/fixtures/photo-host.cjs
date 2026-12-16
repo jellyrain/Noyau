@@ -57,7 +57,8 @@ async function main(directory, content, file, passphrase) {
   } finally { await close(); }
 }
 
-main(...process.argv.slice(2)).catch(error => {
+main(...process.argv.slice(process.argv.indexOf(__filename) + 1)).catch(error => {
   console.error(error);
+  if (process.versions.electron) require('electron').app.exit(1);
   process.exitCode = 1;
 });
