@@ -76,12 +76,13 @@ function verifyShortcut(desktop, bundle) {
   assert.ok(existsSync(entry));
   const script = [
     '[Console]::InputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8',
-    '$link = (New-Object -ComObject WScript.Shell).CreateShortcut([Console]::ReadLine())',
-    '$link.TargetPath',
+    '$folder = (New-Object -ComObject Shell.Application).NameSpace([Console]::ReadLine())',
+    '$link = $folder.ParseName("notes.lnk").GetLink',
+    '$link.Path',
     '$link.WorkingDirectory',
   ].join('\n');
   const paths = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-    input: entry + '\n', encoding: 'utf8', windowsHide: true,
+    input: desktop + '\n', encoding: 'utf8', windowsHide: true,
   }).trim().split(/\r?\n/);
   assert.deepEqual(paths, [join(bundle, 'notes.exe'), bundle]);
   return entry;
@@ -148,7 +149,7 @@ async function verifyPackage(root, output, item) {
     } finally { await app.close(); }
 
     const desktop = join(root, 'Desktop');
-    const selected = join(root, '我的 应用');
+    const selected = join(root, '我的 应用 🌧');
     execFileSync(archive, ['--install', selected, desktop]);
     bundle = join(selected, 'notes');
     executablePath = verifyShortcut(desktop, bundle);

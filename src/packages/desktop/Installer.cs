@@ -141,6 +141,41 @@ internal static class Installer
         return (path.TrimEnd('\\') + "\\").StartsWith(parent.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
     }
 
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+    private class ShellLink {}
+
+    // WScript.Shell 的目标路径受系统代码页限制。按 IShellLinkW 的原始顺序声明方法。
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellLinkW
+    {
+        void GetPath(IntPtr path, int capacity, IntPtr data, uint flags);
+        void GetIDList(out IntPtr id);
+        void SetIDList(IntPtr id);
+        void GetDescription(IntPtr value, int capacity);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string value);
+        void GetWorkingDirectory(IntPtr path, int capacity);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string path);
+        void GetArguments(IntPtr value, int capacity);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string value);
+        void GetHotkey(out ushort key);
+        void SetHotkey(ushort key);
+        void GetShowCmd(out int command);
+        void SetShowCmd(int command);
+        void GetIconLocation(IntPtr path, int capacity, out int index);
+        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path, int index);
+        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path, uint reserved);
+        void Resolve(IntPtr window, uint flags);
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
+    }
+
+    private static void WriteShortcut(string file, string target, string product)
+    {
+        var link = (IShellLinkW)new ShellLink();
+        link.SetPath(Path.Combine(target, product + ".exe"));
+        link.SetWorkingDirectory(target);
+        ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(file, true);
+    }
+
     private static void Install(Options options, string target, string desktop)
     {
         var product = options.Product;
@@ -170,11 +205,7 @@ internal static class Installer
         {
             Extract(stage);
             Directory.CreateDirectory(desktop);
-            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true));
-            dynamic link = shell.CreateShortcut(temporaryLink);
-            link.TargetPath = Path.Combine(target, product + ".exe");
-            link.WorkingDirectory = target;
-            link.Save();
+            WriteShortcut(temporaryLink, target, product);
             var extracted = Path.Combine(stage, product);
             File.WriteAllText(Path.Combine(extracted, ".noyau-installed"), "");
             Directory.Move(extracted, target);
