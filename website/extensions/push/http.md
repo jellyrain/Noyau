@@ -18,6 +18,14 @@
 | `POST /api/modules/push/testConnection` | `{"channel":"inbox"}` | `ChannelAvailability` |
 | `POST /api/modules/push/testSend` | `{"channel":"inbox","message":"测试提醒"}` | 本次测试的 `PushRecord` |
 
+如果 OneBot 在产品入口声明了 `credentialRefs: ['bot']`，配置群聊时将以下内容作为 `POST /api/modules/push/configure` 的请求正文。
+
+```json
+{"channel":"qq-onebot","target":{"group_id":100},"credentialRef":"bot"}
+```
+
+配置响应和 `channels` 中的 `credentialRef` 仅表示引用。配置缺少必要引用、指定了渠道未声明的引用，或在受管理的发送和测试请求中另传引用，返回 HTTP 400。当前端缺少凭据时，连接测试返回 `available: false` 和原因，即时发送与测试发送记录为 `unavailable`，原目标的待发消息保留为 `pending`。[重新授权后续发](./index.md#credentials)
+
 [可靠推送登记](./api.md#register-push)在业务保存操作的事务中执行，没有独立的登记端点。页面调用产品自定义的业务保存端点。遇到推送去重键冲突时，业务保存返回 HTTP 400，本次变更全部撤销。通过 `list` 核对可靠推送的 `dedupKey`、目标、尝试次数 `attempts` 和结果。首次登记时 `attempts` 为 `0`。状态 `pending` 表示等待发送或重试，`unconfirmed` 表示发送结果待确认，`skipped` 表示已跳过。查看 `result.reason` 了解原因。查询不会触发投递。[可靠推送的重试条件](./api.md#retry)
 
 例如，发送被渠道接受后，响应含有框架的版本和已保存的记录。

@@ -244,6 +244,94 @@ console.log(await post('push/list'))
 
 退出桌面 App，恢复目录名，再用 `node server.cjs` 启动 Server。无需打开网页，`inbox/messages.jsonl` 就会多出一条第 7 集的提醒。再次打开产品页面，核对同一 `id` 的记录，状态应为 `accepted`，`attempts` 为 `1`。接管时会沿用已保存的回执，再次启动不会多写一条消息。
 
+## 缺少凭据时保留待发消息 {#credentials}
+
+以群 A 和群 B 为例，用[凭据示例](../credentials/index.md#准备示例)的本机接收服务模拟两个群，不需要真实账号。按示例准备密钥，启动 `receiver.cjs`。在产品根目录安装凭据包。
+
+```sh
+pnpm add --save-exact @rain-noyau/credentials
+```
+
+使用空的示例资料目录。将以下代码写入 `product.cjs`。每条提醒有自己的编号，示例把这个编号同时用作推送去重键。接收服务只接受 `demo1` 和 `demo2` 两个测试值。
+
+```js [product.cjs]
+const { join } = require('node:path')
+const { homedir } = require('node:os')
+const { readFile } = require('node:fs/promises')
+const { createCredentialsModule } = require('@rain-noyau/credentials')
+const { createPushModule, registerPush } = require('@rain-noyau/push')
+
+const credentials = createCredentialsModule({
+  local: {
+    directory: join(homedir(), '.noyau-push-demo'),
+    key: () => readFile(join(homedir(), '.noyau-demo.key')),
+  },
+})
+const bot = {
+  id: 'bot',
+  credentialRefs: ['group-bot'],
+  validateTarget(target) {
+    if (!['群 A', '群 B'].includes(target)) return '请指定群 A 或群 B'
+  },
+  availability() { return { available: true } },
+  async send({ target, message }, signal, id, credential) {
+    const response = await fetch('http://127.0.0.1:45210', {
+      method: 'POST', signal, redirect: 'error', body: JSON.stringify({ target, message }),
+      headers: { authorization: 'Bearer ' + credential.value },
+    })
+    if (response.status === 204) return { status: 'accepted', receipt: 'HTTP 204' }
+    if (response.status === 403) return { status: 'failed', reason: '授权被拒绝' }
+    return { status: 'unconfirmed', reason: '请核对接收记录' }
+  },
+}
+const updates = {
+  id: 'updates',
+  operations: {
+    save({ target, number }, use) {
+      return registerPush(use, {
+        channel: 'bot', target, dedupKey: String(number), message: '提醒 ' + number,
+      })
+    },
+  },
+}
+module.exports = {
+  page: join(__dirname, 'ui'),
+  modules: [updates, credentials, createPushModule([bot], { managed: true, reliable: true, credentials })],
+  managementAccess: {
+    push: { configure: 'local', setEnabled: 'local', channels: 'local' },
+    credentials: { set: 'local', remove: 'local' },
+  },
+}
+```
+
+用 `node server.cjs` 启动 Server。打开本机产品页，在控制台运行以下代码。
+
+```js
+async function call(path, input = null) {
+  const response = await fetch('/api/modules/' + path, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
+  })
+  if (!response.ok) throw new Error(await response.text())
+  return (await response.json()).data
+}
+const configure = target => call('push/configure', { channel: 'bot', target, credentialRef: 'group-bot' })
+const enable = enabled => call('push/setEnabled', { channel: 'bot', enabled })
+const save = (target, number) => call('updates/save', { target, number })
+const authorize = () => call('credentials/set', { ref: 'group-bot', value: 'demo1' })
+const revoke = () => call('credentials/remove', { ref: 'group-bot' })
+await configure('群 A')
+await enable(true)
+await save('群 A', 1)
+await call('push/list')
+```
+
+1. 稍后再次执行 `await call('push/list')`。第 1 条为 `pending`，`reason` 提示重新授权，`attempts` 仍为 0。运行 `await authorize()` 后等几秒，同一条记录变为 `accepted`，接收端打印「授权版本 1」。
+2. 依次运行 `await revoke()`、`await save('群 A', 2)`、`await enable(false)`。用 `await call('push/list', { target: '群 A' })` 查看第 2 条记录，它因渠道停用变为 `skipped`。
+3. 依次运行 `await enable(true)`、`await save('群 A', 3)`、`await configure('群 B')`。第 3 条记录因换群变为 `skipped`。再次运行 `await authorize()`，两个群都不会收到第 2、3 条消息。调用 `await save('群 B', 4)`，接收端才会再打印一次「授权版本 1」。在历史中核对第 4 条的目标为群 B。
+4. 停服后改用[外部来源](../credentials/index.md#换到没有本机凭据库的环境)，将示例条件改成 `ref === 'group-bot'`。先移走测试文件，启动 Server，在页面重新定义上述函数，运行 `await save('群 B', 5)`。第 5 条会保持待发。在产品根目录恢复只含 `demo2` 的 `demo-token.txt`，无需刷新页面，接收端会打印「授权版本 2」。
+
+只在这个示例里使用控制台写入模拟凭据。正式产品应通过[密码输入框](../credentials/index.md#在页面更换凭据)或可信的外部来源重新授权。只把引用放进渠道配置，不要将凭据写入目标、消息、去重键或错误详情。
+
 ## 模拟渠道收到消息后丢失回执 {#lost-receipt}
 
 只有渠道能按同一提醒编号去重时，才可声明 `deduplicates: true`。例如，下面用独立的 SQLite 文件模拟收件箱，把提醒编号作为主键。保存成功后，第一次故意抛错。再次收到相同编号时，收件箱直接返回原回执。

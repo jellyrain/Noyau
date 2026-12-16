@@ -5,25 +5,37 @@
 从 `@rain-noyau/push` 导入。将返回的模块放进共享产品入口的 `modules`。
 
 ```ts
-function createPushModule(
-  channels: readonly PushChannel[],
-  options?: { reliable?: boolean; managed?: boolean },
-): ProductModule
+interface PushOptions {
+  reliable?: boolean
+  managed?: boolean
+  credentials?: {
+    resolve(ref: string): Promise<{ available: true; value: string } | { available: false; reason: string }>
+  }
+}
+function createPushModule(channels: readonly PushChannel[], options?: PushOptions): ProductModule
 ```
 
 `channels` 包含产品选择的推送实现包。每个实现提供唯一的稳定标识，以及可用性检查和发送方法。返回的模块标识为 `push`。默认只接入即时发送。传入 `{ reliable: true }` 后，业务模块可在保存时登记待发消息，当前持有资料目录的运行端就绪后会处理已保存的待发消息。
 
 设置 `managed: true` 可[从产品页面管理渠道](./index.md#managed)。桌面和 Server 需使用相同的管理选项。省略时保留原即时发送权限和按请求指定目标的方式。
 
+需要按引用鉴权时，传入 `credentials`，即 [createCredentialsModule()](../credentials/api.md) 返回的凭据模块。要让页面管理凭据，还需在产品入口注册该模块并另行授权。参阅[缺少凭据时保留待发消息](./index.md#credentials)。
+
 ## 渠道配置与测试 {#managed}
 
 产品页面从 `@rain-noyau/push/client` 导入这些方法。类型从 `@rain-noyau/push` 导入。需要在产品入口设置 `managed: true`。后台通过 `call('push', 操作名, 输入)` 取得相同的返回值，操作名见下表。
 
 ```ts
-type ChannelSettings = { channel: string; target: PushMessage['target']; enabled: boolean }
+type ChannelSettings = {
+  channel: string
+  target: PushMessage['target']
+  credentialRef?: string
+  enabled: boolean
+}
 type ChannelStatus = {
   channel: string
   target?: PushMessage['target']
+  credentialRef?: string
   enabled: boolean
   availability: ChannelAvailability
 }
@@ -38,14 +50,16 @@ function sendTestPush(input: { channel: string; message: string }): Promise<Push
 | 操作名 | 参数和结果 |
 | --- | --- |
 | `channels` | 无参数。列出已注册或保存过的渠道。首次配置前没有 `target`。`availability` 按当前运行端重新判断，停用、缺少配置或未注册时包含原因。 |
-| `configure` | 传入已注册的 `channel` 和 `target`，保存并返回配置。首次配置默认停用，修改目标沿用原启用状态。不要在目标中放入凭据。 |
+| `configure` | 传入已注册的 `channel` 和 `target`，按渠道要求指定 `credentialRef`，保存并返回配置。首次配置默认停用，修改目标沿用原启用状态。不要在目标中放入凭据。 |
 | `setEnabled` | 传入已配置的渠道和布尔值 `enabled`，返回更新后的配置。 |
 | `testConnection` | 指定渠道，返回连接是否可用以及失败原因。不会发送消息或新增发送历史。 |
 | `testSend` | 指定渠道和消息正文，向已保存目标发起一次即时发送。返回与 `sendPush()` 相同的发送记录。不能在请求中更换目标。 |
 
 开启管理后，以上操作和原来的 `send` 均为[逐项授权的管理操作](../../api/product-entry.md)，默认只允许后台调用。`send` 仍要求提供 `target`，与已保存的目标不一致时拒绝请求。目标对象的字段顺序不影响比较。未配置目标时不能发送，已停用或当前端配置不可用时记录为 `unavailable`。已开始投递的消息需要继续核对回执。
 
-同时设置 `reliable: true` 时，停用或改目标会跳过原目标尚未发出的提醒。登记时渠道尚未配置、已停用或目标不一致，也会保留 `skipped` 记录和去重依据。重新启用不会重播这些提醒。历史记录仍按原目标查询。
+渠道声明了 `credentialRefs` 时，每次配置都要传其中一个 `credentialRef`，包括改目标时。没有声明的渠道不接受引用。配置和状态仅返回引用。检查连接、测试发送和即时发送只使用已保存的引用。在本端找不到引用、未接入凭据模块或凭据不可用时，查看 `availability.reason`。换端接管时，当前产品入口仍须允许这份引用。
+
+同时设置 `reliable: true` 时，缺少凭据的提醒保留为 `pending`，定时重新检查，不计入发送次数。目标仍启用时，重新授权后自动续发。停用或改目标会跳过原目标尚未发出的提醒。登记时渠道尚未配置、已停用或目标不一致，也会保留 `skipped` 记录和去重依据。重新启用不会重播这些提醒。等待回执期间停用或换目标，即使随后切回，已取消的待确认重试也不会因迟到的回执重新开启。历史记录仍按原目标查询。
 
 ## registerPush() {#register-push}
 
@@ -91,17 +105,21 @@ type ChannelResult =
   | { status: 'failed'; reason: string; retryable?: boolean }
   | { status: 'unconfirmed'; reason: string }
 
+type PushCredential = { readonly ref: string; readonly value: string }
 interface PushChannel {
   readonly id: string
+  readonly credentialRefs?: readonly string[]
   readonly deduplicates?: boolean
   validateTarget?(target: PushMessage['target']): string | undefined
-  testConnection?(signal: AbortSignal): ChannelAvailability | Promise<ChannelAvailability>
-  availability(signal: AbortSignal): ChannelAvailability | Promise<ChannelAvailability>
-  send(input: PushMessage, signal: AbortSignal, reminderId?: string): ChannelResult | Promise<ChannelResult>
+  testConnection?(signal: AbortSignal, credential?: PushCredential): ChannelAvailability | Promise<ChannelAvailability>
+  availability(signal: AbortSignal, credential?: PushCredential): ChannelAvailability | Promise<ChannelAvailability>
+  send(input: PushMessage, signal: AbortSignal, reminderId?: string, credential?: PushCredential): ChannelResult | Promise<ChannelResult>
 }
 ```
 
 - `id` 使用有效 Unicode 文本，至少含一个非空白字符，且不能含空字符（U+0000）。
+- `credentialRefs` 列出产品允许本渠道使用的凭据引用。传入时必须启用 `managed`，并提供非空列表。每个引用的文本要求与 `id` 相同。未声明时，渠道方法的 `credential` 为 `undefined`。
+- 每次检查或投递前，框架按保存的引用向当前端取值。渠道的检查和本次发送共用只读的 `credential`。仅用 `value` 向受信任的服务鉴权，避免在日志、回执和错误中包含任何敏感内容。传入凭据时，框架不回显抛出的异常，并会隐藏包含完整凭据原文的 `reason` 或 `receipt`。渠道仍应自行过滤服务返回的内容。
 - `deduplicates` 默认为 `false`。仅当渠道能保证同一 `reminderId` 的重复请求不会产生多条消息时才声明为 `true`。这项保证必须覆盖两端交接和进程重启。
 - `validateTarget()` 在保存目标前同步检查其格式。返回 `undefined` 表示通过，返回错误说明时拒绝保存。实现应只接受产品允许的目标，服务地址和鉴权信息由宿主提供。
 - `testConnection()` 在启用状态和本端可用性检查通过后，单独检查连接并返回结果。没有提供此方法时，测试会提示渠道不支持连接检查。检查和发送返回的原因及回执会展示给用户，请勿包含凭据。
