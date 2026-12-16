@@ -48,8 +48,10 @@ export function createProductWindow(options: DesktopWindow = {}) {
         case 'minimize': window.minimize(); break;
         case 'maximize': window.maximize(); break;
         case 'restore':
-          if (window.isMinimized()) window.restore();
-          else if (window.isMaximized()) window.unmaximize();
+          if (window.isMinimized()) {
+            window.restore();
+            if (window.isMinimized()) window.show();
+          } else if (window.isMaximized()) window.unmaximize();
           break;
         case 'close': window.close(); break;
       }

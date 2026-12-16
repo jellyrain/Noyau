@@ -8,7 +8,7 @@ import { fileName, platform, sha256, type Format } from './artifact';
 
 export interface DesktopPackageOptions extends PackageOptions {
   formats?: readonly Format[];
-  upgrade?: { directory: string };
+  upgrade?: { directory: string; portable?: false } | { portable: true; directory?: never };
 }
 
 const windows = process.platform === 'win32';
@@ -41,9 +41,16 @@ function stage(options: DesktopPackageOptions, directory: string, runtime: Elect
   if (readFileSync(join(dist, 'version'), 'utf8').trim() !== electronVersion) throw new Error('Electron 版本与桌面框架不匹配');
   const executable = 'electron' + target.suffix;
   checkElectron(join(dist, executable));
-  const installation = join(directory, product);
+  const root = join(directory, product);
+  const portable = options.upgrade?.portable;
+  const installation = portable ? join(root, 'program') : root;
+  if (portable) {
+    mkdirSync(join(root, 'data'), { recursive: true });
+    mkdirSync(join(root, 'runtime'));
+  }
   const bundle = options.upgrade ? join(installation, 'current') : installation;
   cpSync(dist, bundle, { recursive: true });
+  if (portable && !windows) renameSync(join(bundle, 'chrome-sandbox'), join(installation, 'chrome-sandbox'));
   const launcher = join(bundle, product + target.suffix);
   if (product !== 'electron' && existsSync(launcher)) throw new Error('产品标识与 Electron 运行文件重名：' + product);
   renameSync(join(bundle, executable), launcher);
@@ -54,25 +61,25 @@ function stage(options: DesktopPackageOptions, directory: string, runtime: Elect
   mkdirSync(app, { recursive: true });
   const { appPackage, noyauVersion } = copyProduct(options, directory, app, 'desktop');
   if (options.upgrade) {
-    const { directory } = options.upgrade;
+    const directory = options.upgrade.portable ? 'data' : options.upgrade.directory;
     if (!directory || isAbsolute(directory) || directory.split(/[\\/]/).includes('..')) {
       throw new Error('请指定用户主目录下的相对资料目录');
     }
     writeJson(join(app, 'package.json'), {
-      ...appPackage, main: 'node_modules/@rain-noyau/desktop/dist/launcher.js', entry, electronVersion, directory, platform, arch: process.arch,
+      ...appPackage, main: 'node_modules/@rain-noyau/desktop/dist/launcher.js', entry, electronVersion, directory, portable, platform, arch: process.arch,
     });
-    buildLauncher(installation, product);
+    buildLauncher(installation, product, portable);
   } else writeJson(join(app, 'package.json'), appPackage);
   return { product, version: appPackage.version, noyauVersion, electronVersion };
 }
 
-function archiveProduct(content: string, product: string, payload: string, upgrade: boolean) {
+function archiveProduct(content: string, product: string, payload: string, upgrade: DesktopPackageOptions['upgrade']) {
   if (windows) {
     execFileSync('tar', ['-acf', payload, '-C', content, product]);
     return;
   }
   const archive = join(dirname(payload), 'payload.tar');
-  const sandbox = product + (upgrade ? '/current' : '') + '/chrome-sandbox';
+  const sandbox = product + (upgrade?.portable ? '/program' : upgrade ? '/current' : '') + '/chrome-sandbox';
   const owner = ['--owner=0', '--group=0', '-C', content];
   // 只给 Electron 自带的沙箱助手保留 setuid，清除产品和依赖中的特殊权限。
   execFileSync('tar', ['-cf', archive, ...owner, '--mode=u-s,g-s,go-w', '--exclude=' + sandbox, product]);
@@ -88,15 +95,19 @@ function compileWindows(directory: string, output: string, source: string, optio
   ], { cwd: directory, stdio: 'inherit' });
 }
 
-function buildLauncher(installation: string, product: string) {
+function buildLauncher(installation: string, product: string, portable = false) {
   const output = join(installation, product + target.suffix);
   if (windows) compileWindows(installation, output, 'Launcher.cs');
-  else execFileSync('cc', ['-O2', join(__dirname, '../launcher.c'), '-o', output]);
+  else execFileSync('cc', ['-O2', ...(portable ? ['-DPORTABLE'] : []), join(__dirname, '../launcher.c'), '-o', output]);
 }
 
 export function bundleDesktop(options: DesktopPackageOptions, runtime: ElectronRuntime) {
   const supported: readonly Format[] = target.formats;
-  const { product, formats = supported } = options;
+  const { product, upgrade } = options;
+  const formats = options.formats ?? (windows && upgrade?.portable ? ['zip'] as const : supported);
+  if (upgrade?.portable && (upgrade.directory !== undefined || formats.some(format => format === 'exe'))) {
+    throw new Error('便携目录仅支持压缩包，不能同时指定固定资料目录');
+  }
   if (!formats.length || formats.some(format => !supported.includes(format)) || formats.length !== new Set(formats).size) {
     throw new Error('请选择当前平台支持的桌面包格式，每种格式只能选择一次');
   }
@@ -104,7 +115,7 @@ export function bundleDesktop(options: DesktopPackageOptions, runtime: ElectronR
     const directory = dirname(content);
     const meta = { ...stage(options, content, runtime), runtime: 'desktop', platform, arch } as const;
     const payload = join(directory, target.archive);
-    archiveProduct(content, product, payload, !!options.upgrade);
+    archiveProduct(content, product, payload, upgrade);
     return formats.map(format => {
       const file = fileName({ product, format }, meta.version);
       const path = join(artifacts, file);

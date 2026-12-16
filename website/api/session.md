@@ -34,6 +34,7 @@ type MigrationStep = (
 function openProduct(product: HostProduct, directory: string, options?: MigrationOptions): ProductSession
 
 interface MigrationOptions {
+  portable?: PortableOptions
   retryMigration?: boolean
   upgrading?: boolean
   upgradeId?: string
@@ -44,9 +45,30 @@ interface MigrationOptions {
 
 | 选项 | 何时传入 |
 | --- | --- |
+| `portable` | 在便携目录首次打开时传入，记录实际路径。也可在这里提供[用户选择](#portable)回调。 |
 | `retryMigration` | 迁移失败并恢复后，用户明确选择重试时传入 `true`。 |
 | `upgradeId` | 由[固定入口](./launcher.md#launch-product)启动候选程序时，将收到的标识原样传入。 |
 | `upgrading` | 自行切换程序并管理升级确认时传入 `true`。 |
+
+### 确认便携目录的位置 {#portable}
+
+```ts
+interface PortableOptions {
+  choose?(change: {
+    previous: string
+    directory: string
+    paused: boolean
+  }): 'original' | 'copy' | 'resume' | undefined
+}
+```
+
+`PortableOptions` 从 `@rain-noyau/core` 导入。使用[便携发布包](../guide/desktop-package.md#portable)时，由桌面入口显示对话框。自行实现入口时，首次启动传入 `portable: {}` 即可记录路径。之后即使另一端省略该选项，仍会核对实际路径并遵守暂停状态。
+
+`choose` 在取得资料目录独占权后同步调用。只接受当前用户的明确选择。不要从网页请求中读取选择，也不要在入口中固定返回 `'original'`。
+
+- `previous` 是上次确认的实际路径，`directory` 是本次打开的实际路径。两者不同时，返回 `'original'` 表示延续进度，返回 `'copy'` 表示将这里作为独立副本并暂停后台工作。若 `paused` 为 `true`，当前目录原已暂停，移动后仍会暂停。
+- 路径相同且 `paused` 为 `true` 时，返回 `'resume'` 才会恢复后台工作，可能补跑任务并投递先前的待发消息。其他情况不会调用回调。
+- 省略回调、返回 `undefined` 或返回与当前情况不符的选择时，页面读写仍可用，`startHost()` 和 `startBackground()` 不会启动模块的 `background`。下次打开仍可确认。暂停期间，已有计划的启用设置、任务进度和待发消息保持原样。
 
 ### 迁移失败后
 

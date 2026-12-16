@@ -13,6 +13,7 @@ interface DesktopProduct extends HostProduct {
 }
 
 function runDesktop(product: DesktopProduct, directory: string, options?: {
+  portable?: PortableOptions
   retryMigration?: boolean
   upgradeId?: string
   confirmUpgrade?(window: BrowserWindow): void | Promise<void>
@@ -21,6 +22,7 @@ function runDesktop(product: DesktopProduct, directory: string, options?: {
 
 - `product` 指定要加载的页面和业务模块。在桌面入口上添加 [`window`](#window) 可定制主窗口，添加 [`tray`](#tray) 可启用后台驻留。
 - `directory` 指定资料目录。普通启动时会创建缺失的目录。升级时必须打开原目录。
+- 自行提供便携入口时，用 [portable](./session.md#portable) 记录实际路径并处理移动或复制的选择。使用便携发布包时，框架已配置此选项。
 - 用户确认重试上一次失败的迁移后，传入 `{ retryMigration: true }`。[迁移历史资料](../guide/migration.md)
 - 使用 [固定入口](./launcher.md#launch-product) 时，把它给出的 `upgradeId` 原样传入。首次启动会在主窗口调用 `product.upgrade.read` 指定的操作，产品确认后由核心记录成功。回档后首次打开会显示失败阶段、实际程序版本、目录和资料版本。
 - 自行切换程序时，传入 `confirmUpgrade(window)`。主窗口加载后，通过产品页面读回原目录中的预期数据。确认整次升级成功后返回，框架才清理迁移保护点并启动任务。抛错或返回被拒绝的 Promise 会关闭会话并回到起始资料版本。
@@ -103,7 +105,7 @@ function packDesktop(options: {
   files?: readonly string[]
   output: string
   formats?: readonly Format[]
-  upgrade?: { directory: string }
+  upgrade?: { directory: string; portable?: false } | { portable: true; directory?: never }
 }): Array<{
   product: string
   version: string
@@ -124,6 +126,7 @@ function packDesktop(options: {
 - `output` 是尚未创建的输出目录。它和 `project` 的相对路径均从调用脚本时的工作目录解析。
 - `formats` 默认选择本机的全部格式。Windows 可选 `zip`、`exe` 中的一种或两种。Linux 构建机生成面向 Ubuntu 24.04 的 `tar.gz`。清单中的 `platform` 表示交付目标，验收时请在对应架构的目标系统上运行最终文件。
 - `upgrade` 可选。设置后，`entry` 指向下方的产品工厂。用相对用户主目录的路径指定 `directory`，例如 `.noyau/notes`。首次启动会绑定实际资料目录，新旧版必须使用相同的路径。省略 `upgrade` 时仍直接运行原来的 Electron 入口。
+- 使用 `upgrade: { portable: true }` 生成[便携目录](../guide/desktop-package.md#portable)。不再传入 `directory`。Windows 只生成 `zip`，Ubuntu 只生成 `tar.gz`，不支持 `exe`。更新包也要采用相同模式。桌面入口会忽略 `--data-dir`，始终打开随包移动的 `data`。
 
 打包时会找到工作区依赖的实际目录并复制。对于依赖目录内部的符号链接，Ubuntu 包会保留指向包内文件的相对链接，指向包外时会报错。Windows 包不支持依赖目录内部的链接，请先将这些依赖构建为普通文件。
 

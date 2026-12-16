@@ -8,6 +8,7 @@
 
 ```ts
 function serve(product: HostProduct, directory: string, port?: number, options?: {
+  portable?: PortableOptions
   retryMigration?: boolean
   upgradeId?: string
   confirmUpgrade?(url: string): void | Promise<void>
@@ -19,6 +20,7 @@ function serve(product: HostProduct, directory: string, port?: number, options?:
 ```
 
 - `product` 和 `directory` 分别指定产品入口与资料目录。
+- 接管便携目录时，路径变化尚未确认或副本已暂停，Server 会提供业务读写并暂停后台工作。自定义本机确认流程可传入 [portable](./session.md#portable)。
 - `port` 默认是 `3210`。传入 `0` 让系统分配可用端口。
 - 用户确认重试迁移后，传入 `{ retryMigration: true }` 作为第四个参数。[迁移历史资料](../guide/migration.md)
 - 使用 [固定入口](./launcher.md#launch-product) 时，把它给出的 `upgradeId` 原样传入。首次监听后会从本机 URL 调用 `product.upgrade.read` 指定的操作，产品确认后由核心记录成功。恢复后的启动日志包含失败阶段、实际程序版本、目录和资料版本。
