@@ -225,3 +225,40 @@ test('产品已停用的模块仍列入整份替换的移除范围', async t => 
   assert.deepEqual(removed.models, { 'legacy:item': 1 });
   assert.equal(removed.records, 1);
 });
+
+test('预览按实际注册模块的恢复规则列出跳过的工作，同名业务字段不产生误报', async t => {
+  const { root, file } = await setup(t);
+  const { openTaskHost } = require('./fixtures/task-host.cjs');
+  const Run = defineModel('run', { status: 'pending' });
+  const Reminder = defineModel('reminder', { result: '业务备注' });
+  const tags = ['记录'];
+  const product = {
+    page: join(__dirname, 'fixtures/management-page'),
+    modules: [
+      { id: 'tasks', models: [Run], operations: {
+        add(_, use) { return use(Run).create({}); },
+        list(_, use) { return use(Run).get({}); },
+      } },
+      { id: 'push', models: [Reminder], operations: {
+        add(_, use) { return use(Reminder).create({}); },
+        list(_, use) { return use(Reminder).get({}); },
+      } },
+      createTransferModule({
+        product: 'custom', file, defaultTags: tags, confirmImport: true,
+        fields: { 'tasks:run': { status: tags }, 'push:reminder': { result: tags } },
+      }),
+    ],
+    managementAccess: { transfer: { preview: 'local', import: 'local' } },
+  };
+  const host = await openTaskHost(product, join(root, 'custom'));
+  try {
+    const run = await host.call('tasks', 'add');
+    const message = await host.call('push', 'add');
+    await host.call('transfer', 'export');
+    const { token, skipped } = await host.call('transfer', 'preview');
+    assert.deepEqual(skipped, { tasks: [], messages: [] });
+    await host.call('transfer', 'import', { token });
+    assert.deepEqual(await host.read('tasks'), [run]);
+    assert.deepEqual(await host.read('push'), [message]);
+  } finally { await host.close(); }
+});

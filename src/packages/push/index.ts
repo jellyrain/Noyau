@@ -67,13 +67,24 @@ export function pushHistoryFields(tags: readonly string[]) {
   };
 }
 
+function restoredReminder(value: Json | undefined) {
+  let result: PushResult;
+  try {
+    if (typeof value !== 'string') throw new Error();
+    result = JSON.parse(value);
+    if (typeof result?.status !== 'string') throw new Error();
+  } catch { throw new InvalidDraft('导出包中的发送结果无效'); }
+  const skipped = result.status === 'pending' || result.status === 'unconfirmed';
+  const history = result.status === 'pending'
+    ? { status: 'skipped', reason: ['从备份恢复，已跳过旧提醒', result.reason].filter(Boolean).join('。') }
+    : result;
+  return { skipped, history };
+}
+
 function restoreHistory(use: UseModel) {
   const reminders = use(Reminders);
   for (const row of reminders.get({})) {
-    const { result } = reminder(row);
-    const history = result.status === 'pending'
-      ? { status: 'skipped', reason: ['从备份恢复，已跳过旧提醒', result.reason].filter(Boolean).join('。') }
-      : result;
+    const { history } = restoredReminder(row.result);
     reminders.update({ $ref: row.$ref }, { result: JSON.stringify(history), pending: false, message: '' });
   }
 }
@@ -318,6 +329,9 @@ export function createPushModule(channels: readonly PushChannel[], options: Push
       : ['clearHistory'],
     models: [Deliveries, ...(reliable ? [Reminders] : []), ...(managed ? [Settings] : [])],
     background: reliable ? runtime => sendPending(registered, runtime, managed ? prepare : undefined) : undefined,
+    previewRestore({ model, fields }) {
+      if (reliable && model === 'push:reminder' && restoredReminder(fields.result).skipped) return 'skipMessage';
+    },
     afterRestore: reliable ? restoreHistory : undefined,
     registerPush: reliable ? (input, use) => {
       const { channel, target, message } = request(input);

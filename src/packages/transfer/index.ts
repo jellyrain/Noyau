@@ -217,17 +217,14 @@ async function previewFile(file: string, options: TransferOptions, snapshot: Mod
   const tasks: string[] = [];
   const messages: string[] = [];
   const rescheduledPlans: string[] = [];
-  const { version, encrypted, included } = await importFile(file, options, snapshot, true, passphrase, ({ model, ref, fields }) => {
+  const { version, encrypted, included } = await importFile(file, options, snapshot, true, passphrase, record => {
+    const { model, ref } = record;
     counts[model] = (counts[model] ?? 0) + 1;
-    if (model === 'credentials:credential' && typeof fields.ref === 'string') refs.add(fields.ref);
-    if (model === 'tasks:plan' && fields.enabled !== false) rescheduledPlans.push(ref);
-    if (model === 'tasks:run' && (fields.status === 'pending' || fields.status === 'running' || fields.status === undefined)) {
-      tasks.push(ref);
-    }
-    if (model === 'push:reminder' && typeof fields.result === 'string') {
-      const { status } = parseLine(fields.result);
-      if (status === 'pending' || status === 'unconfirmed') messages.push(ref);
-    }
+    const effect = snapshot.previewRestore?.(record);
+    if (effect === 'reschedulePlan') rescheduledPlans.push(ref);
+    else if (effect === 'skipTask') tasks.push(ref);
+    else if (effect === 'skipMessage') messages.push(ref);
+    else if (effect) refs.add(effect.credentialRef);
   });
   const { token, models, files } = snapshot.previewReplacement(file, version);
   for (const ref of included) refs.delete(ref);

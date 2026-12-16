@@ -115,6 +115,11 @@ async function schedule(definitions: ReadonlyMap<string, TaskDefinition>, runtim
   }
 }
 
+const restoredStatus = new Map<string, RunStatus>([
+  [RunStatus.Pending, RunStatus.Skipped],
+  [RunStatus.Running, RunStatus.Unconfirmed],
+]);
+
 export function createTasksModule(tasks: readonly TaskDefinition[], { clock = systemClock }: { clock?: TaskClock } = {}): ProductModule {
   const definitions = new Map<string, TaskDefinition>();
   for (const definition of tasks) {
@@ -132,10 +137,14 @@ export function createTasksModule(tasks: readonly TaskDefinition[], { clock = sy
   return {
     id: 'tasks',
     models: [Runs, Requests, Plans],
+    previewRestore({ model, fields }) {
+      if (model === 'tasks:plan' && (fields.enabled ?? Plans.defaults.enabled)) return 'reschedulePlan';
+      const status = fields.status ?? Runs.defaults.status;
+      if (model === 'tasks:run' && typeof status === 'string' && restoredStatus.has(status)) return 'skipTask';
+    },
     afterRestore(use) {
       const runs = use(Runs);
-      runs.update({ status: RunStatus.Pending }, { status: RunStatus.Skipped });
-      runs.update({ status: RunStatus.Running }, { status: RunStatus.Unconfirmed });
+      for (const [from, status] of restoredStatus) runs.update({ status: from }, { status });
     },
     scheduleRestoredPlans(use) {
       restorePlans(use, clock.now());

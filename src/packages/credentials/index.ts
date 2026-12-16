@@ -72,6 +72,9 @@ export function createCredentialsModule({ local, external, exportable }: Credent
     management: ['set', 'remove', 'status', 'list'],
     resolve,
     status,
+    previewRestore({ fields }) {
+      return { credentialRef: reference(fields) };
+    },
     async exportCredentials(refs, use) {
       const registered = use(References);
       for (const ref of refs) {

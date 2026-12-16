@@ -17,6 +17,7 @@ export interface RegisteredModule {
   prepareCredentials?: ProductModule['prepareCredentials'];
   exportCredentials?: ProductModule['exportCredentials'];
   registerPush?: ProductModule['registerPush'];
+  previewRestore?: ProductModule['previewRestore'];
   afterRestore?: ProductModule['afterRestore'];
   scheduleRestoredPlans?: ProductModule['scheduleRestoredPlans'];
   id: string;
@@ -61,6 +62,7 @@ export function registerModules({ modules, managementAccess = {} }: ProductEntry
       id: module.id, operations, models, snapshotModels: new Set(module.snapshotModels),
       management,
       allowEmptyImport: module.id === 'transfer' && module.allowEmptyImport === true,
+      previewRestore: module.previewRestore,
       afterRestore: module.afterRestore,
       scheduleRestoredPlans: module.id === 'tasks' ? module.scheduleRestoredPlans : undefined,
       attachmentFields: module.id === 'attachments' ? module.attachmentFields : undefined,

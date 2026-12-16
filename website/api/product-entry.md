@@ -49,6 +49,7 @@ interface ProductModule {
   allowEmptyImport?: boolean
   attachmentFields?: Readonly<Record<string, readonly string[]>>
   verifyAttachment?(digest: string, content: string): void
+  previewRestore?(record: SnapshotRecord): RestoreEffect | undefined
   afterRestore?(use: UseModel): void | Promise<void>
   scheduleRestoredPlans?(use: UseModel): undefined
   registerPush?(input: Json, use: UseModel): Json
@@ -69,6 +70,7 @@ interface ProductModule {
 | `allowEmptyImport` | 仅供 `transfer` 模块保留[普通包导入空目录](../extensions/transfer/api.md#import)的原访问范围。未启用预览和凭据迁移时由扩展设为 `true`。整份替换仍检查 `transfer.import` 权限。 |
 | `attachmentFields` | 由 [Attachments](../extensions/attachments/api.md) 声明哪些模型字段引用附件。 |
 | `verifyAttachment` | 由 `attachments` 模块提供，校验原件的 SHA-256 摘要和 Base64 内容。成功返回 `undefined`，校验失败抛出错误。 |
+| `previewRestore` | 按本模块的[恢复规则](./module-runtime.md#after-restore)说明一条快照记录的影响，无需访问资料目录。 |
 | `afterRestore` | [备份恢复时整理本模块的记录](./module-runtime.md#after-restore)，例如跳过旧的提醒。 |
 | `scheduleRestoredPlans` | 仅供 `tasks` 模块在[整理结束后](./module-runtime.md#after-restore)同步排定下次执行时间。 |
 | `registerPush` | 由 `push` 模块接收待发消息的登记参数，通过自己的 `use` 写入并返回记录。业务模块调用 [registerPush(use, input)](../extensions/push/api.md#register-push)，无需实现该方法。 |
