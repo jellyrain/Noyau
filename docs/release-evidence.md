@@ -1,6 +1,6 @@
 # 为候选提交填写验收记录
 
-从[发布流程](release.md)确认交付范围。框架首版发布 `core`、`extension-contract`、`desktop`、`server`、`transfer`、`tasks`、`theme`、`push` 和 `push-qq-onebot` 九个包。最小笔记用于验收。只发布框架时，保留 `scripts/release/products.json` 中的空数组，现场记录的 `files` 和 `handoffs` 也填空数组。后续版本从候选提交的 `src/packages/*/package.json` 核对所有非私有的 `@rain-noyau/*` 包。每个包都须出现在两个 x64 平台的版本记录和 npm 原件清单中。OneBot 渠道仍须按下文验收。
+从[发布流程](release.md)确认交付范围。框架首版发布 `core`、`extension-contract`、`desktop`、`server`、`transfer`、`tasks`、`theme`、`push` 和 `push-qq-onebot` 九个包。最小笔记用于验收。只发布框架时，保留 `scripts/release/products.json` 中的空数组，现场记录的 `files` 和 `handoffs` 也填空数组。后续版本从候选提交的 `src/packages/*/package.json` 核对所有非私有的 `@rain-noyau/*` 包。每个包都须出现在两个 x64 平台的版本记录和 npm 原件清单中。
 
 ## 先声明要交付的产品文件
 
@@ -31,7 +31,7 @@
 
 ## 在候选提交上收集证据
 
-`dist/evidence.json`、标签附注和 Release 记录中的内容会公开。仅填写可公开的测试数据。用一致的代号脱敏好友、群和本机路径，去除日志中的凭据。不要填入服务地址、token 或私人会话内容。
+`dist/evidence.json`、标签附注和 Release 记录中的内容会公开。仅填写可公开的测试数据。请脱敏本机路径，去除日志中的凭据。不要填入服务地址、token 或私人会话内容。
 
 从 `git rev-parse HEAD` 取得完整 SHA。用 `gh run list --workflow release.yml --branch codex/release-X.Y.Z --event push` 找到对应运行编号。等全部作业成功。若候选作业失败，修复后重新跑整批，避免跨尝试混用产物。使用下方结构填写现场记录，示例中的 0、空字符串和空数组须按实测填写。
 
@@ -39,39 +39,16 @@
 {
   "commit": "",
   "run": 0,
-  "qq": {
-    "commit": "",
-    "environment": "",
-    "product": "",
-    "noyauVersion": "",
-    "records": []
-  },
   "files": [],
   "handoffs": []
 }
 ```
 
-### QQ 真实会话
-
-按[最小笔记的四条消息](../website/extensions/push-qq-onebot/index.md#verify)核对真实好友和群会话。`qq.commit` 与顶层相同。`environment` 写实测系统、架构和 OneBot 环境，`product` 填最小笔记版本，`noyauVersion` 填精确框架版本。`records` 分别填写 `desktop/friend`、`desktop/group`、`server/friend`、`server/group`。每条都记录导出时刻和可辨文本。下例只示范一行。
-
-```json
-{
-  "id": "desktop/friend",
-  "operation": "桌面导出后在指定好友会话核对正文，换到 Server 查询编号",
-  "expected": "桌面 App 已导出 1 条记录 · 好友 A · 2026-12-01T10:00:00Z",
-  "actual": "桌面 App 已导出 1 条记录 · 好友 A · 2026-12-01T10:00:00Z",
-  "status": "passed",
-  "receipt": "渠道已接受",
-  "message_id": "101",
-  "afterHandoff": "101",
-  "copies": 1
-}
-```
-
-`actual` 填从会话读到的正文，`afterHandoff` 填另一端查到的消息编号，`copies` 填该消息在会话中的实际条数。受控服务测试和成功回执都不能代替现场核对。每项操作写明 `operation`、事先约定的 `expected` 与实测 `actual`，用字符串记录。结论 `status` 按实际填写 `passed`、`failed` 或 `skipped`。仅通过且预期与实测相同才能放行。
+发布验收无需发送真实 QQ 消息。脚本从现场记录中只读取 `commit`、`run`、`files` 和 `handoffs`。旧文件里的 `qq` 字段不会写入新标签或公开的验收报告。
 
 ### 逐份核对实际入口与升级
+
+每项操作写明 `operation`、事先约定的 `expected` 与实测 `actual`，用字符串记录。结论 `status` 按实际填写 `passed`、`failed` 或 `skipped`。仅通过且预期与实测相同才能放行。
 
 按[逐文件复验步骤](../website/examples/verification.md)操作。在 `files` 中为每份文件复制清单对应的一项，包含 `product`、`version`、`runtime`、`platform`、`arch`、`format`、`file`、`noyauVersion` 和 `sha256`。现场核对版本和文件摘要。再给该项补充下列字段。示例只列一次保存，实际须填完该格式的所有场景。
 
@@ -104,4 +81,4 @@
 
 在仓库根目录执行 `node --test tests/release.test.cjs`。测试只在临时 Git 仓库和模拟 GitHub 服务中操作。失败、跳过、缺记录、原件被替换都应阻止放行。成功路径先标记候选，再合并并上传原件，下载不符时重试仍须失败。
 
-发布后用 `gh release download vX.Y.Z --dir dist/download` 重新下载。对每份文件用 `Get-FileHash -Algorithm SHA256` 或 `sha256sum` 复算，按完整文件名和摘要在 `acceptance.json` 中查找。框架包查 `packages`，产品查 `manifest`、`files` 和 `handoffs`。顶层 `commit` 应等于 `git rev-parse 'vX.Y.Z^{commit}'`。`url` 指向候选运行，`x64` 保留两份完整记录，`qq` 保留会话核对结果。用标签附注的 `digest` 复核 `acceptance.json` 自身的 SHA-256。
+发布后用 `gh release download vX.Y.Z --dir dist/download` 重新下载。对每份文件用 `Get-FileHash -Algorithm SHA256` 或 `sha256sum` 复算，按完整文件名和摘要在 `acceptance.json` 中查找。框架包查 `packages`，产品查 `manifest`、`files` 和 `handoffs`。顶层 `commit` 应等于 `git rev-parse 'vX.Y.Z^{commit}'`。`url` 指向候选运行，`x64` 保留两份完整记录。用标签附注的 `digest` 复核 `acceptance.json` 自身的 SHA-256。

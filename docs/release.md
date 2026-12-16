@@ -91,7 +91,7 @@ node tests/desktop-package.cjs dist/desktop-cross x64 dist/electron-44.zip
 
 ### 验收通过后打标签
 
-从候选工作树根目录执行。保留一份从 `dev` 查看的[验收记录填写说明](release-evidence.md)，内部文档不进入发布分支。把现场记录放在 `dist/evidence.json`。每次使用新的输出目录，先检查再打标签。
+从候选工作树根目录执行。保留一份从 `dev` 查看的[验收记录填写说明](release-evidence.md)，内部文档不进入发布分支。把现场记录放在 `dist/evidence.json`。只发布框架包时，填写候选提交号 `commit` 和运行编号 `run`，将 `files` 和 `handoffs` 设为空数组。OneBot 由自动化测试验证，无需发送真实消息或提交会话记录。每次使用新的输出目录，先检查再打标签。
 
 ```sh
 node scripts/release/candidate.mjs check dist/evidence.json dist/checked
