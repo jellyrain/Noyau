@@ -174,6 +174,37 @@ const result = use(Season).insertIgnore(['slug'], {
 
 两种方法都会校验字段，并且只按选定的键匹配。选择未声明的键、缺少必要字段、字段类型不符或与其他记录的业务唯一键冲突时抛出 `InvalidDraft`。例如按作品和季匹配到第一季，却指定了第二季已占用的 `slug`，即使调用 `insertIgnore()` 也会报错。完整示例见[按键保存进度](../guide/save-data.md#save-progress)。
 
+## collection.batch(items) {#batch}
+
+```ts
+type BatchWrite<F extends ModelFields> =
+  | { operation: 'create'; fields: Partial<Properties<F>> }
+  | { operation: 'upsert' | 'insertIgnore'; key: readonly KeyField<F>[]; fields: Partial<Properties<F>> }
+
+batch(items: readonly BatchWrite<F>[]): { status: 'created' | 'updated' | 'skipped'; record: Saved<F> }[]
+```
+
+`items` 是同一个集合的写入列表。每项的 `operation` 选择写入方法，`fields` 和 `key` 遵循对应方法的规则。
+
+| `operation` | `key` | 可能返回的 `status` |
+| --- | --- | --- |
+| [`create`](#create) | 无需传入 | `created` |
+| [`upsert`](#upsert) | 一组业务唯一键 | `created` 或 `updated` |
+| [`insertIgnore`](#insert-ignore) | 一组业务唯一键 | `created` 或 `skipped` |
+
+返回数组与输入一一对应。后项能读到前项的写入，每项的 `record` 保留该步结束时的完整记录。传入空数组返回 `[]`。空批次和全部跳过的批次不会触发变更通知。
+
+```js
+const results = use(Season).batch([
+  { operation: 'create', fields: { work: 'D', season: 1, slug: 'd1' } },
+  { operation: 'upsert', key: ['slug'], fields: { slug: 'd1', season: 2 } },
+])
+```
+
+在空集合中，两项的 `record.$ref` 相同，`record.season` 分别是 `1`、`2`。完整示例见[一次保存多条进度](../guide/save-data.md#batch)。
+
+批次与所在的[模块操作](./product-entry.md#operation)共用事务，提交后订阅者才能读到完整结果。输入不是数组、操作无效、字段校验失败或违反唯一约束时抛出 `InvalidDraft`。任一项出错，即使业务代码捕获错误，整个事务仍会撤销。只有操作成功返回，页面和后台任务才能确认本次保存已生效。
+
 ## collection.get(where, options?) {#get}
 
 ```ts

@@ -59,6 +59,18 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
     let active = true;
     const changed = new Set<ModuleObservation>();
     const restored = new Set<RegisteredModule>();
+    let writeFailure: { error: unknown } | undefined;
+    function requireSuccess<T>(write: () => T): T {
+      try {
+        return write();
+      } catch (error) {
+        writeFailure ??= { error };
+        throw error;
+      }
+    }
+    function checkWrites() {
+      if (writeFailure) throw writeFailure.error;
+    }
     function markChanged(owner: RegisteredModule) {
       if (owner.observation) changed.add(owner.observation);
     }
@@ -82,7 +94,20 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
         checkWritable(storage);
         markChanged(owner);
       }
-      return {
+      const api: Collection<F> = {
+        batch(items) {
+          checkWritable(storage);
+          return requireSuccess(() => {
+            if (!Array.isArray(items)) throw new InvalidDraft('批量写入须提供数组');
+            return Array.from(items, item => {
+              const operation = item?.operation;
+              if (operation === 'create') return { status: 'created', record: api.create(item.fields) };
+              if (operation === 'upsert') return api.upsert(item.key, item.fields);
+              if (operation === 'insertIgnore') return api.insertIgnore(item.key, item.fields);
+              throw new InvalidDraft('无效的批量写入操作');
+            });
+          });
+        },
         create(fields) { writing(); return stored.create(fields) as ReturnType<Collection<F>['create']>; },
         upsert(key, fields) {
           checkWritable(storage);
@@ -101,6 +126,7 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
         update(where, changes) { writing(); return stored.update(where, changes); },
         remove(where) { writing(); return stored.remove(where); },
       };
+      return api;
     }
     function source(name: string) {
       if (!module.snapshotModels.has(name)) throw new InvalidDraft('模块未声明快照模型：' + name);
@@ -171,22 +197,19 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
     original.db.exec('BEGIN');
     try {
       const use = scopedUse(module);
-      let registrationFailure: { error: unknown } | undefined;
       if (push?.registerPush) {
         const register = push.registerPush;
         use.registerPush = input => {
           checkWritable();
-          try {
-            return register(input, scopedUse(push));
-          } catch (error) {
-            registrationFailure ??= { error };
-            throw error;
-          }
+          return requireSuccess(() => register(input, scopedUse(push)));
         };
       }
       const result = await run(use, snapshot);
-      if (registrationFailure) throw registrationFailure.error;
-      for (const owner of restored) await owner.afterRestore?.(scopedUse(owner));
+      checkWrites();
+      for (const owner of restored) {
+        await owner.afterRestore?.(scopedUse(owner));
+        checkWrites();
+      }
       if (current !== original) {
         current.db.exec('COMMIT');
         current.db.close();

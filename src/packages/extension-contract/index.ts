@@ -66,7 +66,12 @@ export interface GetOptions<F extends ModelFields> {
   offset?: number;
 }
 
+export type BatchWrite<F extends ModelFields> =
+  | { operation: 'create'; fields: Partial<Properties<F>> }
+  | { operation: 'upsert' | 'insertIgnore'; key: readonly KeyField<F>[]; fields: Partial<Properties<F>> };
+
 export interface Collection<F extends ModelFields> {
+  batch(items: readonly BatchWrite<F>[]): { status: 'created' | 'updated' | 'skipped'; record: Saved<F> }[];
   create(fields: Partial<Properties<F>>): Saved<F>;
   upsert(key: readonly KeyField<F>[], fields: Partial<Properties<F>>): { status: 'created' | 'updated'; record: Saved<F> };
   insertIgnore(key: readonly KeyField<F>[], fields: Partial<Properties<F>>): { status: 'created' | 'skipped'; record: Saved<F> };
