@@ -1,9 +1,17 @@
 import { app, BrowserWindow, dialog, protocol } from 'electron';
 import { DataDirectoryInUseError, MigrationRecoveryError, openProduct, type HostMigrationOptions, type HostProduct } from '@rain-noyau/core';
+import { attachTray, claimDesktop, type DesktopTray } from './tray';
+
+export type { DesktopTray } from './tray';
+
+export interface DesktopProduct extends HostProduct {
+  tray?: DesktopTray;
+}
 
 const pageUrl = 'noyau://product/';
 
-export async function runDesktop(product: HostProduct, directory: string, options?: HostMigrationOptions<BrowserWindow>) {
+export async function runDesktop(product: DesktopProduct, directory: string, options?: HostMigrationOptions<BrowserWindow>) {
+  if (product.tray) directory = claimDesktop(directory, !!(options?.upgradeId || options?.confirmUpgrade));
   protocol.registerSchemesAsPrivileged([{
     scheme: 'noyau',
     privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
@@ -13,6 +21,7 @@ export async function runDesktop(product: HostProduct, directory: string, option
   try {
     session = openProduct(product, directory, { ...options, upgrading: !!options?.confirmUpgrade });
   } catch (error) {
+    if (product.tray) app.releaseSingleInstanceLock();
     if (!options?.upgradeId && (error instanceof DataDirectoryInUseError || error instanceof MigrationRecoveryError)) {
       await dialog.showMessageBox({ type: 'warning', message: error.message });
     }
@@ -20,17 +29,22 @@ export async function runDesktop(product: HostProduct, directory: string, option
   }
   let handling = false;
   let window: BrowserWindow | undefined;
-  function onQuit(event: Electron.Event) {
+  let removeTray: (() => void) | undefined;
+  function onQuit() {
+    removeTray?.();
     protocol.unhandle('noyau');
     handling = false;
     const draining = session.close();
     if (draining) {
-      event.preventDefault();
-      const waitForClose = (event: Electron.Event) => event.preventDefault();
+      let waiting = false;
+      const waitForClose = (event: Electron.Event) => {
+        waiting = true;
+        event.preventDefault();
+      };
       app.on('will-quit', waitForClose);
       draining.then(() => setImmediate(() => {
         app.off('will-quit', waitForClose);
-        app.quit();
+        if (waiting) app.quit();
       }), error => {
         console.error(error);
         app.exit(1);
@@ -45,7 +59,7 @@ export async function runDesktop(product: HostProduct, directory: string, option
       return session.handle(request);
     });
     handling = true;
-    app.once('will-quit', onQuit);
+    app.once('before-quit', onQuit);
     app.on('window-all-closed', onWindowsClosed);
     window = new BrowserWindow({
       width: 840,
@@ -56,6 +70,7 @@ export async function runDesktop(product: HostProduct, directory: string, option
     window.webContents.on('will-navigate', event => {
       if (!event.url.startsWith(pageUrl)) event.preventDefault();
     });
+    if (product.tray) removeTray = attachTray(window, product.tray);
     await window.loadURL(pageUrl);
     const mainWindow = window;
     await session.startHost({
@@ -74,7 +89,9 @@ export async function runDesktop(product: HostProduct, directory: string, option
     return window;
   } catch (error) {
     try { await session.close(error); } finally {
-      app.off('will-quit', onQuit);
+      removeTray?.();
+      if (product.tray) app.releaseSingleInstanceLock();
+      app.off('before-quit', onQuit);
       app.off('window-all-closed', onWindowsClosed);
       if (handling) protocol.unhandle('noyau');
       if (window && !window.isDestroyed()) window.destroy();

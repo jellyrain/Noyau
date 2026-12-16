@@ -62,6 +62,44 @@ sudo tar --extract --gzip --keep-old-files --same-permissions --directory /opt -
 
 [用最小笔记自动复验](../examples/desktop-package.md) · [打包 API](../api/desktop.md#pack-desktop)
 
+## 关闭主窗口后继续运行 {#tray}
+
+如果产品需要定时检查更新，可以在桌面入口传入 `tray`。关掉主窗口后，已注册的[后台任务](../extensions/tasks/index.md)继续运行。省略 `tray` 时，关掉最后一个窗口仍会退出。
+
+用[快速上手](./quick-start.md)的项目试一试。为方便与 `server.cjs` 交接，这次用项目中的 `data` 目录。将 `desktop.cjs` 改为以下内容。示例直接生成一个绿色方块作为图标。
+
+```js [desktop.cjs]
+const { join } = require('node:path')
+const { Menu, nativeImage } = require('electron')
+const { runDesktop } = require('@rain-noyau/desktop')
+const product = require('./product.cjs')
+
+const tray = {
+  icon: nativeImage.createFromBitmap(
+    Buffer.alloc(16 * 16 * 4, Buffer.from([79, 171, 53, 255])),
+    { width: 16, height: 16 },
+  ),
+  tooltip: '你好，Noyau！',
+  menu({ show, quit }) {
+    return Menu.buildFromTemplate([
+      { label: '回到主页', click: show },
+      { type: 'separator' },
+      { label: '退出应用', click: quit },
+    ])
+  },
+}
+
+runDesktop({ ...product, tray }, join(__dirname, 'data'))
+```
+
+1. 执行 `pnpm exec electron desktop.cjs`。关闭主窗口，从托盘选择「回到主页」，应看到原页面。
+2. 再关一次窗口，在另一个终端运行同一条命令。原窗口会重新显示，第二个进程随即退出。
+3. 保持后台驻留，执行 `node server.cjs`。此时应提示「资料目录正在使用」。从托盘选择「退出应用」，等第一个终端回到命令提示符，再执行 `node server.cjs`，应看到 Server 的访问地址。
+
+正式打包前，将资料目录改回用户主目录下的路径。若改用图标文件，可以传入 `icon: join(__dirname, 'tray.png')`，记得把 `tray.png` 加入 `packDesktop()` 的 `files`。启用下方的升级功能时，让产品工厂在返回的对象中包含同一份 `tray` 配置。普通关窗不会安装更新，调用 `update()` 通过校验后会完成收尾并退出。
+
+[查看托盘配置和退出行为](../api/desktop.md#tray)
+
 ## 让用户从 App 安装更新 {#upgrade}
 
 要让用户从原图标打开更新后的产品，请为新旧版指定相同的产品标识和资料目录，并交付同一平台、架构和格式的更新包。两版可以使用不同的 Electron。每版产品都用自己包里的 Electron 和 Noyau 运行，用户无需另装 Node.js。
