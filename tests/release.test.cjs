@@ -68,19 +68,7 @@ function setup(t, products = []) {
     workflowName: '框架包发布', attempt: 1, url: 'https://github.com/jellyrain/Noyau/actions/runs/42',
     jobs: [],
   };
-  const qq = {
-    commit, product: '0.1.0', noyauVersion: version, environment: 'Windows 11 x64，OneBot v11',
-    records: ['desktop/friend', 'desktop/group', 'server/friend', 'server/group'].map((id, i) => {
-      const host = i < 2 ? '桌面 App' : '独立 Server';
-      const target = i % 2 ? '群 B' : '好友 A';
-      const message = host + ' 已导出 1 条记录 · ' + target + ' · 2026-12-01T10:0' + Math.floor(i / 2) + ':00.000Z';
-      return {
-        id, status: 'passed', operation: '导出后核对真实会话', message_id: String(i + 10),
-        expected: message, actual: message, receipt: '渠道已接受', afterHandoff: String(i + 10), copies: 1,
-      };
-    }),
-  };
-  const input = { commit, run: 42, qq, files: [], handoffs: [] };
+  const input = { commit, run: 42, files: [], handoffs: [] };
   const artifacts = new Map();
   const npm = join(root, 'npm');
   mkdirSync(npm);
@@ -152,39 +140,35 @@ test('同一候选的全部扩展包和双 x64 记录逐项复核，失败、跳
   assert.equal(git('tag'), '');
 });
 
-test('发布清单绑定全部 npm 原件，QQ 必须核对四条真实会话和换端后的编号', async t => {
-  const { input, npm, packages, command, output, commit } = setup(t);
+test('无需 QQ 会话记录即可验收，发布清单仍绑定全部 npm 原件', async t => {
+  const { npm, packages, command, output, commit } = setup(t);
   await command();
   const report = read(join(output, 'acceptance.json'));
   assert.equal(report.commit, commit);
   assert.equal(report.x64.length, 2);
-  assert.deepEqual(report.qq, input.qq);
+  assert.ok(!Object.hasOwn(report, 'qq'));
   assert.equal(report.packages.length, names.length);
   for (const { file } of packages) {
     assert.equal(report.packages.find(pkg => pkg.file === file).sha256, sha256(file));
     assert.equal(readFileSync(join(output, file), 'utf8'), file);
   }
-  const qq = input.qq;
-  for (const change of [
-    q => { q.records.pop(); },
-    q => { q.records[1].status = 'skipped'; },
-    q => { q.records[0].actual = '只收到回执'; },
-    q => { q.records[0].copies = 2; },
-    q => { q.records[0].actual = q.records[0].expected = '导出完成 0'; },
-    q => { q.records[0].message_id = ''; },
-    q => { q.records[2].afterHandoff = '999'; },
-    q => { q.commit = 'a'.repeat(40); },
-  ]) {
-    input.qq = structuredClone(qq);
-    change(input.qq);
-    await assert.rejects(command('tag'), /QQ/);
-  }
-  input.qq = qq;
   write(join(npm, 'manifest.json'), packages.slice(1));
   await assert.rejects(command('tag'), /npm/);
   write(join(npm, 'manifest.json'), packages);
   writeFileSync(join(npm, packages[0].file), '重打包');
   await assert.rejects(command('tag'), /npm/);
+});
+
+test('旧验收文件中的 QQ 会话记录不会写入新标签和公开的验收报告', async t => {
+  const { input, command, git, output, root } = setup(t);
+  input.qq = { records: [{ actual: '旧会话正文', message_id: '123' }] };
+  await command('check', join(root, 'checked'));
+  await command('tag');
+  const annotation = JSON.parse(git('for-each-ref', '--format=%(contents)', 'refs/tags/' + tag));
+  assert.deepEqual(annotation.input, { commit: input.commit, run: input.run, files: [], handoffs: [] });
+  for (const dir of [join(root, 'checked'), output]) {
+    assert.ok(!Object.hasOwn(read(join(dir, 'acceptance.json')), 'qq'));
+  }
 });
 
 const windows = { runtime: 'desktop', platform: 'windows', arch: 'x64', format: 'zip', artifact: 'windows-desktop' };

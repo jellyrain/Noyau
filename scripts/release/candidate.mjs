@@ -5,7 +5,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { acceptanceReport, frameworkPackages } from '../../tests/acceptance.cjs';
-import { sha256, text, verifyProducts, verifyRecord } from './products.mjs';
+import { sha256, verifyProducts } from './products.mjs';
 
 const read = file => JSON.parse(readFileSync(file));
 const platforms = [['windows-2025', 'Windows'], ['ubuntu-24.04', 'Linux']];
@@ -41,30 +41,8 @@ function verifyPackages(dir, version, names) {
   });
 }
 
-function verifyQQ(qq, { commit, product, version }) {
-  assert.equal(qq?.commit, commit, 'QQ 候选提交');
-  assert.equal(qq.product, product, 'QQ 产品版本');
-  assert.equal(qq.noyauVersion, version, 'QQ 框架版本');
-  assert.ok(text(qq.environment), 'QQ 实测环境');
-  const ids = ['desktop/friend', 'desktop/group', 'server/friend', 'server/group'];
-  assert.equal(qq.records?.length, ids.length, 'QQ 真实会话');
-  const targets = new Map();
-  for (const id of ids) {
-    const record = qq.records.find(row => row.id === id);
-    verifyRecord(record, 'QQ ' + id);
-    const [host, target] = id.split('/');
-    const [event, recipient, timestamp] = record.actual.split(' · ');
-    assert.equal(event, (host === 'desktop' ? '桌面 App' : '独立 Server') + ' 已导出 1 条记录', 'QQ 发送端');
-    assert.match(recipient, target === 'friend' ? /^好友 \S+$/ : /^群 \S+$/, 'QQ 会话目标');
-    if (targets.has(target)) assert.equal(recipient, targets.get(target), 'QQ 换端目标');
-    targets.set(target, recipient);
-    assert.ok(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{3})?Z$/.test(timestamp) && Number.isFinite(Date.parse(timestamp)), 'QQ 导出时间');
-    assert.equal(record.receipt, '渠道已接受', 'QQ 回执');
-    assert.ok(text(record.message_id), 'QQ 消息编号');
-    assert.equal(record.afterHandoff, record.message_id, 'QQ 换端查询');
-    assert.equal(record.copies, 1, 'QQ 会话中消息条数');
-  }
-  assert.equal(new Set(qq.records.map(row => row.actual)).size, 4, 'QQ 可辨消息');
+function releaseInput({ commit, run, files, handoffs }) {
+  return { commit, run, files, handoffs };
 }
 
 function taggedCandidate(git, tag, before) {
@@ -88,7 +66,7 @@ export function candidate(mode, source, output, { root, gh }) {
   const tag = 'v' + version;
   const { commit, input, digest, attempt } = mode === 'restore'
     ? taggedCandidate(git, tag, source)
-    : { commit: git('rev-parse', 'HEAD'), input: source };
+    : { commit: git('rev-parse', 'HEAD'), input: releaseInput(source) };
   assert.equal(input.commit, commit, '候选提交');
   assert.ok(Number.isSafeInteger(input.run) && input.run > 0);
   const id = String(input.run);
@@ -118,7 +96,6 @@ export function candidate(mode, source, output, { root, gh }) {
       verifyX64(report, runner, context, names);
       reports.push(report);
     }
-    verifyQQ(input.qq, context);
     const npm = join(temp, 'npm');
     gh('run', 'download', id, '--name', 'npm-' + id + '-' + run.attempt, '--dir', npm);
     const packages = verifyPackages(npm, version, names);
