@@ -106,11 +106,17 @@ type ChannelResult =
   | { status: 'unconfirmed'; reason: string }
 
 type PushCredential = { readonly ref: string; readonly value: string }
+type TargetBindingResult =
+  | { preview: Json }
+  | { reason: string }
+  | { target: PushMessage['target']; credentialRef?: string }
+
 interface PushChannel {
   readonly id: string
   readonly credentialRefs?: readonly string[]
   readonly immediateOnly?: boolean
   readonly deduplicates?: boolean
+  bindTarget?(input: unknown): TargetBindingResult
   validateTarget?(target: PushMessage['target'], credentialRef?: string): string | undefined
   testConnection?(signal: AbortSignal, credential?: PushCredential): ChannelAvailability | Promise<ChannelAvailability>
   availability(signal: AbortSignal, credential?: PushCredential): ChannelAvailability | Promise<ChannelAvailability>
@@ -123,6 +129,7 @@ interface PushChannel {
 - 每次检查或投递前，框架按保存的引用向当前端取值。渠道的检查和本次发送共用只读的 `credential`。仅用 `value` 向受信任的服务鉴权，避免在日志、回执和错误中包含任何敏感内容。传入凭据时，框架不回显抛出的异常，并会隐藏包含完整凭据原文的 `reason` 或 `receipt`。渠道仍应自行过滤服务返回的内容。
 - `immediateOnly` 默认为 `false`。[桌面通知](../push-desktop/index.md)等仅允许即时发送的渠道设为 `true`。即使模块启用了可靠推送，首次登记这类消息也只留下 `skipped` 历史和去重依据，不进入待发队列。接管时会跳过这类渠道已有的待发消息。使用 `send` 或 `testSend` 在本端尝试一次。
 - `deduplicates` 默认为 `false`。仅当渠道能保证同一 `reminderId` 的重复请求不会产生多条消息时才声明为 `true`。这项保证必须覆盖两端交接和进程重启。
+- `bindTarget()` 接收 `configure` 请求中的 `binding`，由渠道解析[绑定步骤](../push-qq-bot/api.md#binding)。返回 `{ preview }` 时把 `preview` 交给调用方，返回 `{ reason }` 时拒绝请求。这两种结果均不改配置。返回 `{ target, credentialRef? }` 时，推送模块按手填目标的规则校验、保存并跳过旧目标的待发消息。
 - `validateTarget()` 在保存目标前同步检查其格式。使用凭据引用的渠道还会收到 `credentialRef`，并在每次取用凭据前重新校验，方便核对[应用和凭据引用的组合](../push-qq-bot/api.md)。返回 `undefined` 表示通过，返回错误说明时拒绝保存。实现应只接受产品允许的目标，服务地址和鉴权信息由宿主提供。
 - `testConnection()` 在启用状态和本端可用性检查通过后，单独检查连接并返回结果。没有提供此方法时，测试会提示渠道不支持连接检查。检查和发送返回的原因及回执会展示给用户，请勿包含凭据。
 - `availability()` 在当前运行端检查所需配置和能力。返回 `available: false` 时提供原因。即时发送记录为 `unavailable`，可靠推送保留原目标的 `pending` 记录。检查抛错也按本端不可用处理。

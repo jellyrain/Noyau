@@ -22,11 +22,14 @@ export interface PushOptions {
   };
 }
 
+export type TargetBindingResult = { preview: Json } | { reason: string } | { target: PushMessage['target']; credentialRef?: string };
+
 export interface PushChannel {
   readonly id: string;
   readonly credentialRefs?: readonly string[];
   readonly immediateOnly?: boolean;
   readonly deduplicates?: boolean;
+  bindTarget?(input: unknown): TargetBindingResult;
   validateTarget?(target: PushMessage['target'], credentialRef?: string): string | undefined;
   testConnection?(signal: AbortSignal, credential?: PushCredential): ChannelAvailability | Promise<ChannelAvailability>;
   availability(signal: AbortSignal, credential?: PushCredential): ChannelAvailability | Promise<ChannelAvailability>;

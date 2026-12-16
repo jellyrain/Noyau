@@ -18,6 +18,8 @@
 | `POST /api/modules/push/testConnection` | `{"channel":"inbox"}` | `ChannelAvailability` |
 | `POST /api/modules/push/testSend` | `{"channel":"inbox","message":"测试提醒"}` | 本次测试的 `PushRecord` |
 
+提供 `bindTarget()` 的渠道还可向 `configure` 提交 `{ channel, binding }`，例如[用绑定码选择 QQ 会话](../push-qq-bot/http.md#binding)。此时不能另传 `target` 或 `credentialRef`。确认前返回渠道提供的预览，确认后返回 `ChannelSettings`，沿用配置目标的授权。
+
 如果 OneBot 在产品入口声明了 `credentialRefs: ['bot']`，配置群聊时将以下内容作为 `POST /api/modules/push/configure` 的请求正文。
 
 ```json

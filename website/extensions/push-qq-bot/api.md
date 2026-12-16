@@ -13,7 +13,10 @@ interface QQBotOptions {
   timeoutMs?: number
 }
 
-function createQQBotChannel(options: QQBotOptions): PushChannel
+interface QQBotChannel extends PushChannel {
+  receiveVerifiedEvent(appId: string, event: unknown): boolean
+}
+function createQQBotChannel(options: QQBotOptions): QQBotChannel
 ```
 
 返回标识为 `qq-bot` 的推送渠道。将它交给 [createPushModule()](../push/api.md)，启用 `managed` 并指定 `credentials`。登记待发消息还需启用 `reliable`。
@@ -36,6 +39,41 @@ function createQQBotChannel(options: QQBotOptions): PushChannel
 | `{ appId: '10001', group_openid: 'Team_A' }` | [发送群聊消息](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_messages.post.html) |
 
 应用标识也是目标的一部分。更换应用、会话类型或 OpenID，都会跳过原目标尚未发送的提醒。按目标查历史时也要提供应用标识。
+
+## receiveVerifiedEvent() {#receive-event}
+
+```ts
+bot.receiveVerifiedEvent(appId: string, event: unknown): boolean
+```
+
+仅在产品后台调用。此方法接收[已验证来源的事件](./index.md#events)，不执行 Webhook 验签。
+
+- `appId` 是产品后台核实的应用标识，必须与申请绑定码时选定的应用相同。
+- `event` 是 QQ 的通知载荷，要求 `op` 为 `0`。`d.content` 去掉首尾空白后必须与绑定码完全相同。`d.timestamp` 应为带时区的时间字符串，从签发绑定码所在秒起算，不能晚于当前时间。
+- 单聊事件 `C2C_MESSAGE_CREATE` 取 `d.author.user_openid` 作为 `openid`。群聊事件 `GROUP_AT_MESSAGE_CREATE` 取 `d.group_openid`。参见[腾讯 SDK 的消息字段](https://github.com/tencent-connect/botpy/blob/master/botpy/message.py#L220-L259)。
+
+首次取得与所选会话类型匹配的目标时返回 `true`。无匹配、无效、过期或重复事件返回 `false`。这一步不会修改已保存的目标，也不会发送消息。
+
+## 通过 configure 绑定目标 {#binding}
+
+在页面用 [callOperation()](../../api/client.md#call-operation) 调用 `push.configure`，从返回值的 `data` 读取结果。后台可用 `call('push', 'configure', input)` 直接取得结果。也可通过 [HTTP 端点](./http.md#binding) 请求。
+
+```ts
+type BindingInput = {
+  channel: 'qq-bot'
+  binding:
+    | { action: 'start'; appId: string; credentialRef: string; kind: 'private' | 'group' }
+    | { action: 'check' | 'confirm'; code: string }
+}
+```
+
+| `action` | 参数与返回值 |
+| --- | --- |
+| `start` | 指定获准的应用和凭据引用，选择私聊 `private` 或群聊 `group`。返回 `{ code: string, expiresAt: number }`，过期时间为 Unix 毫秒时间戳。 |
+| `check` | 传入绑定码。未收到匹配事件时返回 `{}`，收到后返回 `{ target }` 供用户核对。 |
+| `confirm` | 传入绑定码。保存首个匹配的目标及原先指定的凭据引用，返回 [ChannelSettings](../push/api.md#managed)。首次配置默认停用，修改目标保留启用状态。 |
+
+一个渠道实例同时保留一个绑定码，五分钟内有效。重新申请、确认保存或重建渠道实例会使旧码失效。未完成的绑定仅保存在内存中，接管端请重新申请。绑定请求不接受另传的目标或回调载荷。手填目标仍可用 `configurePushChannel()`。
 
 ## 连接和发送结果
 

@@ -21,7 +21,14 @@ function describe(to) {
   return to.appId + (to.openid ? ' · 私聊 ' + to.openid : ' · 群聊 ' + to.group_openid);
 }
 
+function clearBinding() {
+  select('binding').hidden = true;
+  select('code').textContent = '';
+  select('confirm').disabled = true;
+}
+
 async function refresh() {
+  clearBinding();
   const rows = await call('channels');
   const saved = rows.find(row => row.channel === select('channel').value);
   const to = saved.target;
@@ -49,6 +56,29 @@ function describeRecord({ target, result }) {
 
 async function act(id) {
   const channel = select('channel').value;
+  if (id === 'bind') {
+    const kind = select('kind').value === 'openid' ? 'private' : 'group';
+    const binding = {
+      action: 'start', kind, appId: select('appId').value.trim(), credentialRef: select('ref').value.trim(),
+    };
+    const { code, expiresAt } = await call('configure', { channel, binding });
+    clearBinding();
+    select('code').textContent = code;
+    select('chat').textContent = kind === 'private' ? '私聊' : '群聊';
+    select('expiry').textContent = new Date(expiresAt).toLocaleTimeString();
+    select('binding').hidden = false;
+    return '模拟发送后，请点击「核对目标」。';
+  }
+  if (id === 'check' || id === 'confirm') {
+    const binding = { action: id, code: select('code').textContent };
+    const { target } = await call('configure', { channel, binding });
+    if (id === 'check') {
+      select('confirm').disabled = !target;
+      return target ? '请确认接收目标为 ' + describe(target) : '暂未收到匹配的绑定码';
+    }
+    await refresh();
+    return '已绑定 ' + describe(target);
+  }
   if (id === 'save') {
     const config = { channel, target: target() };
     if (official()) config.credentialRef = select('ref').value.trim();
@@ -80,6 +110,7 @@ async function run(id) {
   catch (error) { select('result').textContent = error.message; }
   finally { form.disabled = false; }
 }
+for (const id of ['kind', 'appId', 'ref']) select(id).oninput = clearBinding;
 select('channel').onchange = () => run();
 for (const button of form.querySelectorAll('button')) button.onclick = () => run(button.id);
 await run();

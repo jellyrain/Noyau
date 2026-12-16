@@ -24,3 +24,15 @@
 [示例入口](./index.md)只允许本机调用上表操作，未授权返回 HTTP 403。应用和凭据引用不匹配、同时指定两种目标或在测试发送请求中替换目标，返回 HTTP 400。不要在请求中附加 AppSecret、访问令牌或服务地址。
 
 HTTP 200 表示产品操作返回了结果。发送后仍需查看 `data.result.status`。要停用官方机器人，把 `setEnabled` 中的 `enabled` 改为 `false`，OneBot 的状态不会改变。
+
+## 绑定码请求 {#binding}
+
+三个步骤都向 `POST /api/modules/push/configure` 提交 JSON，共用 `managementAccess.push.configure` 的授权。将示例码替换为第一次请求返回的 `data.code`。
+
+| 步骤 | JSON 正文 | 成功响应中的 `data` |
+| --- | --- | --- |
+| 获取私聊绑定码 | `{"channel":"qq-bot","binding":{"action":"start","appId":"10001","credentialRef":"notice","kind":"private"}}` | `code` 和 `expiresAt` |
+| 核对目标 | `{"channel":"qq-bot","binding":{"action":"check","code":"A1B2C3D4E5F6"}}` | 等待来信时为 `{}`，匹配后为 `{"target":{"appId":"10001","openid":"Alice"}}` |
+| 确认保存 | `{"channel":"qq-bot","binding":{"action":"confirm","code":"A1B2C3D4E5F6"}}` | 保存后的渠道配置 |
+
+要绑定群聊，把 `kind` 改为 `group`。只有[后台收到匹配的事件](./api.md#receive-event)后才能确认。绑定码无效、过期、已用、尚未匹配就确认或夹带目标字段时，返回 HTTP 400。未获授权返回 HTTP 403。测试发送仍需 `managementAccess.push.testSend` 权限。
