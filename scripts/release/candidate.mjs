@@ -4,13 +4,13 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { acceptanceReport, packages as names } from '../../tests/acceptance.cjs';
+import { acceptanceReport, frameworkPackages } from '../../tests/acceptance.cjs';
 import { sha256, text, verifyProducts, verifyRecord } from './products.mjs';
 
 const read = file => JSON.parse(readFileSync(file));
 const platforms = [['windows-2025', 'Windows'], ['ubuntu-24.04', 'Linux']];
 
-function verifyX64(report, runner, { url, commit, product, version }) {
+function verifyX64(report, runner, { url, commit, product, version }, names) {
   assert.equal(report.commit, commit, 'x64 候选提交');
   assert.equal(report.runUrl, url, 'x64 运行链接');
   assert.equal(report.product, product, 'x64 最小笔记版本');
@@ -28,10 +28,10 @@ function verifyX64(report, runner, { url, commit, product, version }) {
   assert.deepEqual(groups, checked.groups, 'x64 分组不符');
 }
 
-function verifyPackages(dir, version) {
+function verifyPackages(dir, version, names) {
   const packages = read(join(dir, 'manifest.json'));
   const expected = names.map(name => '@rain-noyau/' + name);
-  assert.deepEqual(packages.map(pkg => pkg.name).sort(), expected, 'npm 九包清单');
+  assert.deepEqual(packages.map(pkg => pkg.name).sort(), expected, 'npm 框架包清单');
   return packages.map(pkg => {
     assert.equal(pkg.version, version, 'npm ' + pkg.name);
     assert.equal(pkg.file, pkg.name.slice(1).replace('/', '-') + '-' + version + '.tgz', 'npm 文件名');
@@ -79,6 +79,7 @@ function taggedCandidate(git, tag, before) {
 }
 
 export function candidate(mode, source, output, { root, gh }) {
+  const names = frameworkPackages(root);
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
   assert.ok(['check', 'tag', 'restore'].includes(mode));
   const { version } = read(join(root, 'src/packages/core/package.json'));
@@ -114,13 +115,13 @@ export function candidate(mode, source, output, { root, gh }) {
       const name = 'notes-acceptance-' + os + '-x64-' + commit + '-' + run.attempt;
       gh('run', 'download', id, '--name', name, '--dir', join(temp, os));
       const report = read(join(temp, os, 'acceptance.json'));
-      verifyX64(report, runner, context);
+      verifyX64(report, runner, context, names);
       reports.push(report);
     }
     verifyQQ(input.qq, context);
     const npm = join(temp, 'npm');
     gh('run', 'download', id, '--name', 'npm-' + id + '-' + run.attempt, '--dir', npm);
-    const packages = verifyPackages(npm, version);
+    const packages = verifyPackages(npm, version, names);
     const products = read(join(root, 'scripts/release/products.json'));
     const downloads = new Map();
     const { originals, manifest } = verifyProducts(products, input, version, name => {

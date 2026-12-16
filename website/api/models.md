@@ -94,13 +94,53 @@ const saved = use(Note).create({ title: '第一条笔记', tags: ['工作'] })
 
 `$ref` 用于之后定位同一条记录。自行声明的 `id` 字段是普通业务字段，仍按你声明的类型读写。
 
+## collection.upsert(key, fields) {#upsert}
+
+```ts
+upsert(key: readonly KeyField<F>[], fields: Partial<Properties<F>>):
+  { status: 'created' | 'updated'; record: Saved<F> }
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `key` | 选择 [`unique`](#define-model) 中已声明的一整组字段。字段顺序不限，单字段键也使用数组，例如 `['slug']`。 |
+| `fields` | 写入的字段对象。必须显式提供 `key` 中每个字段的值。只有全部相等才匹配。 |
+
+匹配时更新传入的字段，保留原 `$ref` 和省略的字段，返回 `{ status: 'updated', record }`。未匹配时按 [`create()`](#create) 的规则新建，所有业务唯一键字段都要显式提供，返回 `{ status: 'created', record }`。`record` 是写入后的完整记录。
+
+```js
+const progress = use(Season).upsert(['work', 'season'], {
+  work: 'A', season: 1, slug: 'a1',
+})
+```
+
+## collection.insertIgnore(key, fields) {#insert-ignore}
+
+```ts
+insertIgnore(key: readonly KeyField<F>[], fields: Partial<Properties<F>>):
+  { status: 'created' | 'skipped'; record: Saved<F> }
+```
+
+`key` 和 `fields` 的要求及新建结果与 [`upsert()`](#upsert) 相同。匹配时返回 `{ status: 'skipped', record }`，其中 `record` 是未修改的原记录。跳过本身不会通知订阅者。
+
+```js
+const result = use(Season).insertIgnore(['slug'], {
+  work: 'A', season: 1, slug: 'a1',
+})
+```
+
+两种方法都会校验字段，并且只按选定的键匹配。选择未声明的键、缺少必要字段、字段类型不符或与其他记录的业务唯一键冲突时抛出 `InvalidDraft`。例如按作品和季匹配到第一季，却指定了第二季已占用的 `slug`，即使调用 `insertIgnore()` 也会报错。完整示例见[按键保存进度](../guide/save-data.md#save-progress)。
+
 ## collection.get(where, options?) {#get}
 
 ```ts
+type RangeFilter<T> = { gt?: T; gte?: T; lt?: T; lte?: T }
+type FieldFilter<T> = T extends readonly string[] ? readonly string[] | { contains: string } :
+  T extends string ? string | RangeFilter<string> | { contains: string; ignoreCase?: boolean } :
+  T extends number ? number | RangeFilter<number> : T
+
 type Where<F extends ModelFields> = {
-  [K in keyof F]?: F[K] extends readonly string[]
-    ? readonly string[] | { contains: string }
-    : FieldValue<F[K]>
+  [K in keyof F]?: FieldFilter<FieldValue<F[K]>>
 } & Partial<ObjectRef>
 
 interface GetOptions<F extends ModelFields> {
@@ -121,7 +161,17 @@ get(where: Where<F>, options?: GetOptions<F>): Saved<F>[]
 | `options.limit` | 最多返回的记录数，须为非负安全整数。省略时不限制。 |
 | `options.offset` | 跳过的记录数，须为非负安全整数，默认为 `0`。 |
 
-字符串、数值和布尔字段按相等匹配。字符串数组可以按完整数组匹配，也可以用 `{ contains: '值' }` 匹配包含某个成员的记录。完整数组匹配会比较成员顺序和重复次数。
+`get()`、[`count()`](#count)、[`update()`](#update) 和 [`remove()`](#remove) 使用相同的筛选规则。上面的 `RangeFilter` 和 `FieldFilter` 用于展开签名，调用时只需传入 `where` 对象。
+
+| 字段 | 条件示例 | 匹配规则 |
+| --- | --- | --- |
+| 字符串、数值、布尔值 | `{ archived: false }` | 与指定值相等。 |
+| 字符串、数值 | `{ time: { gte: 10, lt: 20 } }` | 大于等于 10 且小于 20。字符串按字典序比较，不解析日期。 |
+| 字符串 | `{ title: { contains: '长安' } }` | 包含指定的连续片段。默认区分大小写，设置 `ignoreCase: true` 时先将两边转成小写。百分号和下划线等字符按字面匹配。 |
+| 字符串数组 | `{ tags: { contains: '工作' } }` | 至少一个成员等于「工作」。仅有「工作日」时不匹配。 |
+| 字符串数组 | `{ tags: ['工作', '工作'] }` | 整个数组相等，包括成员顺序和重复次数。 |
+
+范围条件至少指定一侧边界。下界用 `gt`（大于）或 `gte`（大于等于），上界用 `lt`（小于）或 `lte`（小于等于）。边界值与字段类型须一致。同一侧同时指定两个边界，或把范围与片段条件写在同一个字段上，都会抛出 `InvalidDraft`。
 
 ```js
 const notes = use(Note)
@@ -133,6 +183,23 @@ const page = notes.get(
 ```
 
 查询返回的是记录值。直接修改返回对象的属性不会保存，保存修改请使用 `update()`。
+
+## collection.count(where) {#count}
+
+```ts
+count(where: Where<F>): number
+```
+
+`where` 必传，规则见 [`get()`](#get)。返回符合条件的记录总数，没有匹配时返回 `0`。传 `{}` 可统计整个集合。`count()` 不接受分页参数。
+
+```js
+const notes = use(Note)
+const where = { title: { contains: 'Vue', ignoreCase: true } }
+const total = notes.count(where)
+const rows = notes.get(where, { orderBy: { title: 'asc' }, offset: 10, limit: 10 })
+```
+
+在同一个操作中查询总数和本页内容，可以让它们对应同一份资料。完整示例见[筛选与分页](../guide/filter-data.md)。
 
 ## collection.update(where, changes) {#update}
 

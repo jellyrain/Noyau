@@ -27,6 +27,8 @@ function strings(name: string, value: unknown): string[] {
   return value;
 }
 
+const comparisons = new Map([['gt', '>'], ['gte', '>='], ['lt', '<'], ['lte', '<=']]);
+
 function column(field: string) {
   return field.toLowerCase() === 'id' ? 'field:' + field : field;
 }
@@ -72,7 +74,7 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
   const { unique = [] } = model;
   if (!Array.isArray(unique)) throw new Error('业务唯一键须为字段组合列表');
   const indexPrefix = prefix.toLowerCase() + ':unique-key:';
-  const keys = new Set<string>();
+  const keys = new Map<string, readonly string[]>();
   for (const key of unique) {
     if (!Array.isArray(key) || !key.length || new Set(key).size !== key.length) {
       throw new Error('每组业务唯一键须包含至少一个字段，且字段不能重复');
@@ -84,7 +86,7 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
     const signature = [...key].sort().join(':');
     const name = indexPrefix + signature.toLowerCase();
     if (keys.has(name)) throw new Error('重复的业务唯一键：' + signature);
-    keys.add(name);
+    keys.set(name, [...key]);
     const fields = key.map(field => `"${column(field)}"`).join(', ');
     withUniqueKeys(() => db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS "${name}" ON ${main} (${fields})`));
   }
@@ -206,13 +208,42 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
         conditions.push(`id IN (SELECT l.owner FROM ${list.links} l JOIN ${list.values} v ON v.id = l.member WHERE v.value = ?)`);
         params.push(match.contains);
       } else {
-        if (!scalars.has(field)) throw new InvalidDraft('无效的筛选字段：' + field);
-        conditions.push(`"${column(field)}" = ?`);
-        params.push(scalarValue(field, match, scalars.get(field)!));
+        const sample = scalars.get(field);
+        if (sample === undefined) throw new InvalidDraft('无效的筛选字段：' + field);
+        if (plainObject(match)) {
+          if (typeof sample === 'string' && Object.hasOwn(match, 'contains')) {
+            if (typeof match.contains !== 'string' || ('ignoreCase' in match && typeof match.ignoreCase !== 'boolean') ||
+                Reflect.ownKeys(match).some(key => key !== 'contains' && key !== 'ignoreCase')) {
+              throw new InvalidDraft('无效的文本片段条件：' + field);
+            }
+            const text = `"${column(field)}"`;
+            conditions.push(`instr(${match.ignoreCase ? `noyau_lower(${text})` : text}, ?) > 0`);
+            params.push(match.ignoreCase ? match.contains.toLowerCase() : match.contains);
+            continue;
+          }
+          const bounds = Object.entries(match);
+          if (typeof sample === 'boolean' || !bounds.length || bounds.length !== Reflect.ownKeys(match).length ||
+              ('gt' in match && 'gte' in match) || ('lt' in match && 'lte' in match)) {
+            throw new InvalidDraft('无效的范围条件：' + field);
+          }
+          for (const [key, value] of bounds) {
+            const comparison = comparisons.get(key);
+            if (!comparison) throw new InvalidDraft('无效的范围条件：' + field);
+            conditions.push(`"${column(field)}" ${comparison} ?`);
+            params.push(scalarValue(field, value, sample));
+          }
+        } else {
+          conditions.push(`"${column(field)}" = ?`);
+          params.push(scalarValue(field, match, sample));
+        }
         index.set(column(field), 'asc');
       }
     }
     return { sql: conditions.length ? ' WHERE ' + conditions.join(' AND ') : '', params, index };
+  }
+
+  function countMatching(sql: string, params: SQLInputValue[]) {
+    return Number(db.prepare(`SELECT count(*) AS n FROM ${main}${sql}`).get(...params)!.n);
   }
 
   function get(where: object, { orderBy = {}, limit, offset = 0 }: Options = {}) {
@@ -243,7 +274,43 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
     writeLists([id], changedLists);
   }
 
+  function declaredKey(key: readonly string[]) {
+    const selected = Array.isArray(key) && [...keys.values()].find(fields =>
+      fields.length === key.length && fields.every(field => key.includes(field)));
+    if (!selected) throw new InvalidDraft('请指定已声明的业务唯一键');
+    return selected;
+  }
+
+  function matchingId(key: readonly string[], input: Record<string, unknown>) {
+    if (!plainObject(input)) throw new InvalidDraft('字段须为对象');
+    const params = key.map(field => {
+      if (!Object.hasOwn(input, field)) throw new InvalidDraft('缺少业务唯一键字段：' + field);
+      return scalarValue(field, input[field], scalars.get(field)!);
+    });
+    const where = key.map(field => `"${column(field)}" = ?`).join(' AND ');
+    return db.prepare(`SELECT id FROM ${main} WHERE ${where}`).get(...params)?.id as string | undefined;
+  }
+
   return {
+    upsert(key: readonly string[], input: Record<string, unknown>) {
+      const id = matchingId(declaredKey(key), input);
+      if (!id) return { status: 'created' as const, record: this.create(input) };
+      this.update({ $ref: prefix + '/' + id }, input);
+      return { status: 'updated' as const, record: read(id)! };
+    },
+    insertIgnore(key: readonly string[], input: Record<string, unknown>) {
+      const selected = declaredKey(key);
+      const id = matchingId(selected, input);
+      if (!id) return { status: 'created' as const, record: this.create(input) };
+      parseFields(input, false);
+      const record = read(id)!;
+      for (const other of keys.values()) {
+        if (other === selected || !other.some(field => Object.hasOwn(input, field))) continue;
+        const owner = matchingId(other, { ...record, ...input });
+        if (owner && owner !== id) throw new InvalidDraft('业务唯一键冲突：' + model.name);
+      }
+      return { status: 'skipped' as const, record };
+    },
     create(input: Record<string, unknown>) {
       const id = randomUUID();
       insert(id, input);
@@ -262,6 +329,10 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
       }
     },
     get,
+    count(where: object) {
+      const { sql, params } = filter(where);
+      return countMatching(sql, params);
+    },
     *scan() {
       const page = db.prepare(`SELECT * FROM ${main} WHERE id > ? ORDER BY id LIMIT 16`);
       let after = '';
@@ -285,7 +356,7 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
         const result = withUniqueKeys(() => change.run(...values, ...params));
         if (!ids) return Number(result.changes);
       }
-      if (!ids) return Number(db.prepare(`SELECT count(*) AS n FROM ${main}${sql}`).get(...params)!.n);
+      if (!ids) return countMatching(sql, params);
       writeLists(ids, changedLists);
       return ids.length;
     },

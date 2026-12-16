@@ -34,8 +34,13 @@ export function objectRef(value: unknown): ObjectRef {
   return { $ref: value.$ref };
 }
 
+type RangeFilter<T> = { gt?: T; gte?: T; lt?: T; lte?: T };
+type FieldFilter<T> = T extends readonly string[] ? readonly string[] | { contains: string } :
+  T extends string ? string | RangeFilter<string> | { contains: string; ignoreCase?: boolean } :
+  T extends number ? number | RangeFilter<number> : T;
+
 export type Where<F extends ModelFields> = {
-  [K in keyof F]?: F[K] extends readonly string[] ? readonly string[] | { contains: string } : FieldValue<F[K]>;
+  [K in keyof F]?: FieldFilter<FieldValue<F[K]>>;
 } & Partial<ObjectRef>;
 
 export interface GetOptions<F extends ModelFields> {
@@ -46,7 +51,10 @@ export interface GetOptions<F extends ModelFields> {
 
 export interface Collection<F extends ModelFields> {
   create(fields: Partial<Properties<F>>): Saved<F>;
+  upsert(key: readonly KeyField<F>[], fields: Partial<Properties<F>>): { status: 'created' | 'updated'; record: Saved<F> };
+  insertIgnore(key: readonly KeyField<F>[], fields: Partial<Properties<F>>): { status: 'created' | 'skipped'; record: Saved<F> };
   get(where: Where<F>, options?: GetOptions<F>): Saved<F>[];
+  count(where: Where<F>): number;
   update(where: Where<F>, changes: Partial<Properties<F>>): number;
   remove(where: Where<F>): number;
 }
