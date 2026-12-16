@@ -1,6 +1,6 @@
 # 导出与导入资料 {#transfer}
 
-用 `@rain-noyau/transfer` 把显示名称「我的应用」导出到文件，再用一个空资料目录读回来。示例生成明文包。导出凭据等敏感资料时，可以[要求口令加密](./api.md#create-transfer-module)。
+用 `@rain-noyau/transfer` 把显示名称「我的应用」导出到文件，再用一个空资料目录读回来。示例生成明文包。导出敏感字段时，可以[要求口令加密](./api.md#create-transfer-module)。迁移本机托管的凭据，请参阅[在另一台设备恢复授权](../credentials/index.md#transfer)。
 
 ## 安装
 

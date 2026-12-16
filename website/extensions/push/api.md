@@ -7,11 +7,45 @@
 ```ts
 function createPushModule(
   channels: readonly PushChannel[],
-  options?: { reliable?: boolean },
+  options?: { reliable?: boolean; managed?: boolean },
 ): ProductModule
 ```
 
 `channels` 包含产品选择的推送实现包。每个实现提供唯一的稳定标识，以及可用性检查和发送方法。返回的模块标识为 `push`。默认只接入即时发送。传入 `{ reliable: true }` 后，业务模块可在保存时登记待发消息，当前持有资料目录的运行端就绪后会处理已保存的待发消息。
+
+设置 `managed: true` 可[从产品页面管理渠道](./index.md#managed)。桌面和 Server 需使用相同的管理选项。省略时保留原即时发送权限和按请求指定目标的方式。
+
+## 渠道配置与测试 {#managed}
+
+产品页面从 `@rain-noyau/push/client` 导入这些方法。类型从 `@rain-noyau/push` 导入。需要在产品入口设置 `managed: true`。后台通过 `call('push', 操作名, 输入)` 取得相同的返回值，操作名见下表。
+
+```ts
+type ChannelSettings = { channel: string; target: PushMessage['target']; enabled: boolean }
+type ChannelStatus = {
+  channel: string
+  target?: PushMessage['target']
+  enabled: boolean
+  availability: ChannelAvailability
+}
+
+function listPushChannels(): Promise<ChannelStatus[]>
+function configurePushChannel(input: Omit<ChannelSettings, 'enabled'>): Promise<ChannelSettings>
+function setPushChannelEnabled(input: { channel: string; enabled: boolean }): Promise<ChannelSettings>
+function testPushConnection(input: { channel: string }): Promise<ChannelAvailability>
+function sendTestPush(input: { channel: string; message: string }): Promise<PushRecord>
+```
+
+| 操作名 | 参数和结果 |
+| --- | --- |
+| `channels` | 无参数。列出已注册或保存过的渠道。首次配置前没有 `target`。`availability` 按当前运行端重新判断，停用、缺少配置或未注册时包含原因。 |
+| `configure` | 传入已注册的 `channel` 和 `target`，保存并返回配置。首次配置默认停用，修改目标沿用原启用状态。不要在目标中放入凭据。 |
+| `setEnabled` | 传入已配置的渠道和布尔值 `enabled`，返回更新后的配置。 |
+| `testConnection` | 指定渠道，返回连接是否可用以及失败原因。不会发送消息或新增发送历史。 |
+| `testSend` | 指定渠道和消息正文，向已保存目标发起一次即时发送。返回与 `sendPush()` 相同的发送记录。不能在请求中更换目标。 |
+
+开启管理后，以上操作和原来的 `send` 均为[逐项授权的管理操作](../../api/product-entry.md)，默认只允许后台调用。`send` 仍要求提供 `target`，与已保存的目标不一致时拒绝请求。目标对象的字段顺序不影响比较。未配置目标时不能发送，已停用或当前端配置不可用时记录为 `unavailable`。已开始投递的消息需要继续核对回执。
+
+同时设置 `reliable: true` 时，停用或改目标会跳过原目标尚未发出的提醒。登记时渠道尚未配置、已停用或目标不一致，也会保留 `skipped` 记录和去重依据。重新启用不会重播这些提醒。历史记录仍按原目标查询。
 
 ## registerPush() {#register-push}
 
@@ -24,7 +58,7 @@ function registerPush(use: UseModel, input: ReliablePushRequest): PushRecord
 
 - `use` 是当前 [Operation](../../api/product-entry.md#operation) 或事务回调接收的函数，只在该次事务内有效。
 - `input` 包含已注册的 `channel`、目标 `target`、正文 `message` 和 `dedupKey`。推送去重键是有效 Unicode 文本，至少包含一个非空白字符，不能含 U+0000。可用稳定的业务事件编号生成它。
-- 同步返回一条 `PushRecord`。首次登记时状态为 `pending`。保存失败会同时撤销业务变更和登记。保存成功后，运行端才会检查渠道并发送。业务保存成功和渠道返回 `accepted` 要分别核对。
+- 同步返回一条 `PushRecord`。首次登记可投递的提醒时状态为 `pending`，受管理渠道可能返回 [`skipped`](#managed)。保存失败会同时撤销业务变更和登记。保存成功后，运行端才会检查渠道并发送。业务保存成功和渠道返回 `accepted` 要分别核对。
 
 同一资料目录内按渠道、目标、推送去重键识别重复登记。目标对象的字段顺序不影响判断，数组元素的顺序会影响判断。同文重试返回原记录及当前结果。正文不同会抛出 `InvalidDraft`，即使业务代码捕获了冲突，本次保存仍会撤销。给另一个目标发送时可以沿用同一个键。要明确再发一次，使用新键。
 
@@ -60,6 +94,8 @@ type ChannelResult =
 interface PushChannel {
   readonly id: string
   readonly deduplicates?: boolean
+  validateTarget?(target: PushMessage['target']): string | undefined
+  testConnection?(signal: AbortSignal): ChannelAvailability | Promise<ChannelAvailability>
   availability(signal: AbortSignal): ChannelAvailability | Promise<ChannelAvailability>
   send(input: PushMessage, signal: AbortSignal, reminderId?: string): ChannelResult | Promise<ChannelResult>
 }
@@ -67,6 +103,8 @@ interface PushChannel {
 
 - `id` 使用有效 Unicode 文本，至少含一个非空白字符，且不能含空字符（U+0000）。
 - `deduplicates` 默认为 `false`。仅当渠道能保证同一 `reminderId` 的重复请求不会产生多条消息时才声明为 `true`。这项保证必须覆盖两端交接和进程重启。
+- `validateTarget()` 在保存目标前同步检查其格式。返回 `undefined` 表示通过，返回错误说明时拒绝保存。实现应只接受产品允许的目标，服务地址和鉴权信息由宿主提供。
+- `testConnection()` 在启用状态和本端可用性检查通过后，单独检查连接并返回结果。没有提供此方法时，测试会提示渠道不支持连接检查。检查和发送返回的原因及回执会展示给用户，请勿包含凭据。
 - `availability()` 在当前运行端检查所需配置和能力。返回 `available: false` 时提供原因。即时发送记录为 `unavailable`，可靠推送保留原目标的 `pending` 记录。检查抛错也按本端不可用处理。
 - `send()` 接收产品指定的目标和消息。目标可以是名称，也可以是渠道认识的 JSON 对象，例如 `{ group: "编辑组" }`。网络渠道可以把 `signal` 与自己的超时信号传给请求，以响应宿主退出。可靠推送的第三个参数 `reminderId` 是该条推送记录的 `id`，所有尝试都使用同一个编号。即时发送时它为 `undefined`。
 
@@ -106,12 +144,12 @@ type PushRecord = {
 }
 
 function sendPush(input: PushRequest): Promise<PushRecord>
-function listPushRecords(): Promise<PushRecord[]>
+function listPushRecords(filter?: { channel?: string; target?: PushMessage['target'] }): Promise<PushRecord[]>
 ```
 
 `sendPush()` 每次调用发起一次新的发送。框架先将渠道和目标随资料目录保存，再调用可用渠道，并在记录最终结果后返回。服务拒绝或请求断线时，Promise 也会兑现，产品可查看 `result.status`。选用未注册的渠道时，请求被拒绝。
 
-`listPushRecords()` 无参数，返回当前资料目录中的发送记录。可靠推送记录包含 `dedupKey` 和 `attempts`。`pending` 表示等待首次发送或重试，`attempts` 从 `0` 开始累计，渠道暂不可用时可查看 `reason`。可用 `id` 核对同一次发送。渠道还在等待回执时也能查到该条记录，此时状态为 `unconfirmed`。回执丢失或换端后，先重读记录。查询不会触发重发。
+`listPushRecords()` 默认返回当前资料目录中的全部可见记录。可以按 `channel`、`target` 或两者一起筛选，即时发送、测试消息和可靠推送都使用相同的筛选规则。可靠推送记录包含 `dedupKey` 和 `attempts`。`pending` 表示等待首次发送或重试，`attempts` 从 `0` 开始累计，渠道暂不可用时可查看 `reason`。可用 `id` 核对同一次发送。渠道还在等待回执时也能查到该条记录，此时状态为 `unconfirmed`。回执丢失或换端后，先重读记录。查询不会触发重发。
 
 后台任务可以通过 `await call('push', 'send', input)` 与 `await call('push', 'list')` 取得相同的记录。产品若声明任务可安全重试，需要确保按原任务标识重跑时也能避免重复产生业务副作用。[后台任务的重试约定](../tasks/api.md)
 

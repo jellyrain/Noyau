@@ -1,9 +1,9 @@
 import { join } from 'node:path';
 import { readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { InvalidDraft, NonEmptyDirectory, type Collection, type Model, type ModelFields, type ModelSnapshot, type UseModel } from '@rain-noyau/extension-contract';
+import { InvalidDraft, NonEmptyDirectory, type Collection, type CredentialRestore, type Model, type ModelFields, type ModelSnapshot, type UseModel } from '@rain-noyau/extension-contract';
 import { createCollection, type StoredModel } from './collection';
-import type { RegisteredModule } from './modules';
+import type { RegisteredModule, RegisteredOperation } from './modules';
 import type { ModuleObservation } from './observation';
 import { directoryLockFiles, type DirectoryLock } from './directory-lock';
 
@@ -45,6 +45,7 @@ function openStorage(directory: string, modules: readonly RegisteredModule[]) {
 }
 
 export function openDatabase(directory: string, modules: readonly RegisteredModule[], lock: DirectoryLock) {
+  const credentials = modules.find(module => module.exportCredentials);
   const push = modules.find(module => module.registerPush);
   function reopen() {
     lock.recover();
@@ -52,7 +53,7 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
   }
   let live: ReturnType<typeof openStorage> | undefined = reopen();
   async function transaction<Result>(module: RegisteredModule, run: (use: UseModel, snapshot: ModelSnapshot) => Result | Promise<Result>,
-    mode: 'read' | 'write' = 'write') {
+    mode: 'read' | 'write' = 'write', operation?: RegisteredOperation) {
     const original = live ??= reopen();
     let current = original;
     let active = true;
@@ -139,6 +140,24 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
         return inserter();
       },
     };
+    let vault: CredentialRestore | undefined;
+    const authorized = (name: string) => module.id === 'transfer' && module.management.has(name) &&
+      operation === module.operations.get(name);
+    if (authorized('exportCredentials') && credentials?.exportCredentials) {
+      const backup = credentials.exportCredentials;
+      snapshot.exportCredentials = refs => {
+        checkActive();
+        return backup(refs, scopedUse(credentials));
+      };
+    }
+    if (authorized('import') && credentials?.prepareCredentials) {
+      const prepare = credentials.prepareCredentials;
+      snapshot.restoreCredentials = async entries => {
+        checkWritable();
+        if (original === current || vault) throw new InvalidDraft('请在整份恢复时导入凭据');
+        vault = await prepare(entries, scopedUse(credentials));
+      };
+    }
     function inserter(): ReturnType<ModelSnapshot['restoreIntoEmpty']> {
       const storage = current;
       return ({ model, ref, fields }) => {
@@ -174,7 +193,7 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
         current = original;
         original.db.close();
         live = undefined;
-        lock.markReady();
+        lock.markReady(vault);
         live = reopen();
         modules.forEach(markChanged);
       } else original.db.exec('COMMIT');

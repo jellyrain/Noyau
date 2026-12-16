@@ -133,7 +133,7 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
     finish: (value: Json | void) => T, mode: 'read' | 'write' = 'write') {
     if ('transaction' in operation) {
       const run = operation.transaction;
-      return database.transaction(module, async (use, snapshot) => finish(await run(input, use, snapshot)), mode);
+      return database.transaction(module, async (use, snapshot) => finish(await run(input, use, snapshot)), mode, operation);
     }
     let active = true;
     let committed = false;

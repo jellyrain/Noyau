@@ -9,9 +9,21 @@ export interface LocalVault {
   key(): Uint8Array | Promise<Uint8Array>;
 }
 
-function openVault(db: DatabaseSync, key: Buffer) {
+function openVault(db: DatabaseSync, key: Buffer, file: string) {
   db.exec('CREATE TABLE IF NOT EXISTS credentials (ref TEXT PRIMARY KEY, nonce BLOB, ciphertext BLOB, tag BLOB)');
+  function seal(ref: string, value: string) {
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', key, nonce);
+    cipher.setAAD(Buffer.from(ref));
+    const ciphertext = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
+    return { ref, nonce, ciphertext, tag: cipher.getAuthTag() };
+  }
   return {
+    file, seal,
+    verifyKey() {
+      const existing = db.prepare('SELECT ref FROM credentials LIMIT 1').get();
+      if (existing) this.get(existing.ref as string);
+    },
     get(ref: string) {
       const row = db.prepare('SELECT nonce, ciphertext, tag FROM credentials WHERE ref = ?').get(ref);
       if (!row) return;
@@ -25,12 +37,9 @@ function openVault(db: DatabaseSync, key: Buffer) {
       db.prepare('DELETE FROM credentials WHERE ref = ?').run(ref);
     },
     set(ref: string, value: string) {
-      const nonce = randomBytes(12);
-      const cipher = createCipheriv('aes-256-gcm', key, nonce);
-      cipher.setAAD(Buffer.from(ref));
-      const ciphertext = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
+      const { nonce, ciphertext, tag } = seal(ref, value);
       db.prepare('INSERT OR REPLACE INTO credentials (ref, nonce, ciphertext, tag) VALUES (?, ?, ?, ?)')
-        .run(ref, nonce, ciphertext, cipher.getAuthTag());
+        .run(ref, nonce, ciphertext, tag);
     },
   };
 }
@@ -43,9 +52,10 @@ export async function withVault<T>(local: LocalVault | undefined, run: (vault: R
     if (!(supplied instanceof Uint8Array) || supplied.byteLength !== 32) throw new Error();
     key = Buffer.from(supplied);
     mkdirSync(local.directory, { recursive: true, mode: 0o700 });
-    const db = new DatabaseSync(join(local.directory, 'credentials.sqlite'));
+    const file = join(local.directory, 'credentials.sqlite');
+    const db = new DatabaseSync(file);
     try {
-      return run(openVault(db, key));
+      return run(openVault(db, key, file));
     } finally {
       db.close();
     }
