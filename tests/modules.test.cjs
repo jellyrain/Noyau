@@ -7,7 +7,7 @@ const { join } = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const test = require('node:test');
 const { createCacheCleanup, DataDirectoryInUseError, openProduct } = require('../src/packages/core');
-const { defineModel, InvalidDraft } = require('../src/packages/extension-contract');
+const { defineModel, InvalidDraft, json, nullable } = require('../src/packages/extension-contract');
 const { limitDatabasePages } = require('./fixtures/limited-storage.cjs');
 const { catalog, Season } = require('./fixtures/seasons.cjs');
 
@@ -100,6 +100,114 @@ async function data(session, module, op, input) {
   assert.equal(response.status, 200);
   return (await response.json()).data;
 }
+
+test('可空字段区分省略、空值和零值，筛选、整批更新和业务唯一键仍遵守字段约束', async t => {
+  const { open } = fixture(t);
+  const fields = { title: '', episode: nullable(1), finished: nullable(false), note: nullable('') };
+  const show = model => ({ modules: [moduleFor('shows', model)] });
+  assert.throws(() => open(show(defineModel('series', fields, { unique: [['title', 'episode']] }))), /不可空的标量字段/);
+  const session = open(show(defineModel('series', fields)));
+  const call = (op, input) => data(session, 'shows', op, input);
+  const first = await call('create', { title: '默认' });
+  const unknown = await call('create', { title: '未知', episode: null, finished: null, note: null });
+  const zero = await call('create', { title: '零集', episode: 0 });
+  assert.deepEqual([first.episode, unknown.episode, zero.episode], [1, null, 0]);
+  assert.deepEqual([unknown.finished, unknown.note], [null, null]);
+  assert.deepEqual(await call('get', { episode: null }), [unknown]);
+  assert.deepEqual(await call('get', { episode: { gte: 0, lt: 1 }, finished: false }), [zero]);
+  assert.equal((await invoke(session, 'shows', 'update', { where: {}, changes: { episode: null, title: null } })).status, 400);
+  assert.deepEqual(new Set(await call('get', {})), new Set([first, unknown, zero]));
+  assert.equal(await call('update', { where: { episode: null }, changes: { episode: 4 } }), 1);
+  assert.deepEqual(await call('get', { episode: 4 }), [{ ...unknown, episode: 4 }]);
+});
+
+test('可空字符串数组的未知值不匹配空列表，清空后不再匹配原成员', async t => {
+  const Series = defineModel('series', { tags: nullable([]) });
+  const session = fixture(t).open({ modules: [moduleFor('shows', Series)] });
+  const call = (op, input) => data(session, 'shows', op, input);
+  const empty = await call('create', {});
+  const unknown = await call('create', { tags: null });
+  assert.equal(unknown.tags, null);
+  assert.deepEqual(await call('get', { tags: [] }), [empty]);
+  await call('update', { where: { tags: null }, changes: { tags: ['追剧', '追剧'] } });
+  const where = { tags: { contains: '追剧' } };
+  assert.deepEqual(await call('get', where), [{ ...unknown, tags: ['追剧', '追剧'] }]);
+  await call('update', { where, changes: { tags: null } });
+  assert.deepEqual(await call('get', where), []);
+  assert.deepEqual(await call('get', { tags: null }), [unknown]);
+});
+
+test('嵌套 JSON 字段以整值替换，只有显式声明可空时才接受顶层空值', async t => {
+  const { open } = fixture(t);
+  const fields = { title: '', info: json({ seasons: [] }), extra: nullable(json([])) };
+  const show = model => ({ modules: [moduleFor('shows', model)] });
+  assert.throws(() => open(show(defineModel('series', fields, { unique: [['info']] }))), /不可空的标量字段/);
+  const session = open(show(defineModel('series', fields)));
+  const call = (op, input) => data(session, 'shows', op, input);
+  const saved = await call('create', { extra: null });
+  assert.deepEqual(saved.info, { seasons: [] });
+  assert.equal(saved.extra, null);
+  const info = { seasons: [{ number: 1, notes: [null, false, '首季'] }], previous: true };
+  await call('update', { where: { extra: null }, changes: { info } });
+  assert.deepEqual(await call('get', {}), [{ ...saved, info }]);
+  const replacement = { seasons: [{ number: 2 }] };
+  await call('update', { where: {}, changes: { info: replacement, extra: [1, true, ''] } });
+  const rejected = await invoke(session, 'shows', 'update', { where: {}, changes: { title: '无效', info: null } });
+  assert.equal(rejected.status, 400);
+  assert.equal((await invoke(session, 'shows', 'get', { info: { contains: '首季' } })).status, 400);
+  assert.deepEqual(await call('get', {}), [{ ...saved, info: replacement, extra: [1, true, ''] }]);
+});
+
+test('JSON 默认值和操作内生成的资料必须能无损保存，拒绝非法值后回滚同次操作', async t => {
+  const { open } = fixture(t);
+  const cycle = {};
+  cycle.self = cycle;
+  const invalid = [
+    undefined, { value: undefined }, [NaN], { n: Infinity }, [1n], [Symbol()], { f() {} },
+    new Date(), new Map(), Array(2), cycle, { [Symbol()]: 1 },
+  ];
+  const bad = defineModel('series', { info: json({ list: [Infinity] }) });
+  assert.throws(() => open({ modules: [moduleFor('shows', bad)] }), /JSON.*info/);
+  const Series = defineModel('series', { info: json({}) });
+  const shows = moduleFor('shows', Series);
+  shows.operations.attempt = (index, use) => {
+    use(Series).create({});
+    use(Series).update({}, { info: invalid[index] });
+  };
+  const session = open({ modules: [shows] });
+  for (const index of invalid.keys()) {
+    const response = await invoke(session, 'shows', 'attempt', index);
+    assert.equal(response.status, 400, '非法值序号 ' + index);
+    assert.match(await response.text(), /JSON.*info/);
+  }
+  assert.deepEqual(await data(session, 'shows', 'get', {}), []);
+});
+
+test('Server 保存多季资料，桌面 App 显示未知集数和零集并整值更新，交回后读到同一份资料', async t => {
+  const { electron, runHostFixture } = require('./fixtures/run-host.cjs');
+  const { openTaskHost } = require('./fixtures/task-host.cjs');
+  const product = require('../src/examples/series/product.cjs');
+  const { directory } = fixture(t);
+  const server = await openTaskHost(product, directory);
+  let original;
+  try {
+    original = await server.call('series', 'seed');
+    assert.deepEqual(original.map(row => row.episodes), [1, null, 0]);
+    assert.deepEqual(original[0].details, { titles: [{ number: 1, name: '启程' }] });
+  } finally { await server.close(); }
+  const { before, labels, after } = await runHostFixture(electron, 'series-handoff.cjs', [directory]);
+  assert.deepEqual(before, original);
+  assert.deepEqual(labels, ['1 集', '未知', '0 集']);
+  const expected = original.slice();
+  expected[1] = { ...original[1], episodes: 1, details: { titles: [{ number: 1, name: '归途' }] } };
+  assert.deepEqual(after, expected);
+  const next = await openTaskHost(product, directory);
+  try {
+    const restored = await next.read('series');
+    assert.deepEqual(restored, expected);
+    t.diagnostic(JSON.stringify({ before, labels, after, restored }));
+  } finally { await next.close(); }
+});
 
 test('按键保存进度时新建或更新同一条记录，保留原引用和未提交的字段', async t => {
   const session = fixture(t).open({ modules: [catalog] });

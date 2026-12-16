@@ -29,6 +29,12 @@ function reference(input: unknown) {
   return input.ref;
 }
 
+function credentialValue(input: unknown) {
+  if (!input || typeof input !== 'object' || !('value' in input) || typeof input.value !== 'string' ||
+      !input.value.trim() || /\p{Surrogate}/u.test(input.value)) throw new InvalidDraft('请提供有效的凭据');
+  return input.value;
+}
+
 export function createCredentialsModule({ local, external, exportable }: CredentialsOptions): CredentialsModule {
   const permitted = new Set(exportable);
 
@@ -66,12 +72,41 @@ export function createCredentialsModule({ local, external, exportable }: Credent
     management: ['set', 'remove', 'status', 'list'],
     resolve,
     status,
+    async exportCredentials(refs, use) {
+      const registered = use(References);
+      for (const ref of refs) {
+        reference({ ref });
+        if (!permitted.has(ref) || !registered.count({ ref })) throw new InvalidDraft('所选凭据不可迁移');
+      }
+      const values = await withVault(local, vault => refs.map(ref => vault.get(ref)));
+      return refs.map((ref, index) => {
+        const value = values[index];
+        if (value === undefined) throw new InvalidDraft('所选凭据不可迁移');
+        return { ref, value };
+      });
+    },
+    async prepareCredentials(input, use) {
+      if (!Array.isArray(input) || !input.length) throw new InvalidDraft('导出包中的凭据无效');
+      const entries = new Map<string, string>();
+      for (const item of input) {
+        const ref = reference(item);
+        if (entries.has(ref)) throw new InvalidDraft('导出包包含重复的凭据引用');
+        entries.set(ref, credentialValue(item));
+        use(References).insertIgnore(['ref'], { ref });
+      }
+      return withVault(local, vault => {
+        vault.verifyKey();
+        const sealed = Array.from(entries, ([ref, value]) => {
+          vault.get(ref);
+          return vault.seal(ref, value);
+        });
+        return { file: vault.file, entries: sealed };
+      });
+    },
     operations: {
       async set(input, use) {
         const ref = reference(input);
-        if (!input || typeof input !== 'object' || !('value' in input) || typeof input.value !== 'string' ||
-            !input.value.trim() || /\p{Surrogate}/u.test(input.value)) throw new InvalidDraft('请提供有效的凭据');
-        const { value } = input;
+        const value = credentialValue(input);
         use(References).insertIgnore(['ref'], { ref });
         await withVault(local, vault => vault.set(ref, value));
         return { ref, available: true, source: 'local', exportable: permitted.has(ref) };

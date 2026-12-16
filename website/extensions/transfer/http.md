@@ -1,6 +1,6 @@
 # Transfer HTTP 端点
 
-先在产品入口注册 Transfer。桌面 App 和独立 Server 都可通过以下 URL 操作宿主上配置的文件。两个端点都接受 JSON 正文，请设置 `Content-Type: application/json`。[安装与接入](./index.md) · [方法与模块操作](./api.md)
+先在产品入口注册 Transfer。桌面 App 和独立 Server 都可通过以下 URL 操作宿主上配置的文件。各端点都接受 JSON 正文，请设置 `Content-Type: application/json`。[安装与接入](./index.md) · [方法与模块操作](./api.md)
 
 ## POST /api/modules/transfer/export {#export}
 
@@ -12,9 +12,21 @@
 
 成功响应为 `{ data: number, version: string }`，其中 `data` 是写入的对象数。产品可通过 `requireEncryption` 为自己的标记指定加密要求。
 
+## POST /api/modules/transfer/exportCredentials {#export-credentials}
+
+启用 `credentials: true` 后，调用 [凭据状态列表](../credentials/http.md) 供用户选择，再将所选引用和口令传给本端点。示例口令仅供测试。
+
+```json
+{ "tags": ["设置"], "credentials": ["bot"], "passphrase": "仅供本机演示" }
+```
+
+成功响应为 `{ data: number, version: string }`，`data` 只统计资料记录数。口令缺失或只有空白、凭据不可迁移、引用列表为空或重复时返回 400。普通 `export` 传入 `credentials` 也返回 400。
+
 ## POST /api/modules/transfer/import {#import}
 
 从注册模块时指定的文件读回资料。明文包可传 `{}`，加密包传 `{ passphrase: string }`。成功响应为 `{ data: number, version: string }`，其中 `data` 是读回的对象数。
+
+启用凭据迁移后，`import` 和 `exportCredentials` 分别检查管理权限，未授权返回 403。未启用迁移的产品无法导入带凭据的包。提供口令也不能导入含凭据的明文包。
 
 目标已有资料时，新格式包默认返回 409。向用户说明旧资料、附件和任务会被整体替换，取得确认后再传 `replace: true`。旧格式包只支持导入空资料目录。口令错误、文件不匹配或校验失败返回 400。
 

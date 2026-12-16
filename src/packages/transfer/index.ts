@@ -1,13 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { open, rename, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { InvalidDraft, NonEmptyDirectory, type Json, type ModelSnapshot, type ProductModule, type SnapshotRecord } from '@rain-noyau/extension-contract';
+import { InvalidDraft, NonEmptyDirectory, type CredentialEntry, type Json, type ModelSnapshot, type ProductModule, type SnapshotRecord } from '@rain-noyau/extension-contract';
 import { packageLines, writePackage } from './envelope';
 
 type FieldTags = readonly string[] | ((record: SnapshotRecord) => readonly string[]);
 
 export interface TransferOptions {
   product: string;
+  credentials?: boolean;
   file: string;
   defaultTags: readonly string[];
   dataVersion?: number;
@@ -19,13 +20,16 @@ function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-async function publish(file: string, options: TransferOptions, records: Iterable<SnapshotRecord>, passphrase?: string) {
+async function publish(file: string, options: TransferOptions, records: Iterable<SnapshotRecord>,
+  passphrase?: string, credentials?: CredentialEntry[]) {
   const temporary = file + '.' + randomUUID() + '.tmp';
   const handle = await open(temporary, 'wx', 0o600);
   let count = 0;
   function* lines() {
     const hash = createHash('sha256');
-    const header = JSON.stringify({ format: 2, product: options.product, dataVersion: options.dataVersion ?? 1 }) + '\n';
+    const header = JSON.stringify({
+      format: credentials ? 3 : 2, product: options.product, dataVersion: options.dataVersion ?? 1, credentials,
+    }) + '\n';
     hash.update(header);
     yield header;
     for (const record of records) {
@@ -78,25 +82,33 @@ async function importFile(file: string, options: TransferOptions, snapshot: Mode
     throw error;
   });
   try {
-    const iterator = packageLines(handle, passphrase);
+    let encrypted = false;
+    const iterator = packageLines(handle, passphrase, () => { encrypted = true; });
     try {
       const first = await iterator.next();
       if (first.done) throw new InvalidDraft('空的导出包');
       const header = parseLine(first.value);
-      if ((header.format !== 1 && header.format !== 2) || header.product !== options.product) {
+      const withCredentials = header.format === 3;
+      if (withCredentials && (!options.credentials || !snapshot.restoreCredentials || !encrypted || !passphrase?.trim())) {
+        throw new InvalidDraft('请通过启用凭据迁移的产品恢复加密包');
+      }
+      if ((!withCredentials && (Object.hasOwn(header, 'credentials') || (header.format !== 1 && header.format !== 2))) ||
+          header.product !== options.product) {
         throw new InvalidDraft('导出包格式或产品不匹配');
       }
       const legacy = header.format === 1;
       if ((legacy && Object.hasOwn(header, 'dataVersion')) ||
           (legacy ? 1 : header.dataVersion) !== (options.dataVersion ?? 1)) throw new InvalidDraft('不支持的资料版本');
       const hash = createHash('sha256').update(first.value + '\n');
-      const insert = beginImport(snapshot, legacy, replace);
+      if (withCredentials && !replace) snapshot.restoreIntoEmpty();
+      const insert = beginImport(snapshot, legacy, replace || withCredentials);
       let count = 0;
       for await (const line of iterator) {
         const row = parseLine(line);
         if (Object.hasOwn(row, 'count')) {
           if (row.count !== count || !(await iterator.next()).done) throw new InvalidDraft('导出包记录数不符');
           if (legacy ? Object.hasOwn(row, 'sha256') : row.sha256 !== hash.digest('hex')) throw new InvalidDraft('导出包完整性校验失败');
+          if (withCredentials) await snapshot.restoreCredentials!(header.credentials);
           return count;
         }
         hash.update(line + '\n');
@@ -144,19 +156,39 @@ export function createTransferModule(options: TransferOptions): ProductModule {
   const version = options.dataVersion ?? 1;
   if (!Number.isSafeInteger(version) || version < 1) throw new RangeError('资料版本须为正整数');
   const file = resolve(options.file);
+
+  async function exportFile(input: unknown, snapshot: ModelSnapshot | undefined, includeCredentials: boolean) {
+    if (!snapshot) throw new Error('请在产品会话中导出');
+    const tags = object(input) ? (input.tags ?? options.defaultTags) : input === null ? options.defaultTags : input;
+    if (!Array.isArray(tags) || !tags.every(tag => typeof tag === 'string')) throw new InvalidDraft('请选择导出标记');
+    const passphrase = readPassphrase(input);
+    if (options.requireEncryption?.(tags) && !passphrase) throw new InvalidDraft('所选导出标记需要口令');
+    let credentials: CredentialEntry[] | undefined;
+    if (includeCredentials) {
+      if (!passphrase?.trim()) throw new InvalidDraft('带凭据导出需要口令');
+      const refs = object(input) && input.credentials;
+      if (!snapshot.exportCredentials || !Array.isArray(refs) || !refs.length ||
+          !refs.every(ref => typeof ref === 'string') || new Set(refs).size !== refs.length) {
+        throw new InvalidDraft('请选择可迁移的凭据');
+      }
+      credentials = await snapshot.exportCredentials(refs);
+    } else if (object(input) && Object.hasOwn(input, 'credentials')) {
+      throw new InvalidDraft('请使用带凭据导出操作');
+    }
+    const records = selectRecords(snapshot, options.fields, new Set(tags));
+    return publish(file, options, records, passphrase, credentials);
+  }
+
   return {
     id: 'transfer',
+    requires: options.credentials ? ['credentials'] : [],
+    management: options.credentials ? ['exportCredentials', 'import'] : [],
     snapshotModels: Object.keys(options.fields),
     operations: {
-      async export(input, _use, snapshot) {
-        if (!snapshot) throw new Error('请在产品会话中导出');
-        const tags = object(input) ? (input.tags ?? options.defaultTags) : input === null ? options.defaultTags : input;
-        if (!Array.isArray(tags) || !tags.every(tag => typeof tag === 'string')) throw new InvalidDraft('请选择导出标记');
-        const passphrase = readPassphrase(input);
-        if (options.requireEncryption?.(tags) && !passphrase) throw new InvalidDraft('所选导出标记需要口令');
-        const records = selectRecords(snapshot, options.fields, new Set(tags));
-        return publish(file, options, records, passphrase);
-      },
+      ...(options.credentials && {
+        exportCredentials(input, _use, snapshot) { return exportFile(input, snapshot, true); },
+      }),
+      export(input, _use, snapshot) { return exportFile(input, snapshot, false); },
       async import(input, _use, snapshot) {
         if (!snapshot) throw new Error('请在产品会话中导入');
         return importFile(file, options, snapshot, object(input) && input.replace === true, readPassphrase(input));

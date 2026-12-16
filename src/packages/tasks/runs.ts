@@ -4,6 +4,7 @@ export enum RunStatus {
   Pending = 'pending',
   Running = 'running',
   Completed = 'completed',
+  Skipped = 'skipped',
   Unconfirmed = 'unconfirmed',
 }
 

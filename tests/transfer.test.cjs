@@ -39,6 +39,33 @@ function fixture(t, addressTags = ['设置'], options = {}) {
   return { root, file, open, closeLast: () => sessions.pop().close() };
 }
 
+test('多季资料导入保留嵌套 JSON、空值和原字符串数组，未导出的集数使用默认值', async t => {
+  const { file, open } = fixture(t);
+  const product = require('../src/examples/series/product.cjs');
+  const transfer = createTransferModule({
+    file, product: 'series', defaultTags: ['剧集'], fields: {
+      'series:season': {
+        season: ['剧集'], details: ['剧集'], tags: ['剧集'],
+        episodes: row => row.fields.season === 3 ? ['进度'] : ['剧集'],
+      },
+    },
+  });
+  const modules = [...product.modules, transfer];
+  const source = open('source', modules, product.page);
+  const original = await source('series', 'seed');
+  assert.deepEqual(original.map(row => row.tags), [['已看', '收藏', '已看'], [], []]);
+  assert.equal(await source('transfer', 'export'), 3);
+  const target = open('target', modules, product.page);
+  assert.equal(await target('transfer', 'import'), 3);
+  assert.deepEqual(await target('series', 'list'), [original[0], original[1], { ...original[2], episodes: 1 }]);
+  assert.deepEqual(await target('series', 'list', { tags: { contains: '收藏' } }), [original[0]]);
+  assert.deepEqual(await target('series', 'list', { tags: ['已看', '已看', '收藏'] }), []);
+  assert.equal(await source('transfer', 'export', ['剧集', '进度']), 3);
+  assert.equal(await target('transfer', 'import', { replace: true }), 3);
+  assert.deepEqual(await target('series', 'list'), original);
+  assert.deepEqual(await target('series', 'list', { tags: [] }), original.slice(1));
+});
+
 test('接管保留待办进度，备份恢复在发布前将导入的待办转为历史', async t => {
   const { file, open, closeLast } = fixture(t);
   const Work = defineModel('work', { status: 'pending' });

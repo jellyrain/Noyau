@@ -1,6 +1,6 @@
 import { defineModel, InvalidDraft, type ModuleRuntime, type ProductModule, type Saved, type UseModel } from '@rain-noyau/extension-contract';
 import { acceptRun } from './runs';
-import { nextOccurrence, readSchedule, scheduleFields } from './calendar';
+import { occurrence, readSchedule, scheduleFields } from './calendar';
 
 export interface TaskClock {
   now(): number;
@@ -16,15 +16,22 @@ export const systemClock: TaskClock = {
 };
 
 export const Plans = defineModel('plan', {
-  name: '', ...scheduleFields, enabled: true, nextAt: 0, lastRunId: '',
+  name: '', ...scheduleFields, enabled: true, catchUp: 'latest', nextAt: 0, lastRunId: '', lastScheduledAt: 0,
 });
 
 function view(record: Saved<typeof Plans.defaults>) {
   const { $ref, nextAt, lastRunId, time, timeZone, weekdays, startAt, intervalMs, ...plan } = record;
-  const result = { ...plan, id: $ref, nextAt: plan.enabled ? nextAt : null, lastRunId: lastRunId || null };
+  const result = { ...plan, id: $ref, nextAt: plan.enabled ? nextAt : null, lastRunId: lastRunId || null,
+    lastScheduledAt: lastRunId ? plan.lastScheduledAt : null };
   if (plan.kind === 'interval') return { ...result, startAt, intervalMs };
   if (plan.kind === 'weekly') return { ...result, time, timeZone, weekdays: weekdays.map(Number) };
   return { ...result, time, timeZone };
+}
+
+function catchUpPolicy(input: unknown, fallback = 'latest') {
+  if (!input || typeof input !== 'object' || !('catchUp' in input)) return fallback;
+  if (input.catchUp !== 'latest' && input.catchUp !== 'skip') throw new InvalidDraft('补跑方式须为 latest 或 skip');
+  return input.catchUp;
 }
 
 function taskName(input: unknown, definitions: ReadonlyMap<string, unknown>) {
@@ -55,15 +62,15 @@ export function planOperations(definitions: ReadonlyMap<string, unknown>, clock:
     createPlan(input, use) {
       const name = taskName(input, definitions);
       const schedule = readSchedule(input);
-      const nextAt = nextOccurrence(schedule, clock.now());
+      const nextAt = occurrence(schedule, clock.now());
       const enabled = input && typeof input === 'object' && 'enabled' in input ? input.enabled : true;
       if (typeof enabled !== 'boolean') throw new InvalidDraft('启用状态须为布尔值');
-      return view(use(Plans).create({ name, ...schedule, enabled, nextAt }));
+      return view(use(Plans).create({ name, ...schedule, enabled, nextAt, catchUp: catchUpPolicy(input) }));
     },
     updatePlan(input, use) {
       const plan = findPlan(input, use);
       const schedule = readSchedule(input);
-      const changes = { ...schedule, nextAt: nextOccurrence(schedule, clock.now()) };
+      const changes = { ...schedule, nextAt: occurrence(schedule, clock.now()), catchUp: catchUpPolicy(input, plan.catchUp) };
       use(Plans).update({ $ref: plan.$ref }, changes);
       return view({ ...plan, ...changes });
     },
@@ -75,7 +82,7 @@ export function planOperations(definitions: ReadonlyMap<string, unknown>, clock:
     enablePlan(input, use) {
       const plan = findPlan(input, use);
       if (plan.enabled) return view(plan);
-      const changes = { enabled: true, nextAt: nextOccurrence(plan, clock.now()) };
+      const changes = { enabled: true, nextAt: occurrence(plan, clock.now()) };
       use(Plans).update({ $ref: plan.$ref }, changes);
       return view({ ...plan, ...changes });
     },
@@ -86,16 +93,31 @@ export function planOperations(definitions: ReadonlyMap<string, unknown>, clock:
   };
 }
 
-function advancePlans(use: UseModel, definitions: ReadonlyMap<string, unknown>, now: number) {
+export function restorePlans(use: UseModel, now: number) {
+  const plans = use(Plans);
+  for (const plan of plans.get({})) {
+    const schedule = readSchedule({ ...plan, weekdays: plan.weekdays.map(Number) });
+    catchUpPolicy(plan);
+    plans.update({ $ref: plan.$ref }, { nextAt: occurrence(schedule, now) });
+  }
+}
+
+const timerToleranceMs = 1_000;
+
+function advancePlans(use: UseModel, definitions: ReadonlyMap<string, unknown>, now: number, scheduledAt: number) {
   const plans = use(Plans);
   let earliest = Infinity;
   for (const plan of plans.get({ enabled: true })) {
     if (!definitions.has(plan.name)) continue;
     let nextAt = plan.nextAt;
     if (nextAt <= now) {
-      const lastRunId = acceptRun(use, plan.name);
-      nextAt = nextOccurrence(plan, now);
-      plans.update({ $ref: plan.$ref }, { nextAt, lastRunId });
+      const lastScheduledAt = occurrence(plan, now, 'latest');
+      const onTime = lastScheduledAt === now ||
+        (scheduledAt <= nextAt && lastScheduledAt === nextAt && now - nextAt < timerToleranceMs);
+      nextAt = occurrence(plan, now);
+      const run = plan.catchUp === 'latest' || onTime
+        ? { lastRunId: acceptRun(use, plan.name), lastScheduledAt } : {};
+      plans.update({ $ref: plan.$ref }, { nextAt, ...run });
     }
     earliest = Math.min(earliest, nextAt);
   }
@@ -106,18 +128,19 @@ export async function watchPlans(definitions: ReadonlyMap<string, unknown>, runt
   const { signal, transaction } = runtime;
   let cancel: (() => void) | undefined;
   let pending = Promise.resolve();
+  let scheduledAt = Infinity;
   function refresh() {
     pending = pending.then(async () => {
       cancel?.();
       if (signal.aborted) return;
-      let at: number;
       try {
-        at = await transaction(use => signal.aborted ? Infinity : advancePlans(use, definitions, clock.now()));
+        scheduledAt = await transaction(use => signal.aborted ? Infinity :
+          advancePlans(use, definitions, clock.now(), scheduledAt));
       } catch (error) {
         console.error('执行计划未保存', error);
-        at = clock.now() + 5_000;
+        scheduledAt = clock.now() + 5_000;
       }
-      if (!signal.aborted && Number.isFinite(at)) cancel = clock.schedule(at, refresh);
+      if (!signal.aborted && Number.isFinite(scheduledAt)) cancel = clock.schedule(scheduledAt, refresh);
     });
     return pending;
   }

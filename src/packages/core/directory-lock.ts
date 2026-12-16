@@ -1,7 +1,9 @@
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { lstatSync, realpathSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { InvalidDraft, type CredentialRestore } from '@rain-noyau/extension-contract';
+import { inside } from './pages';
 
 export class DataDirectoryInUseError extends Error {
   constructor(cause: unknown) {
@@ -32,6 +34,32 @@ export function lockDirectory(directory: string, checkReplacement: () => void) {
     return stage;
   }
 
+  function markReady(vault?: CredentialRestore) {
+    const publish = () => lock.exec('UPDATE replacement SET ready = 1 WHERE id = 1');
+    if (!vault) return publish();
+    const file = realpathSync.native(vault.file);
+    if (inside(directory, file)) throw new InvalidDraft('请将本机凭据库放在资料目录外');
+    // 凭据变更与替换决定共用 SQLite 回滚日志事务。强退后两者一起提交或撤销。
+    try {
+      lock.prepare('ATTACH DATABASE ? AS vault').run(file);
+      try {
+        lock.exec('PRAGMA vault.synchronous = FULL');
+        if (lock.prepare('PRAGMA vault.journal_mode').get()?.journal_mode !== 'delete' ||
+            lock.prepare('PRAGMA main.journal_mode').get()?.journal_mode !== 'delete') throw new Error();
+        lock.exec('BEGIN IMMEDIATE');
+        const put = lock.prepare('INSERT OR REPLACE INTO vault.credentials (ref, nonce, ciphertext, tag) VALUES (?, ?, ?, ?)');
+        for (const { ref, nonce, ciphertext, tag } of vault.entries) put.run(ref, nonce, ciphertext, tag);
+        publish();
+        lock.exec('COMMIT');
+      } finally {
+        if (lock.isTransaction) lock.exec('ROLLBACK');
+        lock.exec('DETACH DATABASE vault');
+      }
+    } catch {
+      throw new InvalidDraft('本机凭据库不可用，请重新授权');
+    }
+  }
+
   function recover() {
     const row = lock.prepare('SELECT stage, ready FROM replacement WHERE id = 1').get();
     if (!row) return;
@@ -54,7 +82,7 @@ export function lockDirectory(directory: string, checkReplacement: () => void) {
   return {
     journal: lock,
     beginReplacement,
-    markReady: () => lock.exec('UPDATE replacement SET ready = 1 WHERE id = 1'),
+    markReady,
     recover,
     close: () => lock.close(),
   };

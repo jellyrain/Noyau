@@ -1,8 +1,18 @@
 import type { ModuleRuntime, ProductModule } from '@rain-noyau/extension-contract';
 import { acceptRun, Runs, RunStatus, type TaskRun } from './runs';
-import { Plans, planOperations, watchPlans, systemClock, type TaskClock } from './plans';
+import { Plans, planOperations, restorePlans, watchPlans, systemClock, type TaskClock } from './plans';
 
 export type { TaskClock } from './plans';
+
+export function taskHistoryFields(tags: readonly string[]) {
+  return {
+    'tasks:plan': {
+      name: tags, kind: tags, time: tags, timeZone: tags, weekdays: tags, startAt: tags, intervalMs: tags,
+      enabled: tags, catchUp: tags, lastRunId: tags, lastScheduledAt: tags,
+    },
+    'tasks:run': { name: tags, status: tags },
+  };
+}
 
 export type TaskTrigger = (submit: () => Promise<string>, signal: AbortSignal) => void;
 
@@ -118,6 +128,12 @@ export function createTasksModule(tasks: readonly TaskDefinition[], { clock = sy
   return {
     id: 'tasks',
     models: [Runs, Plans],
+    afterRestore(use) {
+      const runs = use(Runs);
+      runs.update({ status: RunStatus.Pending }, { status: RunStatus.Skipped });
+      runs.update({ status: RunStatus.Running }, { status: RunStatus.Unconfirmed });
+      restorePlans(use, clock.now());
+    },
     management: Object.keys(plans),
     operations: {
       ...plans,

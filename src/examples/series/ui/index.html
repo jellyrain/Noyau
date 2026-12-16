@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>分季剧集</title>
+  <style>
+    body { max-width: 38rem; margin: 3rem auto; padding: 0 1rem; color: #203b37; font: 16px/1.6 system-ui, sans-serif }
+    h1 { margin: 0 }
+    p { margin: .4rem 0 1.5rem; color: #476963 }
+    table { border-collapse: collapse; width: 100%; text-align: left }
+    th, td { padding: .85rem; border-bottom: 1px solid #d7e7e4 }
+    thead { background: #eff6f4 }
+    button { margin: 1.5rem .5rem 0 0; padding: .5rem .9rem; border: none; border-radius: .4rem; background: #136554; color: white; font: inherit; cursor: pointer }
+    button:disabled { opacity: .5; cursor: default }
+    output { display: block; margin-top: 1rem }
+  </style>
+</head>
+<body>
+  <h1>分季剧集</h1>
+  <p>集数尚未公布时显示「未知」，确认还没有剧集时显示「0 集」。</p>
+  <table>
+    <thead><tr><th>季</th><th>已发布</th><th>剧集标题</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <button id="seed" disabled>登记三季</button>
+  <button id="publish" disabled>发布第二季首集</button>
+  <output aria-live="polite"></output>
+  <script type="module">
+    const seed = document.querySelector('#seed')
+    const publish = document.querySelector('#publish')
+    const status = document.querySelector('output')
+    const body = document.querySelector('tbody')
+
+    async function run(operation) {
+      seed.disabled = publish.disabled = true
+      try {
+        const response = await fetch('/api/modules/series/' + operation, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: 'null',
+        })
+        if (!response.ok) throw new Error(await response.text())
+        const { data } = await response.json()
+        body.replaceChildren()
+        for (const { season, episodes, details } of data) {
+          const row = body.insertRow()
+          row.append(document.createElement('th'))
+          row.cells[0].textContent = '第 ' + season + ' 季'
+          row.insertCell().textContent = episodes === null ? '未知' : episodes + ' 集'
+          row.insertCell().textContent = details.titles.map(item => item.name).join('、') || '—'
+        }
+        publish.disabled = !data.some(row => row.season === 2 && row.episodes === null)
+        status.textContent = data.length ? '' : '点击「登记三季」保存示例资料。'
+      } catch {
+        status.textContent = '请求失败，请刷新页面核对资料。'
+      } finally {
+        seed.disabled = false
+      }
+    }
+    seed.onclick = () => run('seed')
+    publish.onclick = () => run('publish')
+    await run('list')
+  </script>
+</body>
+</html>

@@ -5,7 +5,9 @@
 ## defineModel() {#define-model}
 
 ```ts
-type ModelFields = Readonly<Record<string, string | number | boolean | readonly string[]>>
+type Scalar = string | number | boolean
+type ModelField = Scalar | readonly string[] | JsonField
+type ModelFields = Readonly<Record<string, ModelField | NullableField<ModelField>>>
 
 interface Model<F extends ModelFields = ModelFields> {
   readonly name: string
@@ -27,7 +29,7 @@ function defineModel<F extends ModelFields>(
 | 参数 | 说明 |
 | --- | --- |
 | `name` | 模块内的模型名称，以字母开头，后续可用字母、数字和下划线。同一模块内的名称不能重复，比较时忽略大小写。 |
-| `defaults` | 字段名称及默认值。支持字符串、有限数值、布尔值和字符串数组。字段名称遵循与模型名称相同的命名规则。 |
+| `defaults` | 字段名称及默认值。可传字符串、有限数值、布尔值、字符串数组或用 [json()](#json) 和 [nullable()](#nullable) 声明字段。字段名称遵循与模型名称相同的命名规则。 |
 | `options.unique` | 可选。每个内层数组声明一组业务唯一键。组合中所有字段的值都相同时发生冲突。省略或传入 `[]` 时不约束业务字段。 |
 
 返回模型声明。将它加入模块的 `models` 后，操作才能通过 `use(model)` 访问其记录。名称和字段在产品启动、注册模型时检查。
@@ -47,6 +49,45 @@ const Season = defineModel('season', { work: '', season: 0, slug: '' }, {
 ```
 
 这里的 `work` 与 `season` 共同标识一季，`slug` 单独唯一。每组至少包含一个字段，只能使用模型中已声明的不可空字符串、有限数值或布尔字段。组内不能重复使用同一字段，交换顺序也不能重复声明同一组字段。声明无效或已有记录冲突时产品启动失败。参阅[用业务唯一键防止重复登记](../guide/save-data.md#unique-keys)。
+
+## json(value) {#json}
+
+```ts
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
+type JsonField = { readonly kind: 'json'; readonly value: NonNullable<Json> }
+function json(value: NonNullable<Json>): JsonField
+```
+
+传入非空的 JSON 默认值，返回供 [defineModel()](#define-model) 使用的字段声明。字段可保存字符串、布尔值、有限数值、数组和普通对象，嵌套成员可以为 `null`。要让整个字段可空，请使用 `nullable(json(value))`。
+
+```js
+const { defineModel, json, nullable } = require('@rain-noyau/extension-contract')
+const Season = defineModel('season', {
+  details: json({ titles: [] }), episodes: nullable(1), tags: [],
+})
+```
+
+`details` 每次写入都替换整个值，不合并原对象的属性。不能按 JSON 内部路径查询、排序或局部修改。即使默认值是字符串数组，`json([])` 也只按 JSON 整值保存。需要按成员匹配时，像 `tags` 一样直接声明字符串数组。
+
+注册模型时校验默认值，集合写入时校验新值。遇到 `undefined`、非有限数值、函数、稀疏数组、循环引用或 `Date` 等非 JSON 值时，抛出 `InvalidDraft`。
+
+## nullable(value) {#nullable}
+
+```ts
+type NullableField<T extends ModelField> = { readonly kind: 'nullable'; readonly value: T }
+function nullable<T extends ModelField>(value: T): NullableField<T>
+```
+
+传入字符串、有限数值、布尔值、字符串数组或 `json()` 的返回值，返回允许显式保存 `null` 的字段声明。新建时省略字段会采用传入的默认值，更新时省略字段会保留原值。未声明可空的字段收到 `null` 时抛出 `InvalidDraft`。
+
+```js
+const seasons = use(Season)
+seasons.create({}).episodes                  // 1
+seasons.create({ episodes: null }).episodes  // null
+seasons.create({ episodes: 0 }).episodes     // 0
+```
+
+可空字段和 JSON 字段都不能用作业务唯一键。参阅[区分未知集数和零集](../guide/save-data.md#series)。
 
 ## use(model) {#use-model}
 
@@ -69,7 +110,9 @@ interface UseModel {
 `FieldValue` 和 `Properties` 是下面展开签名时使用的辅助类型，无需从包中导入。
 
 ```ts
-type FieldValue<T> = T extends readonly string[] ? string[] :
+type FieldValue<T> = T extends NullableField<infer V> ? FieldValue<V> | null :
+  T extends JsonField ? NonNullable<Json> :
+  T extends readonly string[] ? string[] :
   T extends string ? string : T extends number ? number : boolean
 
 type Properties<F extends ModelFields> = { -readonly [K in keyof F]: FieldValue<F[K]> }
@@ -135,12 +178,14 @@ const result = use(Season).insertIgnore(['slug'], {
 
 ```ts
 type RangeFilter<T> = { gt?: T; gte?: T; lt?: T; lte?: T }
-type FieldFilter<T> = T extends readonly string[] ? readonly string[] | { contains: string } :
+type FieldFilter<T> = T extends NullableField<infer V> ? FieldFilter<V> | null :
+  T extends JsonField ? never :
+  T extends readonly string[] ? readonly string[] | { contains: string } :
   T extends string ? string | RangeFilter<string> | { contains: string; ignoreCase?: boolean } :
-  T extends number ? number | RangeFilter<number> : T
+  T extends number ? number | RangeFilter<number> : boolean
 
 type Where<F extends ModelFields> = {
-  [K in keyof F]?: FieldFilter<FieldValue<F[K]>>
+  [K in keyof F]?: FieldFilter<F[K]>
 } & Partial<ObjectRef>
 
 interface GetOptions<F extends ModelFields> {
@@ -166,6 +211,7 @@ get(where: Where<F>, options?: GetOptions<F>): Saved<F>[]
 | 字段 | 条件示例 | 匹配规则 |
 | --- | --- | --- |
 | 字符串、数值、布尔值 | `{ archived: false }` | 与指定值相等。 |
+| 可空字段 | `{ episodes: null }` | 只匹配空值。范围、片段和数组成员条件均不匹配空值。可空 JSON 仅支持这一种条件。 |
 | 字符串、数值 | `{ time: { gte: 10, lt: 20 } }` | 大于等于 10 且小于 20。字符串按字典序比较，不解析日期。 |
 | 字符串 | `{ title: { contains: '长安' } }` | 包含指定的连续片段。默认区分大小写，设置 `ignoreCase: true` 时先将两边转成小写。百分号和下划线等字符按字面匹配。 |
 | 字符串数组 | `{ tags: { contains: '工作' } }` | 至少一个成员等于「工作」。仅有「工作日」时不匹配。 |
@@ -207,7 +253,7 @@ const rows = notes.get(where, { orderBy: { title: 'asc' }, offset: 10, limit: 10
 update(where: Where<F>, changes: Partial<Properties<F>>): number
 ```
 
-`where` 与 `get()` 使用相同的筛选规则。`changes` 只包含要修改的字段，未传字段保留原值。字符串数组会整体替换。返回匹配的记录数，没有匹配记录时返回 `0`。
+`where` 与 `get()` 使用相同的筛选规则。`changes` 只包含要修改的字段，未传字段保留原值。字符串数组和 JSON 值会整体替换。返回匹配的记录数，没有匹配记录时返回 `0`。
 
 可以修改业务唯一键，记录的 `$ref` 保持不变。若修改后的键与另一条记录冲突，抛出 `InvalidDraft`，本次更新命中的所有记录都保留原值。
 

@@ -42,7 +42,7 @@ async function* chunks(file: FileHandle, start: number, end: number) {
   }
 }
 
-async function* contents(file: FileHandle, passphrase?: string) {
+async function* contents(file: FileHandle, passphrase: string | undefined, authenticated: () => void) {
   const size = (await file.stat()).size;
   const header = Buffer.alloc(magic.length + saltSize + ivSize);
   const { bytesRead } = await file.read(header, 0, header.length, 0);
@@ -68,20 +68,21 @@ async function* contents(file: FileHandle, passphrase?: string) {
   try {
     // 先认证整包，再把解密内容交给记录解析器。两次读取共用文件句柄，并分别检查认证标签。
     for await (const _ of decrypt()) {}
+    authenticated();
     yield* decrypt();
   } finally {
     key.fill(0);
   }
 }
 
-export async function* packageLines(file: FileHandle, passphrase?: string) {
+export async function* packageLines(file: FileHandle, passphrase: string | undefined, authenticated: () => void) {
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   function decode(chunk?: Buffer) {
     try { return decoder.decode(chunk, { stream: chunk !== undefined }); }
     catch { throw new InvalidDraft('导出包的 UTF-8 编码损坏'); }
   }
   let pending = '';
-  for await (const chunk of contents(file, passphrase)) {
+  for await (const chunk of contents(file, passphrase, authenticated)) {
     const lines = decode(chunk).split('\n');
     if (lines.length === 1) { pending += lines[0]; continue; }
     yield pending + lines[0];

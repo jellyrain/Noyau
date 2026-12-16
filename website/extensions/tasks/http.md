@@ -28,7 +28,7 @@ console.log(await response.json())
 
 ## 管理执行计划与手动运行 {#plans}
 
-这些端点使用 `POST` 和 `Content-Type: application/json`。产品按操作名逐项授权，未获授权返回 HTTP 403。无效的时刻、时区、星期、起点、间隔、任务名称或不存在的计划标识会返回 HTTP 400。成功时返回 HTTP 200 和 `{ data, version }`，其中 `version` 是框架版本。[计划字段和返回值](./api.md#plans)
+这些端点使用 `POST` 和 `Content-Type: application/json`。产品按操作名逐项授权，未获授权返回 HTTP 403。无效的时刻、时区、星期、起点、间隔、补跑方式、任务名称或不存在的计划标识会返回 HTTP 400。成功时返回 HTTP 200 和 `{ data, version }`，其中 `version` 是框架版本。[计划字段和返回值](./api.md#plans)
 
 | 路径 | JSON 正文示例 | `data` |
 | --- | --- | --- |
@@ -39,6 +39,8 @@ console.log(await response.json())
 | `/api/modules/tasks/enablePlan` | `{"id":"…"}` | 启用后的计划 |
 | `/api/modules/tasks/deletePlan` | `{"id":"…"}` | `true` |
 | `/api/modules/tasks/run` | `{"name":"检查更新"}` | 任务标识 |
+
+创建和修改三种计划时都可以在正文中指定 `"catchUp":"latest"` 或 `"catchUp":"skip"`。前者只补最近一次，后者跳过错过的工作。创建时默认补最近一次，修改时默认沿用原设置。计划响应中的 `lastScheduledAt` 和 `lastRunId` 分别记录最近受理的计划时间和任务标识，均可能为 `null`。
 
 在[检查更新示例](./index.md#daily)的本机页面控制台执行以下代码。先新建一条暂停的计划，再用返回的计划标识启用它。两次输出的 `id` 应相同，`nextAt` 从 `null` 变成未来的毫秒时间戳。
 
@@ -52,7 +54,8 @@ async function task(operation, input) {
 }
 
 const paused = await task('createPlan', {
-  name: '检查更新', kind: 'daily', time: '09:00', timeZone: 'Asia/Shanghai', enabled: false,
+  name: '检查更新', kind: 'daily', time: '09:00', timeZone: 'Asia/Shanghai',
+  catchUp: 'skip', enabled: false,
 })
 console.log(paused)
 console.log(await task('enablePlan', { id: paused.id }))
