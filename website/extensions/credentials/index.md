@@ -127,6 +127,80 @@ module.exports = {
 2. 按 `Ctrl+C` 停止 Server，运行 `pnpm exec electron desktop.cjs`。直接发送提醒，接收端仍打印「授权版本 1」。将凭据替换为 `demo2` 再发送，接收端改为打印「授权版本 2」。
 3. 点击「撤销」再发送。页面显示 `unavailable` 和重新授权提示，接收端没有新消息。撤销仅删除本机保存的值。如需令服务端签发的凭据失效，还要到对应服务撤销授权。
 
+## 在另一台设备恢复授权 {#transfer}
+
+沿用上面的本机库和演示接收端。在项目根目录安装与宿主版本一致的 Transfer。
+
+```sh
+pnpm add --save-exact @rain-noyau/transfer
+```
+
+在 `product.cjs` 中向 `createCredentialsModule` 的选项添加 `exportable: ['bot']`。保留 `local` 和渠道声明，将末尾的 `module.exports` 替换为以下内容。
+
+```js [product.cjs]
+const { createTransferModule } = require('@rain-noyau/transfer')
+
+const transfer = createTransferModule({
+  product: 'notify',
+  file: join(__dirname, 'notify.export'),
+  defaultTags: ['设置'],
+  fields: { 'credentials:credential': { ref: ['设置'] } },
+  credentials: true,
+})
+
+module.exports = {
+  page: join(__dirname, 'ui'),
+  modules: [credentials, createPushModule([channel]), transfer],
+  managementAccess: {
+    credentials: { set: 'local', remove: 'local', status: 'local', list: 'local' },
+    transfer: { exportCredentials: 'local', import: 'local' },
+  },
+}
+```
+
+在 `ui/index.html` 末尾追加以下内容。用户可以单独勾选 `bot`。不勾选时，普通导出只保存引用。两种导出都写入同一个文件，下一次成功导出会覆盖上次的包。
+
+```html [ui/index.html]
+<button id="refresh">查看可选凭据</button>
+<label><input id="include" type="checkbox" disabled>迁移 bot</label>
+<label>包口令 <input id="password" type="password" autocomplete="off"></label>
+<button id="backup">导出</button>
+<button id="restore">导入到空目录</button>
+<script>
+  const include = document.querySelector('#include')
+  const password = document.querySelector('#password')
+  document.querySelector('#refresh').onclick = async () => {
+    include.checked = false
+    include.disabled = true
+    const response = await fetch('/api/modules/credentials/list', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: 'null',
+    })
+    if (!response.ok) return
+    const { data } = await response.json()
+    document.querySelector('output').textContent = JSON.stringify(data)
+    include.disabled = !data.some(item => item.ref === 'bot' && item.exportable)
+  }
+  document.querySelector('#backup').onclick = () => {
+    if (include.checked) {
+      show('transfer/exportCredentials', { credentials: ['bot'], passphrase: password.value })
+    } else {
+      show('transfer/export', null)
+    }
+    password.value = ''
+  }
+  document.querySelector('#restore').onclick = () => {
+    show('transfer/import', password.value ? { passphrase: password.value } : null)
+    password.value = ''
+  }
+</script>
+```
+
+1. 在源设备运行 `pnpm exec electron desktop.cjs`，保存 `demo1`。点击「查看可选凭据」，勾选「迁移 bot」，输入独立口令再点击「导出」。页面应显示 `1`，项目根目录出现加密包 `notify.export`。
+2. 在另一台设备准备相同项目、空资料目录和一套独立的本机凭据库。按上面的步骤生成新的本机密钥。只将 `notify.export` 放入目标项目根目录，口令通过另一条安全途径传递。
+3. 在目标端运行 `node receiver.cjs`，另开终端运行 `node server.cjs`。在页面输入包口令，点击「导入到空目录」并发送提醒。接收端应打印「授权版本 1」。反向操作时，也请使用新的目标资料目录和本机库。
+
+如果只迁移引用，目标端尝试使用本机已有的同名凭据或外部来源。两者都不可用时，页面会提示重新授权。导入带凭据的包会替换本机库中与选中项同名的值。请只导入可信来源的包。[导出与导入参数](../transfer/api.md#export-credentials)
+
 ## 换到没有本机凭据库的环境
 
 只复制已关闭的 `data` 目录并使用另一套空凭据库时，原引用仍在，发送提示重新授权。也可以由产品向外部来源请求当前值。在示例的项目根目录创建只含测试值 `demo2` 的 `demo-token.txt`，将 `product.cjs` 里的凭据模块声明替换为以下内容，再启动 Server。发送提醒时应看到「授权版本 2」。

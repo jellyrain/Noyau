@@ -69,7 +69,19 @@ export interface SnapshotRecord {
   fields: Record<string, Json>;
 }
 
+export interface CredentialEntry {
+  ref: string;
+  value: string;
+}
+
+export interface CredentialRestore {
+  file: string;
+  entries: { ref: string; nonce: Uint8Array; ciphertext: Uint8Array; tag: Uint8Array }[];
+}
+
 export interface ModelSnapshot {
+  restoreCredentials?(entries: unknown): Promise<void>;
+  exportCredentials?(refs: string[]): Promise<CredentialEntry[]>;
   read(model: string): Iterable<SnapshotRecord>;
   restoreIntoEmpty(): (record: SnapshotRecord) => void;
   replaceAll(): (record: SnapshotRecord) => void;
@@ -92,6 +104,8 @@ export interface ProductModule {
   requires?: readonly string[];
   models?: readonly Model[];
   snapshotModels?: readonly string[];
+  prepareCredentials?(entries: unknown, use: UseModel): Promise<CredentialRestore>;
+  exportCredentials?(refs: string[], use: UseModel): Promise<CredentialEntry[]>;
   registerPush?(input: Json, use: UseModel): Json;
   afterRestore?(use: UseModel): void | Promise<void>;
   operations: Readonly<Record<string, Operation>>;

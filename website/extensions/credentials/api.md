@@ -22,7 +22,7 @@ interface CredentialsOptions {
 - `local.directory` 指定本机凭据库的专用目录。请使用资料目录和页面目录以外的绝对路径。本机凭据按引用分别用 AES-256-GCM 加密，随机生成每次写入的初始向量，并在解密时验证引用。
 - `local.key()` 返回由产品安全保管的 32 字节密钥。两端共用同一个库时，需要提供相同密钥。密钥不可用时本机凭据不可用。
 - `external(ref)` 按引用向外部来源取值。没有本机值或本机库不可用时才调用。返回非空字符串表示可用，返回 `undefined` 或空白文本表示缺失。来源抛错时使用固定提示。未配置 `local` 时可以单独使用外部来源。
-- `exportable` 列出产品允许迁移的引用，默认空。只有当前可用、本机托管且列出的引用才会显示为可导出。此配置本身不会导出凭据。
+- `exportable` 列出产品允许迁移的引用，默认空。只有当前可用、本机托管且列出的引用才会显示为可导出。此配置本身不会导出凭据。要进行迁移，在 [Transfer](../transfer/api.md#export-credentials) 中设置 `credentials: true`，让用户从 `list` 的结果中选择要迁移的引用。
 
 ## credentials.status()
 
