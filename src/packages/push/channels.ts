@@ -58,13 +58,17 @@ function settings(row: StoredSettings): ChannelSettings {
 
 export function channelManagement(registered: ReadonlyMap<string, PushChannel>, credentials: PushOptions['credentials'],
   onChange?: (use: UseModel, row: StoredSettings) => void) {
-  async function prepare(channel: PushChannel, signal: AbortSignal, config?: { enabled: boolean; credentialRef?: string }):
+  async function prepare(channel: PushChannel, signal: AbortSignal, config?: StoredSettings):
     Promise<{ availability: ChannelAvailability; credential?: PushCredential }> {
     const unavailable = (reason: string) => ({ availability: { available: false as const, reason } });
     if (config && !config.enabled) return unavailable('渠道已停用');
     const ref = config?.credentialRef;
     if (!ref && !channel.credentialRefs) return { availability: await availabilityOf(channel, signal) };
     if (!ref || !channel.credentialRefs?.includes(ref)) return unavailable('请核对本端允许的渠道凭据引用');
+    if (config) {
+      const reason = channel.validateTarget?.(JSON.parse(config.target), ref);
+      if (reason) return unavailable(reason);
+    }
     if (!credentials) return unavailable('本端未配置凭据来源，请重新授权');
     try {
       const result = await credentials.resolve(ref);
@@ -88,7 +92,7 @@ export function channelManagement(registered: ReadonlyMap<string, PushChannel>, 
     if (!hasText(target) && !(target && typeof target === 'object' && !Array.isArray(target))) {
       throw new InvalidDraft('请指定接收目标');
     }
-    const reason = selected.validateTarget?.(target as PushMessage['target']);
+    const reason = selected.validateTarget?.(target as PushMessage['target'], hasText(credentialRef) ? credentialRef : undefined);
     if (reason) throw new InvalidDraft(reason);
     const encoded = encodeTarget(target as PushMessage['target']);
     const { record } = use(Settings).upsert(['channel'], {
@@ -110,7 +114,7 @@ export function channelManagement(registered: ReadonlyMap<string, PushChannel>, 
 
   async function channels(_: unknown, { transaction, signal }: ActionContext): Promise<ChannelStatus[]> {
     const rows = await transaction(use => use(Settings).get({}));
-    const saved = new Map(rows.map(row => [row.channel, settings(row)]));
+    const saved = new Map(rows.map(row => [row.channel, row]));
     const ids = new Set([...registered.keys(), ...saved.keys()]);
     return Promise.all(Array.from(ids, async channel => {
       const config = saved.get(channel);
@@ -119,7 +123,7 @@ export function channelManagement(registered: ReadonlyMap<string, PushChannel>, 
       const availability: ChannelAvailability = selected && config?.enabled
         ? (await prepare(selected, signal, config)).availability
         : { available: false, reason };
-      return { channel, enabled: false, ...config, availability };
+      return { channel, enabled: false, ...config && settings(config), availability };
     }));
   }
 

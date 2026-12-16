@@ -107,6 +107,12 @@ importers:
         specifier: workspace:0.1.0
         version: link:../extension-contract
 
+  src/packages/push-qq-bot:
+    dependencies:
+      '@rain-noyau/push':
+        specifier: workspace:0.1.0
+        version: link:../push
+
   src/packages/push-qq-onebot:
     dependencies:
       '@rain-noyau/push':

@@ -26,7 +26,7 @@ export interface PushChannel {
   readonly id: string;
   readonly credentialRefs?: readonly string[];
   readonly deduplicates?: boolean;
-  validateTarget?(target: PushMessage['target']): string | undefined;
+  validateTarget?(target: PushMessage['target'], credentialRef?: string): string | undefined;
   testConnection?(signal: AbortSignal, credential?: PushCredential): ChannelAvailability | Promise<ChannelAvailability>;
   availability(signal: AbortSignal, credential?: PushCredential): ChannelAvailability | Promise<ChannelAvailability>;
   send(input: PushMessage, signal: AbortSignal, reminderId?: string, credential?: PushCredential):
