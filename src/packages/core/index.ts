@@ -143,6 +143,7 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
     let settled: Promise<void> | undefined;
     let failure: { error: unknown } | undefined;
     const context: ActionContext = {
+      directory,
       signal: shutdown.signal,
       transaction(run) {
         if (!active) return Promise.reject(new Error('模块操作已经结束'));
@@ -212,6 +213,7 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
       void track(Promise.resolve().then(async () => {
         if (closed) return;
         await run({
+          directory,
           signal: shutdown.signal,
           changes() {
             if (!active) throw new Error('模块后台运行已结束');

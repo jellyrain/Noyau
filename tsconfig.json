@@ -26,6 +26,9 @@
       "path": "src/packages/transfer"
     },
     {
+      "path": "src/packages/updates"
+    },
+    {
       "path": "src/packages/desktop"
     },
     {

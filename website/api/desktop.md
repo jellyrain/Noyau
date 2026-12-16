@@ -8,6 +8,7 @@
 
 ```ts
 interface DesktopProduct extends HostProduct {
+  window?: DesktopWindow
   tray?: DesktopTray
 }
 
@@ -19,13 +20,56 @@ function runDesktop(product: DesktopProduct, directory: string, options?: {
 }): Promise<BrowserWindow>
 ```
 
-- `product` 指定要加载的页面和业务模块。在产品入口上添加 [`tray`](#tray) 可启用后台驻留。
+- `product` 指定要加载的页面和业务模块。在桌面入口上添加 [`window`](#window) 可定制主窗口，添加 [`tray`](#tray) 可启用后台驻留。
 - `directory` 指定资料目录。普通启动时会创建缺失的目录。升级时必须打开原目录。
 - 自行提供便携入口时，用 [portable](./session.md#portable) 记录实际路径并处理移动或复制的选择。使用便携发布包时，框架已配置此选项。
 - 用户确认重试上一次失败的迁移后，传入 `{ retryMigration: true }`。[迁移历史资料](../guide/migration.md)
 - 使用 [固定入口](./launcher.md#launch-product) 时，把它给出的 `upgradeId` 原样传入。首次启动会在主窗口调用 `product.upgrade.read` 指定的操作，产品确认后由核心记录成功。回档后首次打开会显示失败阶段、实际程序版本、目录和资料版本。
 - 自行切换程序时，传入 `confirmUpgrade(window)`。主窗口加载后，通过产品页面读回原目录中的预期数据。确认整次升级成功后返回，框架才清理迁移保护点并启动任务。抛错或返回被拒绝的 Promise 会关闭会话并回到起始资料版本。
 - 启动成功后，Promise 返回 Electron 的 `BrowserWindow`。启用托盘后，再次启动同一桌面 App 打开同一资料目录时，会唤回原窗口，第二个进程正常退出。其他实例占用目录时，Promise 拒绝。通过目录别名启动也遵循这些规则。普通启动会弹出提示。带 `upgradeId` 的候选程序直接报告启动失败并退出，由固定入口处理恢复。
+
+## window {#window}
+
+从 `@rain-noyau/desktop` 导入 `DesktopWindow` 和 `DesktopWindowControls` 类型。[运行自定义标题栏示例](../guide/desktop-package.md#window)
+
+```ts
+interface DesktopWindow {
+  width?: number
+  height?: number
+  minWidth?: number
+  minHeight?: number
+  frame?: boolean
+  titleBarStyle?: 'default' | 'hidden'
+  backgroundColor?: string
+  icon?: string | NativeImage
+  controls?: boolean
+}
+
+interface DesktopWindowControls {
+  minimize(): void
+  maximize(): void
+  restore(): void
+  close(): void
+}
+```
+
+- `width`、`height` 指定主窗口初始宽高，默认 840 × 680。尺寸以设备独立像素为单位，包含系统边框和标题栏。
+- `minWidth`、`minHeight` 指定允许缩小到的宽高，默认不另设下限。实际大小还受系统窗口管理器约束。
+- `frame` 默认为 `true`，设为 `false` 可创建无边框窗口。`titleBarStyle` 默认为 `'default'`，设为 `'hidden'` 可隐藏系统标题栏。自绘标题栏时请提供移动和关闭窗口的方式。
+- `backgroundColor` 指定窗口底色，默认白色。可以使用 `'#253648'` 等 CSS 颜色值。网页自行绘制的背景会覆盖它。
+- `icon` 为图标文件的绝对路径或 Electron 的 `NativeImage`，省略时使用系统默认的应用图标。窗口图标与托盘图标分别配置。
+- `controls` 默认为 `false`。设为 `true` 后，产品主页面可使用 `window.noyauWindow`。子框架、外部页面和独立 Server 不会注入这个对象。窗口配置不能覆盖浏览器的沙箱、上下文隔离或 Node.js 集成设置。
+
+### window.noyauWindow
+
+四个方法均不接收参数，返回 `void`。调用后由主进程处理，窗口状态可能稍后才改变。
+
+| 方法 | 效果 |
+| --- | --- |
+| `minimize()` | 将主窗口最小化 |
+| `maximize()` | 将主窗口最大化 |
+| `restore()` | 从最小化恢复到先前状态，或从最大化恢复到普通大小 |
+| `close()` | 请求关闭主窗口。启用后台驻留时隐藏窗口，否则关闭最后一个窗口后退出 |
 
 ## tray {#tray}
 
