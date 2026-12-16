@@ -123,3 +123,34 @@ interface ModelSnapshot {
 当前操作成功时，核心发布整份新资料，同时移除旧资料目录中的其他内容。任一记录无效而导致操作抛错时，核心丢弃暂存资料。运行端在完成切换前强制退出时，下次打开目录会先恢复，再受理操作。
 
 接入手动导出时，`createTransferModule()` 会从产品提供的字段规则生成这份模型声明。[Transfer 方法与模块操作](../extensions/transfer/api.md)
+
+## 备份恢复后整理记录 · afterRestore {#after-restore}
+
+```ts
+interface ProductModule {
+  afterRestore?(use: UseModel): void | Promise<void>
+}
+```
+
+通过快照导入空目录或整份替换时，核心会等全部记录写入，再依次调用本次有记录导入的各模块的 `afterRestore`。参数 `use` 只能访问本模块的模型。回调完成后提交，抛出错误或返回被拒绝的 Promise 会撤销整次恢复。请只在这里整理资料，避免发起无法撤销的外部请求。
+
+例如，将下面的模块加入产品入口，将 `queue:work` 的 `status` 字段加入导出范围。
+
+```js
+import { defineModel } from '@rain-noyau/extension-contract'
+
+const Work = defineModel('work', { status: 'pending' })
+export const queue = {
+  id: 'queue',
+  models: [Work],
+  operations: {
+    add(_, use) { return use(Work).create({}) },
+    list(_, use) { return use(Work).get({}) },
+  },
+  afterRestore(use) {
+    use(Work).update({ status: 'pending' }, { status: 'skipped' })
+  },
+}
+```
+
+调用 `queue/add` 后导出。另一端接管原目录时，`queue/list` 仍能查到 `pending` 的记录。将导出包恢复到空目录后，同一条记录保留原引用，状态为 `skipped`。

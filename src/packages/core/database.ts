@@ -54,6 +54,7 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
     let current = original;
     let active = true;
     const changed = new Set<ModuleObservation>();
+    const restored = new Set<RegisteredModule>();
     function markChanged(owner: RegisteredModule) {
       if (owner.observation) changed.add(owner.observation);
     }
@@ -65,14 +66,17 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
       checkActive(storage);
       if (mode === 'read') throw new InvalidDraft('订阅读取不可修改资料');
     }
-    function use<F extends ModelFields>(model: Model<F>): Collection<F> {
+    function scopedUse(owner: RegisteredModule): UseModel {
+      return model => collection(owner, model);
+    }
+    function collection<F extends ModelFields>(owner: RegisteredModule, model: Model<F>): Collection<F> {
       checkActive();
       const storage = current;
-      const stored = storage.collections.get(module)?.get(model);
+      const stored = storage.collections.get(owner)?.get(model);
       if (!stored) throw new Error('本模块未注册模型：' + model.name);
       function writing() {
         checkWritable(storage);
-        markChanged(module);
+        markChanged(owner);
       }
       return {
         create(fields) { writing(); return stored.create(fields) as ReturnType<Collection<F>['create']>; },
@@ -109,6 +113,7 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
         try {
           current = openStorage(lock.beginReplacement(), modules);
           current.db.exec('BEGIN');
+          restored.clear();
         } catch (error) {
           if (current !== original) current.db.close();
           current = original;
@@ -124,12 +129,14 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
         checkActive(storage);
         const { collection, owner } = source(model);
         collection.restore(ref, fields);
+        restored.add(owner);
         markChanged(owner);
       };
     }
     original.db.exec('BEGIN');
     try {
-      const result = await run(use, snapshot);
+      const result = await run(scopedUse(module), snapshot);
+      for (const owner of restored) await owner.afterRestore?.(scopedUse(owner));
       if (current !== original) {
         current.db.exec('COMMIT');
         current.db.close();
