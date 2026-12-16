@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { createHash, randomBytes } = require('node:crypto');
-const { mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
+const { mkdtemp, readFile, rm, symlink, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
@@ -179,8 +179,10 @@ test('替换中强退，接管时读回的资料与发送使用的凭据来自�
     await target('credentials/set', { ref: 'old', value: 'old' });
     await writeFile(join(data, 'old.txt'), 'old');
     await closeLast();
+    const alias = join(root, phase + '-alias');
+    await symlink(data, alias, 'junction');
     const stopped = await runHostFixture(process.execPath, 'interrupted-credential-transfer.cjs',
-      [phase, file, data, vault.directory, key], true);
+      [phase, file, alias, vault.directory, key], true);
     assert.deepEqual(stopped, { phase });
     const recovered = open(phase, access, vault);
     assert.deepEqual((await recovered('credentials/list')).map(row => row.ref).sort(), ['bot', expected]);
