@@ -20,6 +20,7 @@ test('原目录接管沿用任务标识并补跑，恢复同一备份保留历�
   const name = '检查更新';
   const schedule = { name, input: { scope: '日常' }, kind: 'daily', time: '09:00', timeZone: 'Asia/Shanghai' };
   const product = createPlansProduct(clock);
+  product.managementAccess.transfer = { import: 'local' };
   const tags = ['历史'];
   product.modules.push(createTransferModule({
     product: 'plans', file: join(root, 'backup.jsonl'), defaultTags: tags,

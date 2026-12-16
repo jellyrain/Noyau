@@ -136,6 +136,7 @@ export interface ProductModule {
   requires?: readonly string[];
   models?: readonly Model[];
   snapshotModels?: readonly string[];
+  allowEmptyImport?: boolean;
   attachmentFields?: Readonly<Record<string, readonly string[]>>;
   verifyAttachment?(digest: string, content: string): void;
   prepareCredentials?(entries: unknown, use: UseModel): Promise<CredentialRestore>;

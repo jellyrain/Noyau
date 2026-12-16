@@ -860,3 +860,23 @@ test('笔记通过业务条件增删改查，重开后按标签和更新时间�
     assert.deepEqual(columns.map(column => column.name), ['id', 'title', 'body', 'updatedAt']);
   } finally { db.close(); }
 });
+
+test('业务唯一键拒绝孤立代理项，不能误匹配含替换字符的原记录', async t => {
+  const session = fixture(t).open({ modules: [catalog] });
+  const fields = { work: '星空🌌', season: 1, slug: 'A\uFFFD' };
+  const original = await data(session, 'catalog', 'create', fields);
+  for (const slug of ['A\uD800', 'A\uDC00', 'A\u0000B']) {
+    for (const [operation, input] of [
+      ['upsert', { key: ['slug'], fields: { slug, episode: 7 } }],
+      ['insertIgnore', { key: ['slug'], fields: { slug } }],
+      ['create', { ...fields, season: 2, slug: 'B' + slug }],
+      ['update', { where: { slug }, changes: { episode: 7 } }],
+      ['update', { where: { season: 1 }, changes: { work: slug } }],
+    ]) {
+      const response = await invoke(session, 'catalog', operation, input);
+      assert.equal(response.status, 400, operation);
+      assert.match(await response.text(), /业务唯一键/);
+    }
+  }
+  assert.deepEqual(await data(session, 'catalog', 'list'), [original]);
+});

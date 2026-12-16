@@ -182,7 +182,7 @@ async function sendReminder(row: Reminder, channel: PushChannel | undefined, { s
   else if (temporary && retry) outcome = { status: 'pending', reason: receipt.reason };
   const scheduled = await transaction(use => {
     const reminders = use(Reminders);
-    const canceled = retry && canRepeat && config && !reminders.count({ ...sending, pending: true });
+    const canceled = retry && config && !use(Settings).count({ $ref: config.$ref, targetVersion: config.targetVersion });
     const result = canceled && outcome.status === 'pending'
       ? { status: 'skipped', reason: '渠道已停用或接收目标已变更' }
       : outcome;

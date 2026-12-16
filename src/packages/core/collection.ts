@@ -172,6 +172,13 @@ export function createCollection(db: DatabaseSync, module: string, model: Model,
     return row ? hydrate([row])[0] : undefined;
   }
 
+  function boundValue(field: string, value: unknown, sample: Scalar) {
+    if (keyFields.has(field) && typeof value === 'string' && /[\p{Surrogate}\u0000]/u.test(value)) {
+      throw new InvalidDraft('业务唯一键包含无效字符：' + field);
+    }
+    return scalarValue(field, value, sample);
+  }
+
   function parseFields(input: Record<string, unknown>, creating: boolean) {
     if (!plainObject(input)) throw new InvalidDraft('字段须为对象');
     for (const name of Object.keys(input)) {
@@ -188,7 +195,7 @@ export function createCollection(db: DatabaseSync, module: string, model: Model,
       if (json.has(field)) return Object.hasOwn(input, field) ? jsonValue(field, input[field]) : json.get(field)!;
       const sample = scalars.get(field)!;
       const value = Object.hasOwn(input, field) ? input[field] : sample;
-      return scalarValue(field, value, sample);
+      return boundValue(field, value, sample);
     });
     const changedLists = new Map<string, string[]>();
     for (const [field, { defaults }] of lists) {
@@ -268,6 +275,7 @@ export function createCollection(db: DatabaseSync, module: string, model: Model,
                 Reflect.ownKeys(match).some(key => key !== 'contains' && key !== 'ignoreCase')) {
               throw new InvalidDraft('无效的文本片段条件：' + field);
             }
+            boundValue(field, match.contains, sample);
             const text = `"${column(field)}"`;
             conditions.push(`instr(${match.ignoreCase ? `noyau_lower(${text})` : text}, ?) > 0`);
             params.push(match.ignoreCase ? match.contains.toLowerCase() : match.contains);
@@ -282,11 +290,11 @@ export function createCollection(db: DatabaseSync, module: string, model: Model,
             const comparison = comparisons.get(key);
             if (!comparison) throw new InvalidDraft('无效的范围条件：' + field);
             conditions.push(`"${column(field)}" ${comparison} ?`);
-            params.push(scalarValue(field, value, sample));
+            params.push(boundValue(field, value, sample));
           }
         } else {
           conditions.push(`"${column(field)}" = ?`);
-          params.push(scalarValue(field, match, sample));
+          params.push(boundValue(field, match, sample));
         }
         index.set(column(field), 'asc');
       }
@@ -337,7 +345,7 @@ export function createCollection(db: DatabaseSync, module: string, model: Model,
     if (!plainObject(input)) throw new InvalidDraft('字段须为对象');
     const params = key.map(field => {
       if (!Object.hasOwn(input, field)) throw new InvalidDraft('缺少业务唯一键字段：' + field);
-      return scalarValue(field, input[field], scalars.get(field)!);
+      return boundValue(field, input[field], scalars.get(field)!);
     });
     const where = key.map(field => `"${column(field)}" = ?`).join(' AND ');
     return db.prepare(`SELECT id FROM ${main} WHERE ${where}`).get(...params)?.id as string | undefined;

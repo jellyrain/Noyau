@@ -1,4 +1,7 @@
 const { app, dialog, Menu, nativeImage } = require('electron');
+const { execFile } = require('node:child_process');
+const { once } = require('node:events');
+const { promisify } = require('node:util');
 const { setTimeout: delay } = require('node:timers/promises');
 const { appendFileSync, existsSync } = require('node:fs');
 const { join } = require('node:path');
@@ -125,6 +128,18 @@ module.exports = (directory, desktop) => {
             const [task] = await post('tasks/list');
             const [delivery] = await post('push/list');
             record({ version, title, body, task, receipt: delivery.result.receipt });
+            await window.webContents.executeJavaScript("window.draft = '升级后的草稿'");
+            const hiding = once(window, 'hide');
+            window.close();
+            await hiding;
+            const hidden = !window.isVisible();
+            const shown = once(window, 'show', { signal: AbortSignal.timeout(15000) });
+            const args = process.platform === 'win32' ? [] : ['--no-sandbox'];
+            await Promise.all([shown, promisify(execFile)(app.commandLine.getSwitchValue('entry'), args, {
+              timeout: 15000, windowsHide: true,
+            })]);
+            const draft = await window.webContents.executeJavaScript('window.draft');
+            record({ hidden, restored: window.isVisible(), draft });
           } else record({ version, title, body });
           if (mode === 'now' && version === '2.0.0') {
             await post('notes/save', { target: { $ref }, changes: { title: '升级后保存' } });

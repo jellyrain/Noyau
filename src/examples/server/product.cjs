@@ -20,7 +20,10 @@ module.exports = (directory, args) => {
   }
   return {
     ...notes, modules,
-    managementAccess: values['updates-url'] ? { updates: { check: 'local', status: 'local', download: 'local' } } : undefined,
+    managementAccess: {
+      ...notes.managementAccess,
+      ...(values['updates-url'] && { updates: { check: 'local', status: 'local', download: 'local' } }),
+    },
     upgrade: {
       version, timeoutMs: 30000,
       read: { module: 'notes', operation: 'get', input: {} },

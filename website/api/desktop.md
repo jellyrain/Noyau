@@ -28,7 +28,7 @@ function runDesktop(product: DesktopProduct, directory: string, options?: {
 - 用户确认重试上一次失败的迁移后，传入 `{ retryMigration: true }`。[迁移历史资料](../guide/migration.md)
 - 使用 [固定入口](./launcher.md#launch-product) 时，把它给出的 `upgradeId` 原样传入。首次启动会在主窗口调用 `product.upgrade.read` 指定的操作，产品确认后由核心记录成功。回档后首次打开会显示失败阶段、实际程序版本、目录和资料版本。
 - 自行切换程序时，传入 `confirmUpgrade(window)`。主窗口加载后，通过产品页面读回原目录中的预期数据。确认整次升级成功后返回，框架才清理迁移保护点并启动任务。抛错或返回被拒绝的 Promise 会关闭会话并回到起始资料版本。
-- 启动成功后，Promise 返回 Electron 的 `BrowserWindow`。启用托盘后，再次启动同一桌面 App 打开同一资料目录时，会唤回原窗口，第二个进程正常退出。其他实例占用目录时，Promise 拒绝。通过目录别名启动也遵循这些规则。普通启动会弹出提示。带 `upgradeId` 的候选程序直接报告启动失败并退出，由固定入口处理恢复。
+- 启动成功后，Promise 返回 Electron 的 `BrowserWindow`。启用托盘后，再次启动同一桌面 App 打开同一资料目录时，会唤回原窗口，第二个进程正常退出。升级成功后新版首次驻留期间，从原入口再次启动也能唤回同一窗口，升级入口继续持有安装锁。其他实例占用目录时，Promise 拒绝。通过目录别名启动也遵循这些规则。普通启动会弹出提示。带 `upgradeId` 的候选程序直接报告启动失败并退出，由固定入口处理恢复。
 
 ## window {#window}
 

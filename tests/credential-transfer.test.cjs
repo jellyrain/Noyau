@@ -198,13 +198,14 @@ test('目标库只有未选中的凭据时也核对目标密钥，旧产品无�
   await source('transfer/exportCredentials', { ...selection, tags: [] });
   const { createTransferModule } = require('../src/packages/transfer');
   const plain = openProduct({
+    managementAccess: { transfer: { import: 'local' } },
     page: join(__dirname, 'fixtures/management-page'),
     modules: [createTransferModule({ file, product: 'notify', fields: {}, defaultTags: [] })],
   }, join(root, 'plain'));
   try {
     const response = await plain.handle(new Request('http://product/api/modules/transfer/import', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ passphrase, replace: true }),
-    }));
+    }), 'local');
     assert.equal(response.status, 400);
   } finally { await plain.close(); }
   const vault = local('target');

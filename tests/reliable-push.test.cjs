@@ -31,7 +31,10 @@ function fixture(t, channel = {}) {
     const push = createPushModule([{ ...inbox, ...override }, { ...inbox, id: 'other' }], { reliable: true });
     session = openProduct({
       page, modules: modules ?? [updates, push, ...extra],
-      managementAccess: modules ? undefined : { push: { clearHistory: 'local' } },
+      managementAccess: modules ? undefined : {
+        push: { clearHistory: 'local' },
+        ...(extra.some(module => module.id === 'transfer') && { transfer: { import: 'local' } }),
+      },
     }, directory);
     return session;
   }

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { app, Menu, Tray, type BrowserWindow, type NativeImage } from 'electron';
 import { showProductWindow } from './window';
@@ -10,11 +10,25 @@ export interface DesktopTray {
   menu?(actions: { show(): void; quit(): void }): Menu;
 }
 
+function desktopProfile(directory: string) {
+  const key = createHash('sha256').update(directory).digest('hex');
+  return join(app.getPath('userData'), 'profiles', key);
+}
+
+export function wakeDesktop(directory: string) {
+  if (!existsSync(directory)) return false;
+  const runtime = desktopProfile(realpathSync.native(directory));
+  if (!existsSync(runtime)) return false;
+  app.setPath('userData', runtime);
+  if (!app.requestSingleInstanceLock()) return true;
+  app.releaseSingleInstanceLock();
+  return false;
+}
+
 export function claimDesktop(directory: string, upgrading: boolean) {
   if (!upgrading) mkdirSync(directory, { recursive: true });
   const actual = realpathSync.native(directory);
-  const key = createHash('sha256').update(actual).digest('hex');
-  const runtime = join(app.getPath('userData'), 'profiles', key);
+  const runtime = desktopProfile(actual);
   mkdirSync(runtime, { recursive: true });
   app.setPath('userData', runtime);
   if (!app.requestSingleInstanceLock()) {

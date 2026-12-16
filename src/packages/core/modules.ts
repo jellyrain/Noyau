@@ -11,6 +11,7 @@ export interface RegisteredModule {
   observation?: ModuleObservation;
   models: Set<Model>;
   snapshotModels: Set<string>;
+  allowEmptyImport: boolean;
   attachmentFields?: ProductModule['attachmentFields'];
   verifyAttachment?: ProductModule['verifyAttachment'];
   prepareCredentials?: ProductModule['prepareCredentials'];
@@ -58,6 +59,7 @@ export function registerModules({ modules, managementAccess = {} }: ProductEntry
     registry.set(module.id, {
       id: module.id, operations, models, snapshotModels: new Set(module.snapshotModels),
       management,
+      allowEmptyImport: module.id === 'transfer' && module.allowEmptyImport === true,
       afterRestore: module.afterRestore,
       attachmentFields: module.id === 'attachments' ? module.attachmentFields : undefined,
       verifyAttachment: module.id === 'attachments' ? module.verifyAttachment : undefined,

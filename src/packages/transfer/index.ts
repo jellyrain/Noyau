@@ -273,8 +273,10 @@ export function createTransferModule(options: TransferOptions): ProductModule {
     requires: options.credentials ? ['credentials'] : [],
     management: [
       ...(options.credentials ? ['exportCredentials'] : []),
-      ...(options.confirmImport ? ['preview', 'cancelImport', 'import'] : options.credentials ? ['import'] : []),
+      'import',
+      ...(options.confirmImport ? ['preview', 'cancelImport'] : []),
     ],
+    allowEmptyImport: !options.confirmImport && !options.credentials,
     snapshotModels: Object.keys(options.fields),
     operations: {
       ...(options.confirmImport && {

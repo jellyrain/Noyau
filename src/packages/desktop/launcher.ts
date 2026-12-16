@@ -4,8 +4,9 @@ import {
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { app, dialog } from 'electron';
-import { bindProductDirectory } from '@rain-noyau/core';
+import { bindProductDirectory, DataDirectoryInUseError } from '@rain-noyau/core';
 import { portable, preparePortable } from './portable';
+import { wakeDesktop } from './tray';
 import { runDesktop } from './index';
 import { readPackage } from './artifact';
 import { checkUpdate, installUpdate, loadProduct, verifyFile, type InstallUpdate } from './update';
@@ -60,8 +61,15 @@ async function main() {
     }
     return;
   }
-  const directory = selected ? realpathSync.native(selected) :
-    bindProductDirectory(installation, dataDirectory, { portable: pkg.portable });
+  let directory: string;
+  try {
+    directory = selected ? realpathSync.native(selected) :
+      bindProductDirectory(installation, dataDirectory, { portable: pkg.portable });
+  } catch (error) {
+    // 升级入口在新版退出前仍持有安装锁。此时仅可通知已有窗口，不能启动另一个宿主。
+    if (!selected && error instanceof DataDirectoryInUseError && wakeDesktop(dataDirectory)) process.exit(0);
+    throw error;
+  }
   let updating = false;
   const update: InstallUpdate = (folder, item, when = 'now') => {
     if (when !== 'now' && when !== 'onExit') throw new Error('无效的安装时机');
