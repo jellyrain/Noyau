@@ -22,6 +22,12 @@ function createOneBotChannel(options: OneBotOptions): PushChannel
 | `token` | 服务启用鉴权时填写。实现包通过 `Authorization: Bearer …` 发送。 |
 | `timeoutMs` | 等待完整回执的毫秒数，默认 10000。支持 1 至 2147483647 的整数，超出范围抛出 `RangeError`。 |
 
+## 连接测试与目标校验
+
+在[渠道管理](../push/api.md#managed)中，OneBot 只接受下表中单个目标字段。保存配置时不会访问服务。服务地址、超时和 token 由产品传入 `createOneBotChannel()`，不会随目标一起保存。
+
+`testPushConnection({ channel: 'qq-onebot' })` 向相同服务 POST `get_status`，遵守同样的鉴权和超时设置，不跟随重定向。服务同步返回成功、`good` 为 `true` 且 `online` 没有报告离线时，返回 `{ available: true }`。失败时返回 `{ available: false, reason }`。这个结果不能证明机器人能向某个群发送消息，请另行使用 `sendTestPush()` 并在群中核对。[OneBot 运行状态](https://github.com/botuniverse/onebot-11/blob/master/api/public.md#get_status-获取运行状态)
+
 ## sendPush() 的目标与结果
 
 消息使用纯文本。每次发送选一种目标，编号可用正安全整数或正十进制整数字符串。
