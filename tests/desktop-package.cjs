@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const { once } = require('node:events');
 const { createHash } = require('node:crypto');
-const { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } = require('node:fs');
+const { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } = require('node:fs');
 const { machine, tmpdir, version: osVersion } = require('node:os');
 const { join, parse, relative, resolve } = require('node:path');
 const test = require('node:test');
@@ -209,6 +209,24 @@ async function verifyPackage(root, output, item) {
   }
 }
 
+async function holdUpdateFile(folder) {
+  const [worker] = globSync('.noyau-*.worker', { cwd: folder });
+  assert.ok(worker);
+  const script = `
+    $ErrorActionPreference = 'Stop'
+    [Console]::InputEncoding = [Text.Encoding]::UTF8
+    $file = [IO.File]::Open([Console]::ReadLine(), 'Open', 'Read', 'ReadWrite')
+    try { [Console]::WriteLine('open'); Start-Sleep -Milliseconds 1500 }
+    finally { $file.Dispose() }`;
+  const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  child.stdin.end(join(folder, worker, 'version') + '\n');
+  const [line] = await Promise.race([once(child.stdout, 'data'), once(child, 'exit')]);
+  assert.equal(String(line).trim(), 'open');
+  return join(folder, worker);
+}
+
 async function verifyUpgrade(root, result, updates) {
   const { format, entry, version, expected } = result;
   const executable = resolve(root, entry);
@@ -228,6 +246,7 @@ async function verifyUpgrade(root, result, updates) {
     const app = await openEntry(executable, home, manifest, evidence, report);
     let page = app.page;
     let code;
+    let worker;
     try {
       assert.deepEqual(await readNote(page, result.noyauVersion), before);
       await Promise.all([
@@ -253,6 +272,7 @@ async function verifyUpgrade(root, result, updates) {
         await page.getByLabel('标题', { exact: true }).fill('新版保存');
         await page.getByRole('button', { name: '保存', exact: true }).click();
         await page.getByText('已保存', { exact: true }).waitFor();
+        if (format === 'exe') worker = await holdUpdateFile(join(root, result.installation.selected.folder));
         const closed = page.waitForEvent('close');
         await page.evaluate(() => { setTimeout(() => window.noyauWindow.close(), 10); });
         await closed;
@@ -262,6 +282,7 @@ async function verifyUpgrade(root, result, updates) {
       [code] = await app.exit;
     }
     assert.equal(code, 0, stage);
+    if (worker) assert.equal(existsSync(worker), false);
     const reopened = await openEntry(executable, home);
     try {
       const actual = await readNote(reopened.page, version);
