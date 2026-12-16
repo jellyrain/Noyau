@@ -149,9 +149,15 @@ for (const [from, to, content, direction] of [
   }
 }
 
-test('整份替换中强退后桌面接管，笔记与原图一起保留或一起更换', async t => {
+test('预览部分标记并确认整份替换中强退后桌面接管，笔记与原图一起保留或一起更换', async t => {
   const { root, file } = await fixture(t);
   const next = await runHostFixture(process.execPath, 'photo-host.cjs', [join(root, 'source'), gif, file]);
+  const source = await openTaskHost(createPhotoTransferProduct(file), join(root, 'source'));
+  try {
+    const photo = await source.call('attachments', 'save', { content: png });
+    await source.call('notes', 'save', { title: '草稿', photo });
+    assert.equal(await source.call('transfer', 'export', ['公开']), 3);
+  } finally { await source.close(); }
   for (const phase of ['整理记录', '移除旧资料']) {
     const directory = join(root, phase);
     const old = await openTaskHost(createPhotoTransferProduct(file), directory);

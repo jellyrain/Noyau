@@ -158,7 +158,8 @@ async function refresh() {
   const snapshot = JSON.stringify(history);
   if (snapshot === previousHistory) return;
   previousHistory = snapshot;
-  const [checks, tasks, { progress, events }, deliveries] = history;
+  const [checks, tasks, { progress, events, backup }, deliveries] = history;
+  tools.hidden = !backup;
   document.querySelector('#progress').replaceChildren(...['正式版', '预览版'].map(track => progressCard(track, progress)));
   const checkedAt = new Map(checks.map(row => [row.runId, format(row.checkedAt)]));
   const statuses = new Map(tasks.map(row => [row.id, taskStates[row.status]]));
@@ -208,6 +209,62 @@ form.onsubmit = event => {
   else change('createPlan', { ...schedule, name: '检查更新' });
 };
 document.querySelector('#run').onclick = () => change('run', { name: '检查更新', input: manual.value });
+
+const tools = document.querySelector('#backup');
+const status = tools.querySelector('output');
+const review = document.querySelector('#review');
+const passphrase = document.querySelector('#passphrase');
+let preview;
+
+function showImpact({ incoming, removed, skipped, rescheduledPlans, credentials, encrypted }) {
+  function describeRows(data) {
+    const models = Object.entries(data.models).map(([name, count]) => name + ' × ' + count);
+    return data.records + ' 条记录、' + data.attachments + ' 份附件。' + models.join('，');
+  }
+  const names = ids => ids.length ? ids.join('、') : '无';
+  document.querySelector('#impact').replaceChildren(
+    element('p', '将恢复 ' + describeRows(incoming)),
+    element('p', '将移除 ' + describeRows(removed)),
+    element('p', '一并移除的文件或目录　' + names(removed.files)),
+    element('p', '随包迁移的凭据　' + names(credentials.included) + '。仅含引用　' + names(credentials.referencesOnly)),
+    element('p', '从下次开始的计划　' + names(rescheduledPlans)),
+    element('p', '不会重跑的任务　' + names(skipped.tasks)),
+    element('p', '不会重发的提醒　' + names(skipped.messages)),
+  );
+  status.textContent = (encrypted ? '加密包' : '明文包') + ' · 请核对以下内容';
+}
+
+tools.addEventListener('click', async event => {
+  const operation = event.target.dataset.operation;
+  if (!operation) return;
+  const input = passphrase.value ? { passphrase: passphrase.value } : {};
+  if (preview) input.token = preview.token;
+  preview = undefined;
+  const controls = tools.querySelectorAll('button, input');
+  for (const control of controls) control.disabled = true;
+  status.textContent = operation === 'import' ? '正在等待写入和发送完成…' : '处理中…';
+  try {
+    const result = await call(operation, operation === 'cancelImport' ? { token: input.token } : input, 'transfer');
+    if (operation === 'preview' && result) {
+      preview = result;
+      showImpact(result);
+    } else if (operation === 'export') {
+      status.textContent = '已导出 ' + result + ' 条记录';
+    } else if (operation === 'import') {
+      status.textContent = '已恢复 ' + result + ' 条记录';
+      form.reset();
+      await refresh();
+    } else {
+      status.textContent = '已取消恢复';
+    }
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    review.hidden = !preview;
+    for (const control of controls) control.disabled = !!preview && !review.contains(control);
+    if (!preview) passphrase.value = '';
+  }
+});
 
 async function update() {
   try { await refresh(); }

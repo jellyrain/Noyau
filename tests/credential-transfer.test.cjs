@@ -35,8 +35,8 @@ async function setup(t) {
     const key = randomBytes(32);
     return { directory: join(root, name + '-vault'), key: () => key };
   }
-  function open(name, grants = access, vault = local(name), external) {
-    const product = migrationProduct(file, vault, address, external, grants);
+  function open(name, grants = access, vault = local(name), external, confirmImport = false) {
+    const product = migrationProduct(file, vault, address, external, grants, confirmImport);
     const session = openProduct(product, join(root, name));
     sessions.push(session);
     return async (path, input = null, entry = 'local') => {
@@ -218,4 +218,40 @@ test('目标库只有未选中的凭据时也核对目标密钥，旧产品无�
   await target('transfer/import', { passphrase, replace: true });
   assert.deepEqual((await target('credentials/list')).map(row => row.ref), ['bot']);
   assert.equal((await target('credentials/status', { ref: 'spare' })).available, true);
+});
+
+test('预览只区分可迁移凭据和引用，取消、口令错误或本机凭据变更后旧授权仍可用', async t => {
+  const { open, received } = await setup(t);
+  const source = open('source');
+  await source('credentials/set', { ref: 'bot', value: 'private-new' });
+  await source('credentials/set', { ref: 'spare', value: 'private-hidden' });
+  await source('transfer/exportCredentials', selection);
+  const grants = { preview: 'local', cancelImport: 'local', import: 'local' };
+  const target = open('target', grants, undefined, undefined, true);
+  await target('credentials/set', { ref: 'bot', value: 'private-old' });
+  const send = () => target('push/send', { channel: 'example', target: '群', message: '检查授权' });
+  const preview = () => target('transfer/preview', { passphrase });
+  await assert.rejects(target('transfer/preview', { passphrase }, 'guest'), { status: 403 });
+  await assert.rejects(target('transfer/import', { replace: true, passphrase }), { status: 409 });
+  const first = await preview();
+  assert.equal(first.encrypted, true);
+  assert.deepEqual(first.credentials, { included: ['bot'], referencesOnly: ['spare'] });
+  assert.doesNotMatch(JSON.stringify(first), /private|迁移到新设备/);
+  const confirmation = { token: first.token, passphrase };
+  await assert.rejects(target('transfer/import', confirmation, 'guest'), { status: 403 });
+  await assert.rejects(target('transfer/cancelImport', confirmation, 'guest'), { status: 403 });
+  await target('transfer/cancelImport', { token: first.token });
+  await assert.rejects(target('transfer/import', confirmation), { status: 409 });
+  await send();
+  const wrong = await preview();
+  await assert.rejects(target('transfer/import', { token: wrong.token, passphrase: '错误' }), /口令/);
+  await send();
+  const stale = await preview();
+  await target('credentials/set', { ref: 'bot', value: 'private-later' });
+  await assert.rejects(target('transfer/import', { token: stale.token, passphrase }), /重新预览/);
+  await send();
+  const { token } = await preview();
+  await target('transfer/import', { token, passphrase });
+  await send();
+  assert.deepEqual(received, ['Bearer private-old', 'Bearer private-old', 'Bearer private-later', 'Bearer private-new']);
 });

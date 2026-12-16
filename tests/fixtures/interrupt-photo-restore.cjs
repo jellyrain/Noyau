@@ -4,7 +4,7 @@ const { createPhotoTransferProduct } = require('../../src/examples/photos/transf
 const { openTaskHost } = require('./task-host.cjs');
 
 async function main(directory, file, phase) {
-  const product = createPhotoTransferProduct(file);
+  const product = createPhotoTransferProduct(file, true);
   function interrupt() {
     fs.writeSync(1, JSON.stringify({ phase }) + '\n');
     process.kill(process.pid, 'SIGKILL');
@@ -20,7 +20,10 @@ async function main(directory, file, phase) {
     };
   }
   try {
-    await host.call('transfer', 'import', { replace: true });
+    const { token, incoming, removed } = await host.call('transfer', 'preview');
+    if (incoming.records !== 2 || incoming.attachments !== 1 || removed.records !== 1 ||
+      removed.attachments !== 1 || !removed.files.includes('old.txt')) throw new Error('预览范围不符');
+    await host.call('transfer', 'import', { token });
     throw new Error('整份替换未中断');
   } finally { await host.close(); }
 }

@@ -134,7 +134,7 @@ function skipOldTargets(use: UseModel, config: StoredSettings) {
 
 type PrepareChannel = ReturnType<typeof channelManagement>['prepare'];
 
-async function sendReminder(row: Reminder, channel: PushChannel | undefined, { signal, transaction }: ModuleRuntime,
+async function sendReminder(row: Reminder, channel: PushChannel | undefined, { signal, transaction, shutdownSignal }: ModuleRuntime,
   prepare?: PrepareChannel) {
   if (channel?.immediateOnly) {
     await transaction(use => skipReminder(use, row, immediateOnlyReason));
@@ -174,7 +174,7 @@ async function sendReminder(row: Reminder, channel: PushChannel | undefined, { s
   }
 
   const input = { target: JSON.parse(row.target), message: JSON.parse(row.message) };
-  const receipt = await deliver(channel, input, signal, row.$ref, credential);
+  const receipt = await deliver(channel, input, shutdownSignal ?? signal, row.$ref, credential);
   const temporary = receipt.status === 'failed' && receipt.retryable === true;
   const retry = (temporary && attempts < maxAttempts) || (receipt.status === 'unconfirmed' && canRepeat);
   let outcome: PushResult = receipt;

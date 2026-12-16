@@ -25,6 +25,7 @@ type ModuleAction = (input: unknown, context: ActionContext) => Json | void | Pr
 interface ModuleRuntime {
   readonly directory: string
   readonly signal: AbortSignal
+  readonly shutdownSignal?: AbortSignal
   changes(): AsyncIterable<void>
   transaction<T>(run: (use: UseModel) => T | Promise<T>): Promise<T>
   call(module: string, operation: string, input?: Json): Promise<Json | void>
@@ -35,12 +36,13 @@ interface ProductModule {
 }
 ```
 
-在[业务模块](./product-entry.md#product-module)中用 `background` 声明后台工作。运行端取得资料目录并完成启动后，核心调用这个函数一次。
+在[业务模块](./product-entry.md#product-module)中用 `background` 声明后台工作。运行端取得资料目录并完成启动后，核心调用这个函数。确认[整份恢复](../extensions/transfer/api.md#preview)时，后台函数需要停止接收新工作，等已开始的写入和发送结束后返回。成功或失败后，原先运行中的后台函数都会重新启动。
 
 | 成员 | 用途 |
 | --- | --- |
 | `directory` | 当前独占的资料目录的真实绝对路径。`actions` 也可以通过 `context.directory` 检查下载等外部文件是否与资料分开存放。 |
-| `signal` | 资料目录开始关闭时中止，通知后台函数收尾。 |
+| `signal` | 资料目录开始关闭或准备整份恢复时中止，用于停止定时器、订阅和新工作。 |
+| `shutdownSignal` | 仅在资料目录关闭时中止。将 `runtime.shutdownSignal ?? runtime.signal` 传给需要在整份恢复前等到回执的在途请求。 |
 | `changes()` | 无参数，返回异步可迭代对象。首次迭代立即继续，随后在本模块写入提交或整份替换后继续，关闭时结束。多次提交可能合并为一次通知，收到通知后应重新读取当前资料。 |
 | `transaction(run)` | 在本模块的模型上执行一次事务。回调接收 [use](./models.md#use-model)，Promise 在提交后兑现为回调结果。 |
 | `call(module, operation, input?)` | 调用已注册的模块操作，默认输入为 `null`，返回操作结果。可调用[仅限后台的管理操作](./product-entry.md#management-access)。请在事务外调用。 |
@@ -131,6 +133,12 @@ interface SnapshotRecord {
 }
 
 interface ModelSnapshot {
+  selectedFile?: string | null
+  previewReplacement?(file: string, version: string): {
+    token: string, models: Record<string, number>, files: string[]
+  }
+  cancelReplacement?(token: string): void
+  confirmReplacement?(token: string): { file: string, version: string }
   withAttachments?(records: Iterable<SnapshotRecord>): Iterable<SnapshotRecord>
   keyFields(model: string): readonly string[]
   read(model: string): Iterable<SnapshotRecord>
@@ -144,6 +152,8 @@ interface ModelSnapshot {
 `read()` 按批次迭代所声明模型的记录，每条包含字段及原始引用。`restoreIntoEmpty()` 检查资料目录为空，返回一个逐条写入的函数。写入时保留原始引用，各组业务唯一键字段均须提供，其他省略的字段用模型默认值补齐。缺少键字段或发生键冲突时抛出 `InvalidDraft`。模块操作成功后一起提交，操作抛错时一起回滚。操作结束后，快照接口随事务失效。
 
 同时注册附件模块和 Transfer 时，核心为 Transfer 提供 `withAttachments(records)`。它接收已按标记筛选的快照记录，依次返回这些记录和校验、去重后的原件记录。业务模块只需[声明引用字段及其导出标记](../extensions/transfer/index.md#attachments)。
+
+启用预览后，核心为 Transfer 的对应管理操作分别提供预览、取消和确认方法。桌面端的 `selectedFile` 是宿主选中的文件，取消时为 `null`。独立 Server 省略该字段。`previewReplacement` 关联选定的文件和版本，返回一次性标识、目标模型计数及将移除的其他文件和目录名。`cancelReplacement` 使标识失效。`confirmReplacement` 核对目标资料版本并取回文件和预览时的版本。页面通过 [Transfer 模块操作](../extensions/transfer/api.md#preview) 调用，不会得到宿主文件路径。
 
 在用户确认整份替换后可以调用 `replaceAll()`。每次模块操作仅可调用一次。它返回逐条写入新资料的函数，先前取得的集合、已开始读取的快照迭代器和写入函数随即失效。需要继续读取或写入时，请重新取得集合或迭代器。
 

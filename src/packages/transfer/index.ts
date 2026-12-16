@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { open, rename, rm } from 'node:fs/promises';
+import { open, rename, rm, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { InvalidDraft, NonEmptyDirectory, type CredentialEntry, type Json, type ModelSnapshot, type ProductModule, type SnapshotRecord } from '@rain-noyau/extension-contract';
 import { packageLines, writePackage } from './envelope';
@@ -9,6 +9,7 @@ type FieldTags = readonly string[] | ((record: SnapshotRecord) => readonly strin
 export interface TransferOptions {
   product: string;
   credentials?: boolean;
+  confirmImport?: boolean;
   file: string;
   defaultTags: readonly string[];
   dataVersion?: number;
@@ -84,20 +85,44 @@ function recordFrom(row: Record<string, unknown>, options: TransferOptions, snap
   return { model: row.model, ref: row.ref, fields: row.fields as Record<string, Json> };
 }
 
-async function importFile(file: string, options: TransferOptions, snapshot: ModelSnapshot, replace: boolean, passphrase?: string) {
+function changedPackage() {
+  return new NonEmptyDirectory('导出包已变化，请重新预览并确认');
+}
+
+function identity(info: import('node:fs').BigIntStats) {
+  return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':') + ':';
+}
+
+function credentialRefs(input: unknown) {
+  if (!Array.isArray(input) || !input.length) throw new InvalidDraft('导出包中的凭据无效');
+  const refs = new Set<string>();
+  for (const item of input) {
+    if (!object(item) || typeof item.ref !== 'string' || !item.ref.trim() || refs.has(item.ref) ||
+      typeof item.value !== 'string' || !item.value.trim()) throw new InvalidDraft('导出包中的凭据无效');
+    refs.add(item.ref);
+  }
+  return [...refs];
+}
+
+async function importFile(file: string, options: TransferOptions, snapshot: ModelSnapshot, replace: boolean,
+  passphrase?: string, preview?: (record: SnapshotRecord) => void, expected?: string) {
   const handle = await open(file, 'r').catch(error => {
+    if (expected) throw changedPackage();
     if (error.code === 'ENOENT') throw new InvalidDraft('找不到要导入的导出包');
     throw error;
   });
   try {
     let encrypted = false;
-    const iterator = packageLines(handle, passphrase, () => { encrypted = true; });
+    const stamp = identity(await handle.stat({ bigint: true }));
+    if (expected && !expected.startsWith(stamp)) throw changedPackage();
+    const fingerprint = createHash('sha256');
+    const iterator = packageLines(handle, passphrase, () => { encrypted = true; }, fingerprint);
     try {
       const first = await iterator.next();
       if (first.done) throw new InvalidDraft('空的导出包');
       const header = parseLine(first.value);
       const withCredentials = header.format === 3;
-      if (withCredentials && (!options.credentials || !snapshot.restoreCredentials || !encrypted || !passphrase?.trim())) {
+      if (withCredentials && (!options.credentials || (!preview && !snapshot.restoreCredentials) || !encrypted || !passphrase?.trim())) {
         throw new InvalidDraft('请通过启用凭据迁移的产品恢复加密包');
       }
       if ((!withCredentials && (Object.hasOwn(header, 'credentials') || (header.format !== 1 && header.format !== 2))) ||
@@ -108,16 +133,23 @@ async function importFile(file: string, options: TransferOptions, snapshot: Mode
       if ((legacy && Object.hasOwn(header, 'dataVersion')) ||
           (legacy ? 1 : header.dataVersion) !== (options.dataVersion ?? 1)) throw new InvalidDraft('不支持的资料版本');
       const hash = createHash('sha256').update(first.value + '\n');
+      if (legacy && preview) throw new InvalidDraft('请先将旧格式包导入空资料目录并重新导出');
       if (withCredentials && !replace) snapshot.restoreIntoEmpty();
-      const insert = beginImport(snapshot, legacy, replace || withCredentials);
+      const insert = preview ?? beginImport(snapshot, legacy, replace || withCredentials);
       let count = 0;
       for await (const line of iterator) {
         const row = parseLine(line);
         if (Object.hasOwn(row, 'count')) {
           if (row.count !== count || !(await iterator.next()).done) throw new InvalidDraft('导出包记录数不符');
           if (legacy ? Object.hasOwn(row, 'sha256') : row.sha256 !== hash.digest('hex')) throw new InvalidDraft('导出包完整性校验失败');
-          if (withCredentials) await snapshot.restoreCredentials!(header.credentials);
-          return count;
+          const version = stamp + fingerprint.digest('hex');
+          if (preview || expected) {
+            const latest = await stat(file, { bigint: true }).catch(() => undefined);
+            if (!latest || identity(latest) !== stamp || (expected && expected !== version)) throw changedPackage();
+          }
+          const included = preview && withCredentials ? credentialRefs(header.credentials) : [];
+          if (!preview && withCredentials) await snapshot.restoreCredentials!(header.credentials);
+          return { count, version, encrypted, included };
         }
         hash.update(line + '\n');
         insert(recordFrom(row, options, snapshot));
@@ -167,6 +199,45 @@ function *selectRecords(snapshot: ModelSnapshot, rules: TransferOptions['fields'
   if (missing.size) throw new InvalidDraft('缺少业务唯一键字段：' + [...missing].sort().join('、'));
 }
 
+function summary(counts: Record<string, number>) {
+  const { 'attachments:original': attachments = 0, ...models } = counts;
+  const records = Object.values(models).reduce((total, count) => total + count, 0);
+  return { records, models, attachments };
+}
+
+function confirmation(input: unknown) {
+  if (!object(input) || typeof input.token !== 'string') throw new NonEmptyDirectory('请先预览并确认整份替换');
+  return input.token;
+}
+
+async function previewFile(file: string, options: TransferOptions, snapshot: ModelSnapshot, passphrase?: string) {
+  if (!snapshot.previewReplacement) throw new InvalidDraft('请通过授权操作预览');
+  const counts: Record<string, number> = {};
+  const refs = new Set<string>();
+  const tasks: string[] = [];
+  const messages: string[] = [];
+  const rescheduledPlans: string[] = [];
+  const { version, encrypted, included } = await importFile(file, options, snapshot, true, passphrase, ({ model, ref, fields }) => {
+    counts[model] = (counts[model] ?? 0) + 1;
+    if (model === 'credentials:credential' && typeof fields.ref === 'string') refs.add(fields.ref);
+    if (model === 'tasks:plan' && fields.enabled !== false) rescheduledPlans.push(ref);
+    if (model === 'tasks:run' && (fields.status === 'pending' || fields.status === 'running' || fields.status === undefined)) {
+      tasks.push(ref);
+    }
+    if (model === 'push:reminder' && typeof fields.result === 'string') {
+      const { status } = parseLine(fields.result);
+      if (status === 'pending' || status === 'unconfirmed') messages.push(ref);
+    }
+  });
+  const { token, models, files } = snapshot.previewReplacement(file, version);
+  for (const ref of included) refs.delete(ref);
+  return {
+    token, encrypted, credentials: { included, referencesOnly: [...refs] },
+    incoming: summary(counts), removed: { ...summary(models), files },
+    skipped: { tasks, messages }, rescheduledPlans,
+  };
+}
+
 export function createTransferModule(options: TransferOptions): ProductModule {
   const version = options.dataVersion ?? 1;
   if (!Number.isSafeInteger(version) || version < 1) throw new RangeError('资料版本须为正整数');
@@ -200,16 +271,35 @@ export function createTransferModule(options: TransferOptions): ProductModule {
   return {
     id: 'transfer',
     requires: options.credentials ? ['credentials'] : [],
-    management: options.credentials ? ['exportCredentials', 'import'] : [],
+    management: [
+      ...(options.credentials ? ['exportCredentials'] : []),
+      ...(options.confirmImport ? ['preview', 'cancelImport', 'import'] : options.credentials ? ['import'] : []),
+    ],
     snapshotModels: Object.keys(options.fields),
     operations: {
+      ...(options.confirmImport && {
+        async preview(input, _use, snapshot) {
+          if (!snapshot) throw new Error('请在产品会话中预览');
+          if (snapshot.selectedFile === null) return null;
+          return previewFile(snapshot.selectedFile ?? file, options, snapshot, readPassphrase(input));
+        },
+        cancelImport(input, _use, snapshot) {
+          if (!snapshot?.cancelReplacement) throw new InvalidDraft('请通过授权操作取消');
+          snapshot.cancelReplacement(confirmation(input));
+        },
+      }),
       ...(options.credentials && {
         exportCredentials(input, _use, snapshot) { return exportFile(input, snapshot, true); },
       }),
       export(input, _use, snapshot) { return exportFile(input, snapshot, false); },
       async import(input, _use, snapshot) {
         if (!snapshot) throw new Error('请在产品会话中导入');
-        return importFile(file, options, snapshot, object(input) && input.replace === true, readPassphrase(input));
+        if (options.confirmImport) {
+          if (!snapshot.confirmReplacement) throw new InvalidDraft('请通过授权操作恢复');
+          const selected = snapshot.confirmReplacement(confirmation(input));
+          return (await importFile(selected.file, options, snapshot, true, readPassphrase(input), undefined, selected.version)).count;
+        }
+        return (await importFile(file, options, snapshot, object(input) && input.replace === true, readPassphrase(input))).count;
       },
     },
   };

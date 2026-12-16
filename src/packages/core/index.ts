@@ -48,7 +48,9 @@ async function storageFullError(error: unknown) {
   }
 }
 
-export function openProduct(product: HostProduct, directory: string, options: MigrationOptions = {}) {
+type SessionOptions = MigrationOptions & { selectImportFile?(): Promise<string | null> };
+
+export function openProduct(product: HostProduct, directory: string, options: SessionOptions = {}) {
   if (!options.upgradeId && !options.upgrading) mkdirSync(directory, { recursive: true });
   const actualDirectory = realpathSync.native(directory);
   const lock = lockDirectory(actualDirectory, () => {
@@ -66,7 +68,8 @@ export function openProduct(product: HostProduct, directory: string, options: Mi
   }
 }
 
-function openSession(product: HostProduct, directory: string, lock: DirectoryLock, options: MigrationOptions) {
+function openSession(product: HostProduct, directory: string, lock: DirectoryLock, options: SessionOptions) {
+  const { selectImportFile } = options;
   const maxDraftBytes = product.maxDraftBytes ?? 1024 * 1024;
   if (!Number.isSafeInteger(maxDraftBytes) || maxDraftBytes < 1) throw new RangeError('maxDraftBytes 须为正整数');
   const paused = pausePortableWork(directory, lock, options.portable);
@@ -85,6 +88,10 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
   const { registry, servePage } = database;
   let readBack = false;
   let canUpdateInPlace: HostStartup['canUpdateInPlace'];
+
+  function isConfirmation(module: RegisteredModule, name: string) {
+    return module.id === 'transfer' && name === 'import' && module.management.has('preview') && module.management.has(name);
+  }
 
   async function dispatch(request: Request, url: URL, entry: 'local' | 'guest'): Promise<Response> {
     const { pathname } = url;
@@ -105,6 +112,7 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
     if (scope === 'background' || (scope === 'local' && entry !== 'local')) {
       return rejectedOperation(403, '当前入口无权调用此管理操作');
     }
+    if (restoring) return rejectedOperation(503, '正在恢复资料，请稍后重试');
     const observation = module.observation;
     if (migration.awaitingConfirmation && !observation?.operations.has(name)) return rejectedOperation(503, '请先确认升级成功');
     if (attachment) {
@@ -132,10 +140,14 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
       return enqueue(() => execute(module, operation, null, observation.revision));
     }
     if (request.method !== 'POST') return new Response(null, { status: 405 });
+    if (isConfirmation(module, name)) return submit(request, module, operation, 'confirm');
+    if (id === 'transfer' && name === 'preview' && scope && selectImportFile) {
+      return worker(submit(request, module, operation, 'select'));
+    }
     return schedule(operation, () => submit(request, module, operation));
   }
 
-  async function submit(request: Request, module: RegisteredModule, operation: RegisteredOperation) {
+  async function submit(request: Request, module: RegisteredModule, operation: RegisteredOperation, step?: 'select' | 'confirm') {
     if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
       return new Response(null, { status: 415 });
     }
@@ -147,14 +159,36 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
     } catch {
       return new Response(null, { status: 400 });
     }
-    return execute(module, operation, input);
+    if (step === 'select') {
+      const file = await selectImportFile!();
+      return enqueue(() => execute(module, operation, input, undefined, file));
+    }
+    if (!step) return execute(module, operation, input);
+    if (closed || restoring) return rejectedOperation(503, '资料目录已停止受理操作');
+    if (!database.canConfirm(input)) return rejectedOperation(409, '请先预览并确认整份替换');
+    restoring = true;
+    const restart = started;
+    try {
+      background.abort();
+      // 已接收的操作可能还要入队提交。等它们收尾后，才把替换本身排进事务队列。
+      while (workers.size) await Promise.allSettled(workers);
+      if (closed) return rejectedOperation(503, '资料目录已停止受理操作');
+      return await enqueue(() => execute(module, operation, input));
+    } finally {
+      restoring = false;
+      started = false;
+      if (restart) startBackground();
+    }
   }
 
   async function invoke<T>(module: RegisteredModule, operation: RegisteredOperation, input: unknown,
-    finish: (value: Json | void) => T, mode: 'read' | 'write' = 'write') {
+    finish: (value: Json | void) => T, mode: 'read' | 'write' = 'write', selectedFile?: string | null) {
     if ('transaction' in operation) {
       const run = operation.transaction;
-      return database.transaction(module, async (use, snapshot) => finish(await run(input, use, snapshot)), mode, operation);
+      return database.transaction(module, async (use, snapshot) => {
+        if (selectedFile !== undefined) snapshot.selectedFile = selectedFile;
+        return finish(await run(input, use, snapshot));
+      }, mode, operation);
     }
     let active = true;
     let committed = false;
@@ -187,11 +221,11 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
     }
   }
 
-  async function execute(module: RegisteredModule, operation: RegisteredOperation, input: unknown, revision?: string) {
+  async function execute(module: RegisteredModule, operation: RegisteredOperation, input: unknown, revision?: string, selectedFile?: string | null) {
     try {
       const response = await invoke(module, operation, input, value => {
         return Response.json({ data: value ?? null, version, revision }, { headers: { 'cache-control': 'no-store' } });
-      }, revision === undefined && !migration.awaitingConfirmation ? 'write' : 'read');
+      }, revision === undefined && !migration.awaitingConfirmation ? 'write' : 'read', selectedFile);
       if (migration.awaitingConfirmation && (!launch || launch.matches(module, operation))) readBack = true;
       return response;
     } catch (error) {
@@ -205,7 +239,10 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
 
   let closed = false;
   let started = false;
+  let restoring = false;
+  let background = new AbortController();
   const shutdown = new AbortController();
+  const workers = new Set<Promise<unknown>>();
   const pending = new Set<Promise<unknown>>();
   let tail = Promise.resolve();
   function track<T>(result: Promise<T>) {
@@ -217,26 +254,32 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
     tail = result.then(() => {}, () => {});
     return track(result);
   }
+  function worker<T>(result: Promise<T>) {
+    workers.add(result);
+    return track(result.finally(() => workers.delete(result)));
+  }
   function schedule<T>(operation: RegisteredOperation, work: () => Promise<T>) {
-    return 'transaction' in operation ? enqueue(work) : track(work());
+    return 'transaction' in operation ? enqueue(work) : worker(work());
   }
   function startBackground() {
-    if (paused || started || closed || migration.awaitingConfirmation) return;
+    if (paused || started || closed || restoring || migration.awaitingConfirmation) return;
     started = true;
+    background = new AbortController();
+    const { signal } = background;
     for (const module of product.modules) {
       const run = module.background;
       if (!run) continue;
       const owner = registry.get(module.id)!;
       let active = true;
-      void track(Promise.resolve().then(async () => {
-        if (closed) return;
+      void worker(Promise.resolve().then(async () => {
+        if (signal.aborted) return;
         await run({
           directory,
-          signal: shutdown.signal,
+          signal, shutdownSignal: shutdown.signal,
           changes() {
             if (!active) throw new Error('模块后台运行已结束');
             const observation = owner.observation ??= new ModuleObservation(new Set());
-            return observation.changes(shutdown.signal);
+            return observation.changes(signal);
           },
           async transaction(action) {
             if (!active) throw new Error('模块后台运行已结束');
@@ -247,6 +290,7 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
             const target = registry.get(id);
             const operation = target?.operations.get(name);
             if (!target || !operation) throw new Error('未注册的模块操作：' + id + '/' + name);
+            if (isConfirmation(target, name)) throw new InvalidDraft('请通过授权的页面请求确认整份替换');
             const draft = structuredClone(input);
             try {
               return await schedule(operation, () => invoke(target, operation, draft, value => value));
@@ -272,6 +316,7 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
     if (closed) return closing;
     closed = true;
     shutdown.abort();
+    background.abort();
     function release() {
       try {
         database.close();

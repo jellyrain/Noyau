@@ -31,7 +31,9 @@ type MigrationStep = (
 ## openProduct() {#open-product}
 
 ```ts
-function openProduct(product: HostProduct, directory: string, options?: MigrationOptions): ProductSession
+function openProduct(product: HostProduct, directory: string, options?: MigrationOptions & {
+  selectImportFile?(): Promise<string | null>
+}): ProductSession
 
 interface MigrationOptions {
   portable?: PortableOptions
@@ -49,6 +51,7 @@ interface MigrationOptions {
 | `retryMigration` | 迁移失败并恢复后，用户明确选择重试时传入 `true`。 |
 | `upgradeId` | 由[固定入口](./launcher.md#launch-product)启动候选程序时，将收到的标识原样传入。 |
 | `upgrading` | 自行切换程序并管理升级确认时传入 `true`。 |
+| `selectImportFile` | 自行实现桌面宿主时，在授权的 [Transfer 预览](../extensions/transfer/api.md#preview)请求中打开原生文件选择器，返回所选文件路径或 `null` 表示取消。`runDesktop()` 已提供。省略时读取产品指定的文件。 |
 
 ### 确认便携目录的位置 {#portable}
 

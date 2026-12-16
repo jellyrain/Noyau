@@ -106,7 +106,7 @@ module.exports = {
         return
       }
       const { data } = await response.json()
-      output.textContent = JSON.stringify(data.result ?? data)
+      output.textContent = JSON.stringify(data?.result ?? data)
     } catch {
       output.textContent = '结果待确认，请重新查询'
     }
@@ -146,6 +146,7 @@ const transfer = createTransferModule({
   defaultTags: ['设置'],
   fields: { 'credentials:credential': { ref: ['设置'] } },
   credentials: true,
+  confirmImport: true,
 })
 
 module.exports = {
@@ -153,7 +154,7 @@ module.exports = {
   modules: [credentials, createPushModule([channel]), transfer],
   managementAccess: {
     credentials: { set: 'local', remove: 'local', status: 'local', list: 'local' },
-    transfer: { exportCredentials: 'local', import: 'local' },
+    transfer: { exportCredentials: 'local', preview: 'local', cancelImport: 'local', import: 'local' },
   },
 }
 ```
@@ -165,7 +166,7 @@ module.exports = {
 <label><input id="include" type="checkbox" disabled>迁移 bot</label>
 <label>包口令 <input id="password" type="password" autocomplete="off"></label>
 <button id="backup">导出</button>
-<button id="restore">导入到空目录</button>
+<button id="restore">预览恢复</button>
 <script>
   const include = document.querySelector('#include')
   const password = document.querySelector('#password')
@@ -188,18 +189,35 @@ module.exports = {
     }
     password.value = ''
   }
-  document.querySelector('#restore').onclick = () => {
-    show('transfer/import', password.value ? { passphrase: password.value } : null)
+  document.querySelector('#restore').onclick = async () => {
+    const input = password.value ? { passphrase: password.value } : {}
     password.value = ''
+    const response = await fetch('/api/modules/transfer/preview', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(input),
+    })
+    const output = document.querySelector('output')
+    if (!response.ok) {
+      output.textContent = await response.text()
+      return
+    }
+    const { data } = await response.json()
+    if (!data) return
+    const { token, ...impact } = data
+    if (window.confirm('整份替换并覆盖同名本机凭据？\n' + JSON.stringify(impact, null, 2))) {
+      await show('transfer/import', { ...input, token })
+    } else {
+      await show('transfer/cancelImport', { token })
+    }
   }
 </script>
 ```
 
 1. 在源设备运行 `pnpm exec electron desktop.cjs`，保存 `demo1`。点击「查看可选凭据」，勾选「迁移 bot」，输入独立口令再点击「导出」。页面应显示 `1`，项目根目录出现加密包 `notify.export`。
 2. 在另一台设备准备相同项目、空资料目录和一套独立的本机凭据库。按上面的步骤生成新的本机密钥。只将 `notify.export` 放入目标项目根目录，口令通过另一条安全途径传递。
-3. 在目标端运行 `node receiver.cjs`，另开终端运行 `node server.cjs`。在页面输入包口令，点击「导入到空目录」并发送提醒。接收端应打印「授权版本 1」。反向操作时，也请使用新的目标资料目录和本机库。
+3. 在目标端运行 `node receiver.cjs`，另开终端运行 `node server.cjs`。在页面输入包口令，点击「预览恢复」，核对 `credentials.included` 只列出 `bot`，再确认整份替换并发送提醒。接收端应打印「授权版本 1」。反向操作时，也请使用新的目标资料目录和本机库。
 
-如果只迁移引用，目标端尝试使用本机已有的同名凭据或外部来源。两者都不可用时，页面会提示重新授权。导入带凭据的包会替换本机库中与选中项同名的值。请只导入可信来源的包。[导出与导入参数](../transfer/api.md#export-credentials)
+如果只迁移引用，目标端尝试使用本机已有的同名凭据或外部来源。两者都不可用时，页面会提示重新授权。导入带凭据的包会替换本机库中与选中项同名的值。请只导入可信来源的包。如果导入返回 409，请重新核对预览后再确认。[导出与导入参数](../transfer/api.md#preview)
 
 ## 换到没有本机凭据库的环境
 

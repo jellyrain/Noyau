@@ -102,6 +102,10 @@ export interface CredentialRestore {
 }
 
 export interface ModelSnapshot {
+  selectedFile?: string | null;
+  previewReplacement?(file: string, version: string): { token: string; models: Record<string, number>; files: string[] };
+  confirmReplacement?(token: string): { file: string; version: string };
+  cancelReplacement?(token: string): void;
   withAttachments?(records: Iterable<SnapshotRecord>): Iterable<SnapshotRecord>;
   restoreCredentials?(entries: unknown): Promise<void>;
   exportCredentials?(refs: string[]): Promise<CredentialEntry[]>;
@@ -116,6 +120,7 @@ export type Operation = (input: unknown, use: UseModel, snapshot?: ModelSnapshot
 export interface ModuleRuntime {
   readonly directory: string;
   readonly signal: AbortSignal;
+  readonly shutdownSignal?: AbortSignal;
   changes(): AsyncIterable<void>;
   transaction<T>(run: (use: UseModel) => T | Promise<T>): Promise<T>;
   call(module: string, operation: string, input?: Json): Promise<Json | void>;

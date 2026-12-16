@@ -18,7 +18,7 @@ const inbox = {
   },
 };
 
-function createChecks(channel) {
+function createChecks(channel, backup) {
   return {
     id: 'checks',
     models: [Check, Progress, Event],
@@ -45,6 +45,7 @@ function createChecks(channel) {
       list(_, use) { return use(Check).get({}, { orderBy: { checkedAt: 'desc' } }); },
       updates(_, use) {
         return {
+          ...(backup && { backup: true }),
           progress: use(Progress).get({}, { orderBy: { track: 'asc' } }),
           events: use(Event).get({}, { orderBy: { version: 'desc', track: 'asc' } }),
         };
@@ -61,7 +62,7 @@ function backup(file) {
   const tags = ['检查历史'];
   const version = { track: tags, version: tags, runId: tags };
   const transfer = createTransferModule({
-    product: 'plans', file, defaultTags: tags,
+    product: 'plans', file, defaultTags: tags, confirmImport: true,
     fields: {
       ...taskHistoryFields(tags), ...pushHistoryFields(tags),
       'checks:check': { runId: tags, checkedAt: tags, result: tags },
@@ -69,7 +70,7 @@ function backup(file) {
       'checks:event': version,
     },
   });
-  return { ...transfer, management: ['export', 'import'] };
+  return { ...transfer, management: ['export', ...transfer.management] };
 }
 
 exports.createPlansProduct = function (clock, { channel = inbox, readRelease = localRelease, backupFile } = {}) {
@@ -100,14 +101,14 @@ exports.createPlansProduct = function (clock, { channel = inbox, readRelease = l
   return {
     page: join(__dirname, 'ui'),
     modules: [
-      createChecks(channel.id), tasks,
+      createChecks(channel.id, backupFile), tasks,
       { ...push, management: [...push.management, 'list', 'send'] },
       ...(backupFile ? [backup(backupFile)] : []),
     ],
     managementAccess: {
       checks: { list: 'local', updates: 'local' },
       push: { list: 'local' },
-      ...(backupFile && { transfer: { export: 'local', import: 'local' } }),
+      ...(backupFile && { transfer: { export: 'local', preview: 'local', cancelImport: 'local', import: 'local' } }),
       tasks: {
         listPlans: 'local', createPlan: 'local', updatePlan: 'local', deletePlan: 'local',
         pausePlan: 'local', enablePlan: 'local', run: 'local',

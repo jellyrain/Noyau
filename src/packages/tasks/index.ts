@@ -46,11 +46,11 @@ export interface TaskDefinition {
   run(context: TaskContext): void | Promise<void>;
 }
 
-async function execute(task: TaskDefinition, id: string, input: Json, { signal, transaction, call }: ModuleRuntime) {
+async function execute(task: TaskDefinition, id: string, input: Json, { signal, transaction, call, shutdownSignal }: ModuleRuntime) {
   let status = RunStatus.Pending;
   try {
     if (signal.aborted) return;
-    await task.run({ id, input, signal, call });
+    await task.run({ id, input, signal: shutdownSignal ?? signal, call });
     status = RunStatus.Completed;
   } catch (error) {
     status = signal.aborted ? RunStatus.Running : RunStatus.Unconfirmed;

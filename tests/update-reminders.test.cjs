@@ -169,7 +169,7 @@ test('两端交替强退，合并任务沿用原标识，接管只续发待发�
   }
 });
 
-test('同一份待发历史在原目录接管时续发，在空目录恢复时只供核对，未来新版本照常提醒', { timeout: 10000 }, async t => {
+test('同一份待发历史在原目录接管时续发，整份恢复时只供核对，未来新版本照常提醒', { timeout: 10000 }, async t => {
   const directory = directoryFor(t);
   const clock = planClock(morning);
   const received = [];
@@ -217,9 +217,16 @@ test('同一份待发历史在原目录接管时续发，在空目录恢复时�
     t.diagnostic('原目录接管 ' + JSON.stringify({ resumed, records, received }));
   } finally { await server.close(); }
 
-  server = await serve(product, directoryFor(t), 0);
+  server = await serve(product, directory, 0);
   try {
-    await call('transfer', 'import');
+    await assert.rejects(call('transfer', 'import', { replace: true }), /预览/);
+    const preview = await call('transfer', 'preview');
+    assert.deepEqual(preview.skipped.messages.sort(), pending.map(row => row.id).sort());
+    assert.deepEqual(preview.skipped.tasks, []);
+    assert.deepEqual(preview.rescheduledPlans, [(await plans())[0].id]);
+    assert.equal(preview.removed.models['tasks:run'], 2);
+    assert.equal(preview.incoming.models['tasks:run'], 1);
+    await call('transfer', 'import', { token: preview.token });
     assert.deepEqual(await updates(), saved);
     assert.deepEqual(await call('tasks'), [{ id: first, name, status: 'completed' }]);
     const skipped = await call('push');
@@ -239,12 +246,14 @@ test('同一份待发历史在原目录接管时续发，在空目录恢复时�
     assert.equal(events[0].runId, (await plans())[0].lastRunId);
     assert.equal(records.length, 4);
     assert.deepEqual(received.map(row => row.message), ['正式版 2 已发布', '正式版 2 已发布', '正式版 4 已发布', '正式版 4 已发布']);
-    t.diagnostic('空目录恢复 ' + JSON.stringify({ plan, tasks, events, records, received }));
+    t.diagnostic('整份恢复 ' + JSON.stringify({ plan, tasks, events, records, received }));
   } finally { await server.close(); }
 });
 
 test('在本机页面设置检查范围，查看首次更新并按目标核对提醒和回执', { timeout: 30000 }, async t => {
-  const server = await serve(createPlansProduct(planClock(morning)), directoryFor(t), 0);
+  const directory = directoryFor(t);
+  const product = createPlansProduct(planClock(morning), { backupFile: join(directory, '..', 'backup.jsonl') });
+  const server = await serve(product, directory, 0);
   try {
     const browser = await chromium.launch({ channel: 'chrome' });
     try {
@@ -268,7 +277,51 @@ test('在本机页面设置检查范围，查看首次更新并按目标核对�
       }
       for (const row of await request(['push'], server.url)) await history.getByText(row.id).waitFor();
       await page.setViewportSize({ width: 375, height: 740 });
+      const backup = page.getByRole('region', { name: '备份与恢复' });
+      const click = name => backup.getByRole('button', { name }).click();
+      await click('导出备份');
+      await backup.getByText(/已导出/).waitFor();
+      await click('预览恢复');
+      await backup.getByText(/将移除.*条记录/).waitFor();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await click('取消恢复');
+      await backup.getByText('已取消恢复').waitFor();
+      await click('预览恢复');
+      await backup.getByText(/将移除.*条记录/).waitFor();
+      await request(['tasks', 'createPlan', { name, kind: 'daily', time: '10:00', timeZone: 'Asia/Shanghai' }], server.url);
+      await click('确认整份替换');
+      await backup.getByText(/请重新预览/).waitFor();
+      await click('预览恢复');
+      await click('确认整份替换');
+      await backup.getByText(/已恢复/).waitFor();
+      assert.equal((await request(['tasks', 'listPlans'], server.url)).length, 1);
     } finally { await browser.close(); }
+  } finally { await server.close(); }
+});
+
+test('预览列出等待的检查，恢复后保留任务标识但不重放', async t => {
+  const directory = directoryFor(t);
+  const product = createPlansProduct(planClock(morning), { backupFile: join(directory, '..', 'backup.jsonl') });
+  const source = openProduct(product, directory);
+  let id;
+  try {
+    async function call(path, input = null) {
+      const response = await source.handle(new Request('http://product/api/modules/' + path, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
+      }), 'local');
+      assert.equal(response.status, 200);
+      return (await response.json()).data;
+    }
+    id = await call('tasks/run', { name });
+    await call('transfer/export');
+  } finally { await source.close(); }
+  const server = await serve(product, directoryFor(t), 0);
+  const call = (...args) => request(args, server.url);
+  try {
+    const { token, skipped } = await call('transfer', 'preview');
+    assert.deepEqual(skipped.tasks, [id]);
+    await call('transfer', 'import', { token });
+    assert.deepEqual(await call('tasks'), [{ id, name, status: 'skipped' }]);
+    assert.deepEqual(await call('checks'), []);
   } finally { await server.close(); }
 });

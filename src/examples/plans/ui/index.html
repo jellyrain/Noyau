@@ -41,6 +41,12 @@
     tbody td:last-child { user-select: all }
     .state { font-weight: 600 }
     .warning { color: #934909 }
+    #backup { overflow-wrap: anywhere; border-top: 1px solid #cee0dc; margin-top: 2rem }
+    #backup div { margin-block: .75rem }
+    #backup label { min-width: 0 }
+    #review { border-left: .25rem solid #ba6515; padding-left: 1rem }
+    #confirm { background: #903e10; color: white; border-color: #903e10 }
+    button:disabled { cursor: wait; opacity: .6 }
     @media (max-width: 38rem) {
       body { padding: 1rem }
       form label, form input, fieldset { min-width: 0; max-width: 100% }
@@ -123,6 +129,22 @@
     <thead><tr><th>本机时间</th><th>结果</th><th>状态</th><th>任务标识</th></tr></thead>
     <tbody id="checks"></tbody>
   </table>
+  <section id="backup" aria-labelledby="backup-heading" hidden>
+    <h2 id="backup-heading">备份与恢复</h2>
+    <p>导出会覆盖上次的备份。桌面端预览时请选择备份文件，独立 Server 读取指定的备份。</p>
+    <div class="manual">
+      <label>口令（明文包留空）<input type="password" id="passphrase" autocomplete="off"></label>
+      <button data-operation="export">导出备份</button>
+      <button data-operation="preview">预览恢复</button>
+    </div>
+    <output aria-live="polite"></output>
+    <div id="review" hidden>
+      <strong class="warning">整份替换会移除当前目录中的全部资料，包括备份中没有的内容。</strong>
+      <div id="impact"></div>
+      <button data-operation="cancelImport">取消恢复</button>
+      <button id="confirm" data-operation="import">确认整份替换</button>
+    </div>
+  </section>
   <script type="module" src="./plans.js"></script>
 </body>
 </html>

@@ -346,7 +346,7 @@ test('本机页面能选择每周日期，并将同一计划改成有 UTC 起点
         nextAt: Date.parse('2026-05-31T22:00Z'), catchUp: 'latest', lastRunId: null, lastScheduledAt: null });
       await rows.getByText('修改').click();
       assert.equal(await page.getByLabel('起点（UTC）').inputValue(), '2026-05-31T21:30');
-      await page.getByText('取消').click();
+      await page.getByRole('button', { name: '取消', exact: true }).click();
       assert.equal(await kind.inputValue(), 'daily');
     } finally { await browser.close(); }
   } finally { await server.close(); }

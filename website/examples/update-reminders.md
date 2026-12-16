@@ -39,13 +39,24 @@ node src/examples/plans/index.cjs
 
 接管原资料目录会继续处理已受理任务、补跑计划和投递待发消息。示例允许安全重试，已经保存过的任务标识再次执行时会跳过保存。恢复备份时保留检查记录、更新事件、进度和发送历史。备份里的待发消息改为「已跳过」，计划从恢复后的下一次开始。
 
+### 在页面预览并确认
+
+请在可替换的示例资料上试用。即使备份只包含检查历史，确认操作也会移除当前目录中的所有资料。
+
+1. 等到检查和发送完成，在「备份与恢复」中点击「导出备份」。示例会覆盖 `dist/plans-backup.jsonl`。填写口令可加密整包，后续预览时要重新输入。
+2. 点击「预览恢复」。桌面 App 请选择刚才的文件，独立 Server 直接读取指定的文件。核对要恢复和移除的记录、附件、凭据状态及不会重放的任务和提醒。点击「取消恢复」，原计划继续运行。
+3. 再次预览，新增一条计划后点击「确认整份替换」。页面提示目标资料已变化，新增计划仍在。若替换了备份文件，同样需要重新预览。
+4. 重新预览，确认移除范围包括新增计划后再点击「确认整份替换」。页面显示恢复的记录数，新增计划消失，原计划从下一次开始。
+
+### 对照接管和恢复
+
 在构建后的仓库根目录运行以下测试。测试在临时目录中进行，不会替换示例的资料。它会启动桌面 App、独立 Server 和本机 Chrome，用可控时钟推进日期。
 
 ```sh
 node --test tests/update-reminders.test.cjs
 ```
 
-查看「原目录接管」与「空目录恢复」两段输出。原目录停机一周后只补最近一次检查，两条待发提醒沿用原编号送达。在空目录导入同一份备份时，旧提醒的 `attempts` 仍是 0。到次日上海时间 09:00 发现正式版 4 后，才会为两个目标各送一条新提醒。
+查看「原目录接管」与「整份恢复」两段输出。原目录停机一周后只补最近一次检查，两条待发提醒沿用原编号送达。预览同一份备份会看到两条不再重发的提醒。确认整份替换后，旧提醒的 `attempts` 仍是 0。到次日上海时间 09:00 发现正式版 4 后，才会为两个目标各送一条新提醒。
 
 ## 示例方法 {#api}
 
@@ -61,7 +72,7 @@ const product = createPlansProduct(undefined, { backupFile: 'dist/plans-backup.j
 | `clock` | 可选的 [TaskClock](../extensions/tasks/api.md)，省略时使用系统时钟 |
 | `options.readRelease(input, signal)` | 可选的更新源函数，接收检查范围与中止信号，返回 `{ latest: number, preview: number }` 或相应的 Promise。默认读取本地文件 |
 | `options.channel` | 可选的 [PushChannel](../extensions/push/api.md)，默认使用本机模拟收件箱 `inbox` |
-| `options.backupFile` | 可选的备份文件路径。提供后注册 Transfer，导出标记为「检查历史」 |
+| `options.backupFile` | 可选的备份文件路径。提供后注册 Transfer 并启用确认流程，导出标记为「检查历史」 |
 
 ## 示例 HTTP 端点 {#http}
 
@@ -87,11 +98,13 @@ console.table(await query('push/list', { target: '开发组' }))
 | 路径 | 正文 | 返回值 |
 | --- | --- | --- |
 | `/api/modules/checks/list` | `null` | 按检查时间倒序的 `{ $ref, runId, checkedAt, result }[]`，时间为毫秒时间戳 |
-| `/api/modules/checks/updates` | `null` | `{ progress, events }`，两项都是 `{ $ref, track, version, runId }[]`。前者按类型保留最近的检查，后者记录首次发现 |
+| `/api/modules/checks/updates` | `null` | `{ progress, events, backup? }`，提供备份路径时 `backup` 为 `true`。前两项都是 `{ $ref, track, version, runId }[]`。前者按类型保留最近的检查，后者记录首次发现 |
 | `/api/modules/tasks/run` | `{"name":"检查更新","input":"全量"}` | 新受理或已合并的任务标识 |
 | `/api/modules/push/list` | `null` 或 `{"target":"开发组"}` | 可见发送记录，含目标、提醒编号、去重键、尝试次数和结果 |
-| `/api/modules/transfer/export` | `null` | 写入指定备份文件的记录数，同名文件会被替换 |
-| `/api/modules/transfer/import` | `null` | 从指定备份文件恢复到空目录的记录数 |
+| `/api/modules/transfer/export` | `null` 或 `{ passphrase: string }` | 写入指定备份文件的记录数，同名文件会被替换 |
+| `/api/modules/transfer/preview` | `null` 或 `{ passphrase: string }` | [预览结果](../extensions/transfer/api.md#preview)，取消选包时为 `null` |
+| `/api/modules/transfer/cancelImport` | `{ token: string }` | `null`，取消对应预览 |
+| `/api/modules/transfer/import` | `{ token: string, passphrase?: string }` | 核对通过后整份恢复的对象数 |
 
 创建、修改计划和手动运行时，`input` 可选 `"日常"`（正式版）、`"预览"`（预览版）、`"全量"`（全部版本）或 `null`（单独检查正式版）。保存检查结果的 `checks.save` 仅供后台调用。[计划管理](../extensions/tasks/http.md#plans) · [发送记录](../extensions/push/http.md) · [备份导入](../extensions/transfer/http.md#import)
 
@@ -105,3 +118,15 @@ console.table(await query('push/list', { target: '开发组' }))
 | 独立 Server | `tasks:run/8552ddab-ee32-465d-ad5f-1c38410cbd6b` | `push:reminder/587dc1c4-ec61-4657-8a23-d416ab50ed04` |
 
 两次接管均读回正式版 2 和预览版 3。合并任务从 `pending` 进入 `running`，最后为 `completed`，两条计划都排到了 6 月 5 日。每轮实收四条，每个编号只出现一次。三条记录为 `accepted`，上表中的一条为 `unconfirmed`。再次运行测试时标识会变化。
+
+### 复验恢复中的变化
+
+在仓库根目录运行下面的测试，使用独立的临时资料目录。
+
+```sh
+node --test tests/restore-preview.test.cjs tests/attachment-transfer.test.cjs tests/credential-transfer.test.cjs tests/update-reminders.test.cjs
+```
+
+本次在 Windows 上复验时，Server 正在保存一条记录和一份渠道回执。确认后，新写入收到 HTTP 503。在途记录和回执都保存完毕，原确认收到 409，重新打开页面仍可查看两项结果。改动未选模型、修改其他文件或换成另一份有效导出包，也都需要重新预览。取消或口令错误后，测试收件端仍认出原授权。
+
+只选「公开」标记时，预览列出两条笔记、一份原件，以及将移除的一条旧笔记、一份旧原件和一个文件。Server 在整理记录时强退，桌面 App 接管后读到旧笔记和 PNG。在移除旧资料时强退，接管后读到两条公开笔记和共用的 GIF。草稿没有进入导出包。

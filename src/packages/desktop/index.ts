@@ -21,7 +21,13 @@ export async function runDesktop(product: DesktopProduct, directory: string, opt
   await app.whenReady();
   let session: ReturnType<typeof openProduct>;
   try {
-    session = openProduct(product, directory, { ...options, upgrading: !!options?.confirmUpgrade });
+    session = openProduct(product, directory, {
+      ...options, upgrading: !!options?.confirmUpgrade,
+      async selectImportFile() {
+        const result = await dialog.showOpenDialog({ title: '选择要恢复的导出包', properties: ['openFile'] });
+        return result.canceled ? null : result.filePaths[0] ?? null;
+      },
+    });
   } catch (error) {
     if (product.tray) app.releaseSingleInstanceLock();
     if (!options?.upgradeId && (error instanceof DataDirectoryInUseError || error instanceof MigrationRecoveryError)) {

@@ -172,10 +172,47 @@ notes[0].photo === notes[1].photo // true
 
 ## 导入已有资料的目录
 
-目标目录已有资料时，新格式包默认返回 HTTP 409。产品应先向用户说明替换范围，在用户确认后传入 `{ replace: true }`。
+已有资料时，先让用户看清哪些内容会被移除。在上面的显示名称示例中，给 `createTransferModule()` 的选项加上 `confirmImport: true`，并将产品入口的导出改为以下内容。
+
+```js [product.cjs]
+module.exports = {
+  page: join(__dirname, 'ui'),
+  modules: [settings, transfer],
+  managementAccess: {
+    transfer: { preview: 'local', cancelImport: 'local', import: 'local' },
+  },
+}
+```
+
+在测试目录重新启动 `node import-server.cjs`，保留上面导出的 `settings.export.jsonl`。在本机页面的控制台执行以下代码。桌面 App 会弹出文件选择器，独立 Server 直接使用产品入口指定的文件。
+
+```js
+async function restore(operation, input = null) {
+  const response = await fetch('/api/modules/transfer/' + operation, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  if (!response.ok) throw new Error(await response.text())
+  return (await response.json()).data
+}
+
+const preview = await restore('preview')
+if (preview) {
+  const { token, ...impact } = preview
+  const confirmed = window.confirm('整份替换将移除当前全部资料。\n' + JSON.stringify(impact, null, 2))
+  console.log(await restore(confirmed ? 'import' : 'cancelImport', { token }))
+}
+```
+
+`incoming.models` 应显示一条 `settings:profile`，`removed` 列出当前资料。取消返回 `null`，原资料保持不变。重新预览并确认后返回 `1`。在「检查更新」示例中还能[查看不会重复执行的任务和提醒](../../examples/update-reminders.md#restore)。
+
+确认后，运行端暂停受理新工作，等已接收的写入和发送结束，再重新核对资料目录和导出包。后台刚写回的回执也会使预览失效。遇到 HTTP 409，请重新展示替换范围并取得确认。失败后原调度继续，别自动重试替换。
 
 ::: warning 整份替换的范围
 即使包中只包含「设置」，整份替换也会移除目标资料目录内原有的其他记录、附件和未完成任务。需要保留目标内容时，请改用空资料目录。
 :::
 
-[查看导入确认和口令示例](./api.md#import) · [在最小笔记中导出并读回附件](../../examples/features.md#transfer)
+未启用 `confirmImport` 的产品仍可使用原有的[导入方式](./api.md#import)。
+
+[查看预览和口令参数](./api.md#preview) · [在最小笔记中导出并读回附件](../../examples/features.md#transfer)

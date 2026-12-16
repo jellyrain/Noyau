@@ -1,10 +1,12 @@
-import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { basename, join } from 'node:path';
 import { readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import {
   InvalidDraft, NonEmptyDirectory, type Collection, type CredentialRestore, type MigrationCollection,
   type MigrationStep, type Model, type ModelFields, type ModelSnapshot, type UseModel,
 } from '@rain-noyau/extension-contract';
+import { inspectFiles } from './migration-checkpoint';
 import { attachmentChecks } from './attachments';
 import { createCollection, type StoredModel } from './collection';
 import { registerModules, type RegisteredModule, type RegisteredOperation } from './modules';
@@ -42,13 +44,25 @@ function openStorage(directory: string, modules: readonly RegisteredModule[], mi
     throw error;
   }
 
+  function tables() {
+    return db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'").all()
+      .map(row => String(row.name));
+  }
+  function modelCounts() {
+    const models: Record<string, number> = {};
+    for (const name of tables()) {
+      if (name.split(':').length !== 2) continue;
+      const count = Number(db.prepare('SELECT COUNT(*) AS total FROM "' + name.replaceAll('"', '""') + '"').get()!.total);
+      if (count) models[name] = count;
+    }
+    return models;
+  }
   function directoryHasData() {
     const internalFiles = new Set(['noyau.sqlite', 'noyau.sqlite-journal', ...directoryLockFiles]);
     if (readdirSync(directory).some(file => !internalFiles.has(file))) return true;
-    const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'").all();
-    return tables.some(({ name }) => db.prepare('SELECT 1 FROM "' + String(name).replaceAll('"', '""') + '" LIMIT 1').get());
+    return tables().some(name => db.prepare('SELECT 1 FROM "' + name.replaceAll('"', '""') + '" LIMIT 1').get());
   }
-  return { db, collections, sources, attachments, directoryHasData };
+  return { db, collections, sources, attachments, directoryHasData, modelCounts };
 }
 
 export function runMigrationStep(directory: string, step: MigrationStep) {
@@ -82,6 +96,23 @@ export function runMigrationStep(directory: string, step: MigrationStep) {
 }
 
 export function openDatabase(directory: string, modules: readonly RegisteredModule[], lock: DirectoryLock, migrating = false) {
+  let revision = 0;
+  let preview: { token: string; file: string; version: string; target: string } | undefined;
+  function inspectTarget(stage?: string) {
+    const files = readdirSync(directory).filter(name => name !== stage &&
+      !directoryLockFiles.has(name) && name !== 'noyau.sqlite' && name !== 'noyau.sqlite-journal');
+    const target = revision + ':' + inspectFiles(directory, files).digest;
+    return { target, files };
+  }
+  function checkTarget(target: string, stage?: string) {
+    if (inspectTarget(stage).target !== target) throw new NonEmptyDirectory('目标资料已变化，请重新预览并确认');
+  }
+  function takePreview(token: string) {
+    if (!preview || preview.token !== token) throw new NonEmptyDirectory('请重新预览并确认整份替换');
+    const selected = preview;
+    preview = undefined;
+    return selected;
+  }
   const credentials = modules.find(module => module.exportCredentials);
   const push = modules.find(module => module.registerPush);
   function reopen(checkMigration = false) {
@@ -93,6 +124,9 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
     mode: 'read' | 'write' = 'write', operation?: RegisteredOperation) {
     const original = live ??= reopen();
     let current = original;
+    let stage: string | undefined;
+    let confirmed: string | undefined;
+    let modified = module === credentials && (operation === module.operations.get('set') || operation === module.operations.get('remove'));
     let active = true;
     const changed = new Set<ModuleObservation>();
     const restored = new Set<RegisteredModule>();
@@ -109,6 +143,7 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
       if (writeFailure) throw writeFailure.error;
     }
     function markChanged(owner: RegisteredModule) {
+      modified = true;
       if (owner.observation) changed.add(owner.observation);
     }
     function checkActive(storage = current) {
@@ -213,7 +248,9 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
         checkWritable();
         if (current !== original) throw new Error('本次操作已开始替换资料目录');
         try {
-          current = openStorage(lock.beginReplacement(), modules);
+          const folder = lock.beginReplacement();
+          stage = basename(folder);
+          current = openStorage(folder, modules);
           current.db.exec('BEGIN');
           restored.clear();
         } catch (error) {
@@ -246,6 +283,27 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
     let vault: CredentialRestore | undefined;
     const authorized = (name: string) => module.id === 'transfer' && module.management.has(name) &&
       operation === module.operations.get(name);
+    if (authorized('preview')) {
+      preview = undefined;
+      snapshot.previewReplacement = (file, version) => {
+        checkActive();
+        const { target, files } = inspectTarget();
+        const models = current.modelCounts();
+        preview = { token: randomUUID(), file, target, version };
+        return { token: preview.token, models, files };
+      };
+    }
+    if (authorized('cancelImport')) snapshot.cancelReplacement = token => {
+      checkActive();
+      takePreview(token);
+    };
+    if (authorized('import')) snapshot.confirmReplacement = token => {
+      checkWritable();
+      const selected = takePreview(token);
+      confirmed = selected.target;
+      checkTarget(confirmed);
+      return { file: selected.file, version: selected.version };
+    };
     if (authorized('exportCredentials') && credentials?.exportCredentials) {
       const backup = credentials.exportCredentials;
       snapshot.exportCredentials = refs => {
@@ -290,6 +348,7 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
       }
       if (restored.size) current.attachments?.checkAll(includeAttachments);
       if (current !== original) {
+        if (confirmed) checkTarget(confirmed, stage);
         current.db.exec('COMMIT');
         current.db.close();
         current = original;
@@ -299,6 +358,7 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
         live = reopen();
         modules.forEach(markChanged);
       } else original.db.exec('COMMIT');
+      if (modified) revision++;
       for (const observation of changed) observation.changed();
       return result;
     } catch (error) {
@@ -312,5 +372,8 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
       active = false;
     }
   }
-  return { transaction, close: () => live?.db.close() };
+  function canConfirm(input: unknown) {
+    return preview && input && typeof input === 'object' && 'token' in input && input.token === preview.token;
+  }
+  return { transaction, canConfirm, close: () => live?.db.close() };
 }
