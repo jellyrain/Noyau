@@ -11,7 +11,15 @@ export class ModuleObservation {
     for (const wake of this.waiters) wake();
   }
 
-  wait(since: string | null, signal: AbortSignal) {
+  async *changes(signal: AbortSignal) {
+    while (!signal.aborted) {
+      const revision = this.revision;
+      yield;
+      await this.wait(revision, signal, false);
+    }
+  }
+
+  wait(since: string | null, signal: AbortSignal, poll = true) {
     if (since !== this.revision || signal.aborted) return;
     return new Promise<void>(resolve => {
       const wake = () => {
@@ -20,7 +28,7 @@ export class ModuleObservation {
         signal.removeEventListener('abort', wake);
         resolve();
       };
-      const timer = setTimeout(wake, 5_000);
+      const timer = poll ? setTimeout(wake, 5_000) : undefined;
       this.waiters.add(wake);
       signal.addEventListener('abort', wake, { once: true });
     });

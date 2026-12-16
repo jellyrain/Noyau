@@ -5,10 +5,30 @@
 从 `@rain-noyau/push` 导入。将返回的模块放进共享产品入口的 `modules`。
 
 ```ts
-function createPushModule(channels: readonly PushChannel[]): ProductModule
+function createPushModule(
+  channels: readonly PushChannel[],
+  options?: { reliable?: boolean },
+): ProductModule
 ```
 
-`channels` 包含产品选择的推送实现包。每个实现提供唯一的稳定标识，以及可用性检查和发送方法。注册时只登记渠道，直到产品发起发送才调用它。返回的模块标识为 `push`。
+`channels` 包含产品选择的推送实现包。每个实现提供唯一的稳定标识，以及可用性检查和发送方法。返回的模块标识为 `push`。默认只接入即时发送。传入 `{ reliable: true }` 后，业务模块可在保存时登记待发消息，当前持有资料目录的运行端就绪后会处理已保存的待发消息。
+
+## registerPush() {#register-push}
+
+业务模块从 `@rain-noyau/push` 导入。完整示例见[让提醒随业务保存一起生效](./index.md#reliable)。
+
+```ts
+type ReliablePushRequest = PushRequest & { dedupKey: string }
+function registerPush(use: UseModel, input: ReliablePushRequest): PushRecord
+```
+
+- `use` 是当前 [Operation](../../api/product-entry.md#operation) 或事务回调接收的函数，只在该次事务内有效。
+- `input` 包含已注册的 `channel`、目标 `target`、正文 `message` 和 `dedupKey`。推送去重键是有效 Unicode 文本，至少包含一个非空白字符，不能含 U+0000。可用稳定的业务事件编号生成它。
+- 同步返回一条 `PushRecord`。首次登记时状态为 `pending`。保存失败会同时撤销业务变更和登记。保存成功后，运行端才会检查渠道并发送。业务保存成功和渠道返回 `accepted` 要分别核对。
+
+同一资料目录内按渠道、目标、推送去重键识别重复登记。目标对象的字段顺序不影响判断，数组元素的顺序会影响判断。同文重试返回原记录及当前结果。正文不同会抛出 `InvalidDraft`，即使业务代码捕获了冲突，本次保存仍会撤销。给另一个目标发送时可以沿用同一个键。要明确再发一次，使用新键。
+
+未启用可靠推送、首次登记的渠道未注册或输入无效时，登记会抛出 `InvalidDraft`。业务模块无法通过登记函数访问推送模块的模型。
 
 ## PushChannel
 
@@ -30,7 +50,7 @@ interface PushChannel {
 ```
 
 - `id` 使用有效 Unicode 文本，至少含一个非空白字符，且不能含空字符（U+0000）。
-- `availability()` 在当前运行端检查所需配置和能力。返回 `available: false` 时提供原因，框架记录 `unavailable` 并将原因交给产品。检查抛错也按本端不可用处理。
+- `availability()` 在当前运行端检查所需配置和能力。返回 `available: false` 时提供原因。即时发送记录为 `unavailable`，可靠推送保留原目标的 `pending` 记录。检查抛错也按本端不可用处理。
 - `send()` 接收产品指定的目标和消息。目标可以是名称，也可以是渠道认识的 JSON 对象，例如 `{ group: "编辑组" }`。网络渠道可以把 `signal` 与自己的超时信号传给请求，以响应宿主退出。
 
 | 渠道观察到的结果 | 应返回的结果 |
@@ -46,8 +66,16 @@ interface PushChannel {
 产品页面从 `@rain-noyau/push/client` 导入这两个方法。请求和记录类型从 `@rain-noyau/push` 导入。
 
 ```ts
-type PushResult = ChannelResult | { status: 'unavailable'; reason: string }
-type PushRecord = { id: string; channel: string; target: PushMessage['target']; result: PushResult }
+type PushResult = ChannelResult
+  | { status: 'unavailable'; reason: string }
+  | { status: 'pending'; reason?: string }
+type PushRecord = {
+  id: string
+  channel: string
+  target: PushMessage['target']
+  dedupKey?: string
+  result: PushResult
+}
 
 function sendPush(input: PushRequest): Promise<PushRecord>
 function listPushRecords(): Promise<PushRecord[]>
@@ -55,6 +83,18 @@ function listPushRecords(): Promise<PushRecord[]>
 
 `sendPush()` 每次调用发起一次新的发送。框架先将渠道和目标随资料目录保存，再调用可用渠道，并在记录最终结果后返回。服务拒绝或请求断线时，Promise 也会兑现，产品可查看 `result.status`。选用未注册的渠道时，请求被拒绝。
 
-`listPushRecords()` 无参数，返回当前资料目录中的发送记录。可用 `id` 核对同一次发送。渠道还在等待回执时也能查到该条记录，此时状态为 `unconfirmed`。回执丢失或换端后，先重读记录；打开资料目录和查询都不会触发重发。
+`listPushRecords()` 无参数，返回当前资料目录中的发送记录。可靠推送记录包含 `dedupKey`，已登记但尚未开始发送时为 `pending`，渠道暂不可用时可查看 `reason`。可用 `id` 核对同一次发送。渠道还在等待回执时也能查到该条记录，此时状态为 `unconfirmed`。回执丢失或换端后，先重读记录。查询不会触发重发。
 
 后台任务可以通过 `await call('push', 'send', input)` 与 `await call('push', 'list')` 取得相同的记录。产品若声明任务可安全重试，需要确保按原任务标识重跑时也能避免重复产生业务副作用。[后台任务的重试约定](../tasks/api.md)
+
+## clearPushHistory() {#clear-history}
+
+产品页面从 `@rain-noyau/push/client` 导入。后台可以调用 `await call('push', 'clearHistory')`。
+
+```ts
+function clearPushHistory(): Promise<number>
+```
+
+无参数，返回这次清理的记录数。保留待发和发送结果待确认的记录。清理可靠推送历史时移除消息正文，保留识别同一次登记所需的信息、正文摘要和原回执。再次登记同一提醒仍会返回原记录，不会将它重新加入列表或再次发送。
+
+这是管理操作，默认仅后台可用。要向桌面 App 和独立 Server 本机入口开放，在产品入口声明 `managementAccess: { push: { clearHistory: 'local' } }`。

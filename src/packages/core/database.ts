@@ -43,6 +43,7 @@ function openStorage(directory: string, modules: readonly RegisteredModule[]) {
 }
 
 export function openDatabase(directory: string, modules: readonly RegisteredModule[], lock: DirectoryLock) {
+  const push = modules.find(module => module.registerPush);
   function reopen() {
     lock.recover();
     return openStorage(directory, modules);
@@ -135,7 +136,22 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
     }
     original.db.exec('BEGIN');
     try {
-      const result = await run(scopedUse(module), snapshot);
+      const use = scopedUse(module);
+      let registrationFailure: { error: unknown } | undefined;
+      if (push?.registerPush) {
+        const register = push.registerPush;
+        use.registerPush = input => {
+          checkWritable();
+          try {
+            return register(input, scopedUse(push));
+          } catch (error) {
+            registrationFailure ??= { error };
+            throw error;
+          }
+        };
+      }
+      const result = await run(use, snapshot);
+      if (registrationFailure) throw registrationFailure.error;
       for (const owner of restored) await owner.afterRestore?.(scopedUse(owner));
       if (current !== original) {
         current.db.exec('COMMIT');

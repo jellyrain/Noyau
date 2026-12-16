@@ -6,6 +6,9 @@
 | --- | --- | --- |
 | `POST /api/modules/push/send` | `{"channel":"inbox","target":"值班组","message":"笔记导出完成"}` | 本次发送的 `PushRecord` |
 | `POST /api/modules/push/list` | `null` | 当前资料目录中的 `PushRecord[]`，空目录返回 `[]` |
+| `POST /api/modules/push/clearHistory` | `null` | [已清理的记录数](./api.md#clear-history)。默认不向页面开放，未获授权返回 HTTP 403。 |
+
+[可靠推送登记](./api.md#register-push)在业务保存操作的事务中执行，没有独立的登记端点。页面调用产品自定义的业务保存端点。遇到推送去重键冲突时，业务保存返回 HTTP 400，本次变更全部撤销。通过 `list` 核对可靠推送的 `dedupKey`、目标和结果，`pending` 表示已保存但尚未开始发送。
 
 例如，发送被渠道接受后，响应含有框架的版本和已保存的记录。
 

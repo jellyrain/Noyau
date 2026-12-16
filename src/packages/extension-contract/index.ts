@@ -45,7 +45,10 @@ export interface Collection<F extends ModelFields> {
   remove(where: Where<F>): number;
 }
 
-export type UseModel = <F extends ModelFields>(model: Model<F>) => Collection<F>;
+export interface UseModel {
+  <F extends ModelFields>(model: Model<F>): Collection<F>;
+  registerPush?(input: Json): Json;
+}
 export interface SnapshotRecord {
   model: string;
   ref: string;
@@ -62,6 +65,7 @@ export type Operation = (input: unknown, use: UseModel, snapshot?: ModelSnapshot
 
 export interface ModuleRuntime {
   readonly signal: AbortSignal;
+  changes(): AsyncIterable<void>;
   transaction<T>(run: (use: UseModel) => T | Promise<T>): Promise<T>;
   call(module: string, operation: string, input?: Json): Promise<Json | void>;
 }
@@ -74,6 +78,7 @@ export interface ProductModule {
   requires?: readonly string[];
   models?: readonly Model[];
   snapshotModels?: readonly string[];
+  registerPush?(input: Json, use: UseModel): Json;
   afterRestore?(use: UseModel): void | Promise<void>;
   operations: Readonly<Record<string, Operation>>;
   actions?: Readonly<Record<string, ModuleAction>>;

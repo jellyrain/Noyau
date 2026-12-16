@@ -35,10 +35,15 @@ const Note = defineModel('note', { title: '', archived: false, tags: [] })
 `use` 由框架传给[模块操作](./product-entry.md#operation)或后台事务回调。
 
 ```ts
-type UseModel = <F extends ModelFields>(model: Model<F>) => Collection<F>
+interface UseModel {
+  <F extends ModelFields>(model: Model<F>): Collection<F>
+  registerPush?(input: Json): Json
+}
 ```
 
 传入当前模块注册的模型，返回对应的集合。集合只能在当前操作或事务内使用，结束后失效。
+
+启用可靠推送后，事务中的 `use` 还支持登记待发消息。业务模块使用推送规范包提供的 [registerPush(use, input)](../extensions/push/api.md#register-push) 获取带类型的返回记录。
 
 以下集合方法中的 `F` 表示模型的默认字段，`Properties<F>` 表示对应的可写字段类型，`Saved<F>` 则在字段上增加只读的 `$ref`。
 
