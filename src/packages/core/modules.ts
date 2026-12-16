@@ -1,4 +1,4 @@
-import type { ManagementAccess, Model, ModuleAction, Operation, ProductEntry } from '@rain-noyau/extension-contract';
+import type { ManagementAccess, Model, ModuleAction, Operation, ProductEntry, ProductModule } from '@rain-noyau/extension-contract';
 import { ModuleObservation } from './observation';
 
 const moduleId = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
@@ -11,6 +11,7 @@ export interface RegisteredModule {
   observation?: ModuleObservation;
   models: Set<Model>;
   snapshotModels: Set<string>;
+  afterRestore?: ProductModule['afterRestore'];
   id: string;
 }
 
@@ -52,6 +53,7 @@ export function registerModules({ modules, managementAccess = {} }: ProductEntry
     registry.set(module.id, {
       id: module.id, operations, models, snapshotModels: new Set(module.snapshotModels),
       management,
+      afterRestore: module.afterRestore,
       observation: observable.size ? new ModuleObservation(observable) : undefined,
     });
   }

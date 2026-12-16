@@ -39,6 +39,38 @@ function fixture(t, addressTags = ['设置'], options = {}) {
   return { root, file, open, closeLast: () => sessions.pop().close() };
 }
 
+test('接管保留待办进度，备份恢复在发布前将导入的待办转为历史', async t => {
+  const { file, open, closeLast } = fixture(t);
+  const Work = defineModel('work', { status: 'pending' });
+  const work = {
+    id: 'queue', models: [Work],
+    operations: {
+      add(_, use) { return use(Work).create({}); },
+      list(_, use) { return use(Work).get({}); },
+    },
+    afterRestore(use) {
+      use(Work).update({ status: 'pending' }, { status: 'skipped' });
+    },
+  };
+  const transfer = createTransferModule({
+    file, product: 'example', defaultTags: ['历史'], fields: { 'queue:work': { status: ['历史'] } },
+  });
+  const modules = [work, transfer];
+  const source = open('source', modules);
+  const original = await source('queue', 'add');
+  await source('transfer', 'export');
+  await closeLast();
+  const takeover = open('source', modules);
+  assert.deepEqual(await takeover('queue', 'list'), [original]);
+  const target = open('target', modules);
+  await target('transfer', 'import');
+  const history = [{ ...original, status: 'skipped' }];
+  assert.deepEqual(await target('queue', 'list'), history);
+  await target('queue', 'add');
+  await target('transfer', 'import', { replace: true });
+  assert.deepEqual(await target('queue', 'list'), history);
+});
+
 test('并发保存标题和附件时导出，空目录读回同一版笔记与设置，排队发送和任务进度留在源端', async t => {
   const { root, open } = fixture(t);
   const { modules } = createNotesProduct('vue', join(root, 'source'));
