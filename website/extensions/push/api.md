@@ -110,7 +110,7 @@ interface PushChannel {
   readonly id: string
   readonly credentialRefs?: readonly string[]
   readonly deduplicates?: boolean
-  validateTarget?(target: PushMessage['target']): string | undefined
+  validateTarget?(target: PushMessage['target'], credentialRef?: string): string | undefined
   testConnection?(signal: AbortSignal, credential?: PushCredential): ChannelAvailability | Promise<ChannelAvailability>
   availability(signal: AbortSignal, credential?: PushCredential): ChannelAvailability | Promise<ChannelAvailability>
   send(input: PushMessage, signal: AbortSignal, reminderId?: string, credential?: PushCredential): ChannelResult | Promise<ChannelResult>
@@ -121,7 +121,7 @@ interface PushChannel {
 - `credentialRefs` 列出产品允许本渠道使用的凭据引用。传入时必须启用 `managed`，并提供非空列表。每个引用的文本要求与 `id` 相同。未声明时，渠道方法的 `credential` 为 `undefined`。
 - 每次检查或投递前，框架按保存的引用向当前端取值。渠道的检查和本次发送共用只读的 `credential`。仅用 `value` 向受信任的服务鉴权，避免在日志、回执和错误中包含任何敏感内容。传入凭据时，框架不回显抛出的异常，并会隐藏包含完整凭据原文的 `reason` 或 `receipt`。渠道仍应自行过滤服务返回的内容。
 - `deduplicates` 默认为 `false`。仅当渠道能保证同一 `reminderId` 的重复请求不会产生多条消息时才声明为 `true`。这项保证必须覆盖两端交接和进程重启。
-- `validateTarget()` 在保存目标前同步检查其格式。返回 `undefined` 表示通过，返回错误说明时拒绝保存。实现应只接受产品允许的目标，服务地址和鉴权信息由宿主提供。
+- `validateTarget()` 在保存目标前同步检查其格式。使用凭据引用的渠道还会收到 `credentialRef`，并在每次取用凭据前重新校验，方便核对[应用和凭据引用的组合](../push-qq-bot/api.md)。返回 `undefined` 表示通过，返回错误说明时拒绝保存。实现应只接受产品允许的目标，服务地址和鉴权信息由宿主提供。
 - `testConnection()` 在启用状态和本端可用性检查通过后，单独检查连接并返回结果。没有提供此方法时，测试会提示渠道不支持连接检查。检查和发送返回的原因及回执会展示给用户，请勿包含凭据。
 - `availability()` 在当前运行端检查所需配置和能力。返回 `available: false` 时提供原因。即时发送记录为 `unavailable`，可靠推送保留原目标的 `pending` 记录。检查抛错也按本端不可用处理。
 - `send()` 接收产品指定的目标和消息。目标可以是名称，也可以是渠道认识的 JSON 对象，例如 `{ group: "编辑组" }`。网络渠道可以把 `signal` 与自己的超时信号传给请求，以响应宿主退出。可靠推送的第三个参数 `reminderId` 是该条推送记录的 `id`，所有尝试都使用同一个编号。即时发送时它为 `undefined`。
