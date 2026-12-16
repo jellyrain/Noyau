@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { copyFileSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { launchProduct, type CandidateInfo, type ProductLauncher, type UpgradeDeclaration } from '@rain-noyau/core';
 import type { DesktopProduct } from './index';
 import { fileName, platform, productVersion, readPackage, sha256, type DesktopTarget, type Format } from './artifact';
@@ -46,7 +46,7 @@ export function loadProduct(program: string, directory: string, format: Format, 
 function unpackProgram(file: string, stage: string, { product, format, portable }: DesktopTarget, version: string, directory: string) {
   const root = portable ? product + '/program' : product;
   if (format === 'exe') execFileSync(file, ['--extract', stage], { windowsHide: true });
-  else execFileSync('tar', ['-xf', file, '-C', stage, root + '/current'], { windowsHide: true });
+  else execFileSync('tar', ['-xf', relative(stage, file), root + '/current'], { cwd: stage, windowsHide: true });
   const program = join(stage, root, 'current');
   const pkg = readPackage(join(program, 'resources/app'));
   if (pkg.productName !== product || pkg.version !== version || !pkg.electronVersion ||
@@ -67,9 +67,12 @@ function inspect(file: string, args: string[]) {
     let info: CandidateInfo | undefined;
     child.on('message', (message: { info?: CandidateInfo }) => { if (message.info) info = message.info; });
     child.once('error', reject);
-    child.once('close', code => {
+    child.once('close', (code, signal) => {
       if (code === 0 && info) resolve({ ...info, startupTimeoutMs });
-      else reject(new Error('无法使用配套的 Electron 读取产品升级声明'));
+      else {
+        const reason = child.killed ? '启动超时' : signal ?? (code ? '退出码 ' + code : '未收到声明');
+        reject(new Error('无法使用配套的 Electron 读取产品升级声明：' + reason));
+      }
     });
   });
 }

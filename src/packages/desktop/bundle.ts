@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import {
   closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync,
 } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import { buildPackages, copyProduct, writeJson, type PackageOptions } from '@rain-noyau/core/dist/pack';
 import { fileName, platform, sha256, type Format } from './artifact';
 
@@ -76,7 +76,7 @@ function stage(options: DesktopPackageOptions, directory: string, runtime: Elect
 
 function archiveProduct(content: string, product: string, payload: string, upgrade: DesktopPackageOptions['upgrade']) {
   if (windows) {
-    execFileSync('tar', ['-acf', payload, '-C', content, product]);
+    execFileSync('tar', ['-acf', relative(content, payload), product], { cwd: content });
     return;
   }
   const archive = join(dirname(payload), 'payload.tar');

@@ -19,7 +19,7 @@ const windows = process.platform === 'win32';
 test('解压独立 Server，在本机产品页保存，前台停服后从原命令更新和恢复', async t => {
   if (process.argv[3]) assert.equal(process.arch, process.argv[3]);
   assert.equal(machine().replace('aarch64', 'arm64').replace('x86_64', 'x64'), process.arch);
-  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'noyau server ')));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'noyau server 🌧 ')));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
   const output = process.argv[2] ? resolve(process.argv[2]) : join(root, 'out');
   require(join(example, 'pack.cjs'))(output);

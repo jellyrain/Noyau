@@ -304,4 +304,4 @@ console.table(packDesktop({
 
 把版本改为 `1.1.0`，再次运行 `node pack.cjs`。从移动后的入口安装新版。若在新版的 `confirm` 中返回 `false`，应回到旧版和配套资料。恢复正常确认逻辑，用新输出目录重新构建并安装。再次从移动后的入口打开，应看到新版。固定安装仍按原路径核对资料，不会改用旁边的 `data` 目录。
 
-在 Noyau 仓库构建完成后，可用 `node --test tests/portable.test.cjs tests/portable-package.cjs` 复验。前者使用可控时钟和模拟渠道验证补跑、暂停和续发，后者生成两个版本的真实桌面包，移动目录、打开副本，再核对拒绝升级和成功升级后的正文与浏览器存储。
+在 Noyau 仓库构建完成后，可用 `node --test tests/portable.test.cjs tests/portable-package.cjs` 复验。前者使用可控时钟和模拟渠道验证补跑、暂停和续发，后者生成两个版本的真实桌面包，把目录移到含中文、空格和表情符号的位置，打开副本，再核对拒绝升级和成功升级后的正文与浏览器存储。

@@ -11,6 +11,9 @@
       "path": "src/packages/attachments"
     },
     {
+      "path": "src/packages/cache"
+    },
+    {
       "path": "src/packages/credentials"
     },
     {

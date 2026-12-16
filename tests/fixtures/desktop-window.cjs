@@ -51,7 +51,7 @@ async function main() {
   } else if (result.controls === 'object') {
     async function click(button, event) {
       const changed = once(window, event, { signal: AbortSignal.timeout(3000) });
-      await evaluate(`document.getElementById('${button}').click()`);
+      await evaluate(`setTimeout(() => document.getElementById('${button}').click(), 0)`);
       await changed;
     }
     if (process.platform === 'win32') {
