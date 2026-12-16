@@ -166,10 +166,11 @@ interface ModelSnapshot {
 ```ts
 interface ProductModule {
   afterRestore?(use: UseModel): void | Promise<void>
+  scheduleRestoredPlans?(use: UseModel): undefined
 }
 ```
 
-通过快照导入空目录或整份替换时，核心会等全部记录写入，再依次调用本次有记录导入的各模块的 `afterRestore`。参数 `use` 只能访问本模块的模型。回调完成后提交，抛出错误或返回被拒绝的 Promise 会撤销整次恢复。请只在这里整理资料，避免发起无法撤销的外部请求。
+通过快照导入空目录或整份替换时，核心会等全部记录写入，再依次调用本次有记录导入的各模块的 `afterRestore`。参数 `use` 只能访问本模块的模型。全部回调和资料校验完成后，若导入了任务模块的记录，核心会在提交前同步调用 `tasks` 模块的 `scheduleRestoredPlans(use)`。它用本模块的集合和此时的时钟统一排定下次执行时间，返回 `undefined`。任一步抛出错误或异步回调返回被拒绝的 Promise 会撤销整次恢复。请只在这里整理资料，避免发起无法撤销的外部请求。
 
 例如，将下面的模块加入产品入口，将 `queue:work` 的 `status` 字段加入导出范围。
 

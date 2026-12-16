@@ -107,3 +107,47 @@ test('原目录接管沿用任务标识并补跑，恢复同一备份保留历�
     assert.deepEqual(new Set(records), new Set([...restored, { id: next.runId, name, status: 'completed' }]));
   } finally { await server.close(); }
 });
+
+test('整理备份时跨过每日计划时刻，恢复只安排下一天，不补跑整理期间到期的工作', async t => {
+  const { defineModel } = require('../src/packages/extension-contract');
+  const { openTaskHost } = require('./fixtures/task-host.cjs');
+  const root = mkdtempSync(join(tmpdir(), 'noyau-restore-boundary-'));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+  const clock = planClock('2026-06-01T00:59:59Z');
+  const tags = ['备份'];
+  const Setting = defineModel('setting', { name: '' });
+  const product = {
+    page: join(__dirname, 'fixtures/management-page'),
+    managementAccess: { tasks: { createPlan: 'local', listPlans: 'local' }, transfer: { preview: 'local', import: 'local' } },
+    modules: [
+      createTasksModule([{ name: '检查', run() {} }], { clock }),
+      {
+        id: 'settings', models: [Setting],
+        operations: { create(_, use) { use(Setting).create({ name: '测试' }); } },
+        async afterRestore() {
+          await delay(1);
+          clock.set('2026-06-01T01:00:05Z');
+        },
+      },
+      createTransferModule({
+        product: 'plans', file: join(root, 'plans.jsonl'), defaultTags: tags, confirmImport: true,
+        fields: { ...taskHistoryFields(tags), 'settings:setting': { name: tags } },
+      }),
+    ],
+  };
+  const source = await openTaskHost(product, join(root, 'source'));
+  try {
+    await source.call('tasks', 'createPlan', { name: '检查', kind: 'daily', time: '09:00', timeZone: 'Asia/Shanghai' });
+    await source.call('settings', 'create');
+    await source.call('transfer', 'export');
+  } finally { await source.close(); }
+  const target = await openTaskHost(product, join(root, 'target'));
+  try {
+    const { token } = await target.call('transfer', 'preview');
+    await target.call('transfer', 'import', { token });
+    const [plan] = await target.call('tasks', 'listPlans');
+    assert.equal(plan.nextAt, Date.parse('2026-06-02T01:00Z'));
+    assert.equal(plan.lastRunId, null);
+    assert.deepEqual(await target.read('tasks'), []);
+  } finally { await target.close(); }
+});

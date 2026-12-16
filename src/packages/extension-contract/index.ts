@@ -143,6 +143,7 @@ export interface ProductModule {
   exportCredentials?(refs: string[], use: UseModel): Promise<CredentialEntry[]>;
   registerPush?(input: Json, use: UseModel): Json;
   afterRestore?(use: UseModel): void | Promise<void>;
+  scheduleRestoredPlans?(use: UseModel): undefined;
   operations: Readonly<Record<string, Operation>>;
   actions?: Readonly<Record<string, ModuleAction>>;
   management?: readonly string[];

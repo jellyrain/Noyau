@@ -150,7 +150,7 @@ node --test tests/task-merge.test.cjs
 
 检查更新示例的启动脚本已注册 [Transfer](../transfer/index.md)。用 `taskHistoryFields()` 标记任务和计划，用 `pushHistoryFields()` 标记提醒历史，再标记产品自己的检查记录、进度和更新事件。[核对可靠提醒与备份恢复](../../examples/update-reminders.md#restore)
 
-先调用 `transfer.export`。接管原资料目录时，等待中的任务会继续，已开始的任务按产品的重试声明处理。换到空资料目录调用 `transfer.import`，用 `tasks.list` 核对旧标识。等待中的任务显示为 `skipped`，运行中的任务显示为 `unconfirmed`。历史检查结果仍能读到。已启用的计划从恢复后的下一个时刻开始，暂停的计划保持暂停。
+先调用 `transfer.export`。接管原资料目录时，等待中的任务会继续，已开始的任务按产品的重试声明处理。换到空资料目录调用 `transfer.import`，用 `tasks.list` 核对旧标识。等待中的任务显示为 `skipped`，运行中的任务显示为 `unconfirmed`。历史检查结果仍能读到。已启用的计划从恢复后的下一个时刻开始，暂停的计划保持暂停。例如，恢复每日 9 点的计划时，从 8 点 59 分 59 秒整理到 9 点 00 分 05 秒，下次时间是次日 9 点，当天不补跑。
 
 也可以直接在构建后的仓库根目录运行以下对照用例。它使用临时资料目录，在同一条时间线上分别验证原目录接管和整份恢复。
 

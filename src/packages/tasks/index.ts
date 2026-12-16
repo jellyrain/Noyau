@@ -136,6 +136,8 @@ export function createTasksModule(tasks: readonly TaskDefinition[], { clock = sy
       const runs = use(Runs);
       runs.update({ status: RunStatus.Pending }, { status: RunStatus.Skipped });
       runs.update({ status: RunStatus.Running }, { status: RunStatus.Unconfirmed });
+    },
+    scheduleRestoredPlans(use) {
       restorePlans(use, clock.now());
     },
     management: Object.keys(plans),
