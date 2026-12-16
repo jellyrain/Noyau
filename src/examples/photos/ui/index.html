@@ -3,14 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'">
   <title>离线相册</title>
   <style>
     body { margin: auto; padding: 2rem; max-width: 62rem; background: #f7f7f1; color: #1e362f; font: 1rem/1.6 system-ui }
-    form { display: flex; flex-wrap: wrap; gap: 1rem; align-items: end }
+    form, fieldset div { display: flex; flex-wrap: wrap; gap: 1rem; align-items: end }
     input, button { display: block; font: inherit; padding: .5rem; max-width: 100%; box-sizing: border-box }
     button { background: #17644e; color: white; padding-inline: 1.2rem; border: none; cursor: pointer }
     button:disabled { opacity: .5 }
+    fieldset { margin-block: 1rem; border: 1px solid #bdcec5 }
+    fieldset div { margin-block: .5rem; align-items: center }
     section { display: grid; gap: 1.5rem; grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr)) }
     article { padding: .75rem; background: white; overflow-wrap: anywhere }
     img { width: 100%; height: 12rem; object-fit: contain; background: #ebeee7 }
@@ -25,7 +27,27 @@
     <button>保存笔记</button>
   </form>
   <p role="status"></p>
+  <fieldset hidden>
+    <legend>可重建缓存</legend>
+    <div>
+      <label>缓存容量（字节）<input type="number" min="0" placeholder="不限"></label>
+      <button data-action="capacity">应用容量</button>
+      <span id="total"></span>
+    </div>
+    <div>
+      <span id="thumbnail"></span>
+      <button data-show="thumbnail">显示缩略图</button>
+      <button data-clear="thumbnail">清理缩略图</button>
+    </div>
+    <div>
+      <span id="preview"></span>
+      <button data-show="preview">显示预览图</button>
+      <button data-clear="preview">清理预览图</button>
+    </div>
+    <button data-action="original">显示原图</button>
+  </fieldset>
   <section aria-label="已保存的笔记"></section>
   <script src="./photos.js"></script>
+  <script src="./cache.js"></script>
 </body>
 </html>

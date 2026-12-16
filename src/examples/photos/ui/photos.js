@@ -10,12 +10,12 @@ async function call(path, input = null) {
   return (await response.json()).data;
 }
 
-async function showNotes() {
+async function showNotes(previews) {
   const notes = await call('notes/list');
   gallery.replaceChildren(...notes.map(note => {
     const article = document.createElement('article');
     const image = document.createElement('img');
-    image.src = note.url;
+    image.src = previews?.get(note.photo) ?? note.url;
     image.alt = note.title;
     const title = document.createElement('h2');
     title.textContent = note.title;

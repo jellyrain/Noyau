@@ -5,6 +5,7 @@
 | 想实现的功能 | 安装与接入 | 接口参考 |
 | --- | --- | --- |
 | 保存离线原图，换端后继续查看 | [Attachments](./attachments/index.md) | [方法](./attachments/api.md) · [HTTP](./attachments/http.md) |
+| 按类别查看占用、设置容量和清理缩略图 | [Cache](./cache/index.md) | [方法](./cache/api.md) · [HTTP](./cache/http.md) |
 | 把资料导出到文件，再导入另一个目录 | [Transfer](./transfer/index.md) | [方法](./transfer/api.md) · [HTTP](./transfer/http.md) |
 | 定时执行任务，换端后查看结果 | [Tasks](./tasks/index.md) | [方法](./tasks/api.md) · [HTTP](./tasks/http.md) |
 | 保存主题选择，让多个页面跟着切换 | [Theme](./theme/index.md) | [方法](./theme/api.md) · [HTTP](./theme/http.md) |

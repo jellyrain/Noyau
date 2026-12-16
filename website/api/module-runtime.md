@@ -66,7 +66,7 @@ async function background(runtime) {
 
 ## createCacheCleanup() {#create-cache-cleanup}
 
-从 `@rain-noyau/core` 导入。为产品模块创建一个清理操作，并在创建时指定哪些模型的全部记录都可以从保留的资料重建。
+从 `@rain-noyau/core` 导入。为产品模块创建一个清理操作，并在创建时指定哪些模型的全部记录都可以从保留的资料重建。要按文件类别查看占用、设置容量并保护正在读取的文件，可接入 [Cache 扩展](../extensions/cache/index.md)。
 
 ```ts
 function createCacheCleanup(models: readonly Model[]): Operation
