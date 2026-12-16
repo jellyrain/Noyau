@@ -66,7 +66,12 @@ export interface GetOptions<F extends ModelFields> {
   offset?: number;
 }
 
+export type BatchWrite<F extends ModelFields> =
+  | { operation: 'create'; fields: Partial<Properties<F>> }
+  | { operation: 'upsert' | 'insertIgnore'; key: readonly KeyField<F>[]; fields: Partial<Properties<F>> };
+
 export interface Collection<F extends ModelFields> {
+  batch(items: readonly BatchWrite<F>[]): { status: 'created' | 'updated' | 'skipped'; record: Saved<F> }[];
   create(fields: Partial<Properties<F>>): Saved<F>;
   upsert(key: readonly KeyField<F>[], fields: Partial<Properties<F>>): { status: 'created' | 'updated'; record: Saved<F> };
   insertIgnore(key: readonly KeyField<F>[], fields: Partial<Properties<F>>): { status: 'created' | 'skipped'; record: Saved<F> };
@@ -99,6 +104,7 @@ export interface CredentialRestore {
 export interface ModelSnapshot {
   restoreCredentials?(entries: unknown): Promise<void>;
   exportCredentials?(refs: string[]): Promise<CredentialEntry[]>;
+  keyFields(model: string): readonly string[];
   read(model: string): Iterable<SnapshotRecord>;
   restoreIntoEmpty(): (record: SnapshotRecord) => void;
   replaceAll(): (record: SnapshotRecord) => void;
@@ -134,6 +140,10 @@ export interface ProductModule {
 
 export type ManagementAccess = 'background' | 'local' | 'guest';
 
+export type MigrationCollection<F extends ModelFields> = Pick<Collection<F>, 'get' | 'count' | 'update' | 'remove'>;
+export type MigrationStep = (directory: string,
+  use: <F extends ModelFields>(moduleId: string, model: Model<F>) => MigrationCollection<F>) => undefined;
+
 export interface ProductEntry {
   page: string;
   verificationPage?: string;
@@ -143,7 +153,7 @@ export interface ProductEntry {
   migration?: {
     version: number;
     additionalBytes?: number;
-    steps?: Readonly<Record<number, (directory: string) => undefined>>;
+    steps?: Readonly<Record<number, MigrationStep>>;
     validate(directory: string): undefined;
   };
 }

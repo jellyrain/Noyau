@@ -39,6 +39,76 @@ function fixture(t, addressTags = ['设置'], options = {}) {
   return { root, file, open, closeLast: () => sessions.pop().close() };
 }
 
+test('按记录筛选标记时列出各组业务唯一键遗漏的字段，补齐后只恢复所选内容和原引用', async t => {
+  const { file, open } = fixture(t);
+  const Season = defineModel('season', { work: '', season: 0, slug: '', memo: '' }, {
+    unique: [['work', 'season'], ['slug']],
+  });
+  const series = { id: 'series', models: [Season], operations: {
+    save(input, use) { return use(Season).create(input); },
+    list(_, use) { return use(Season).get({}, { orderBy: { season: 'asc' } }); },
+  } };
+  const transfer = createTransferModule({
+    file, product: 'series', defaultTags: ['目录'], fields: {
+      'series:season': {
+        work: ['目录'],
+        season: row => row.fields.season === 1 ? ['编号'] : ['目录'],
+        slug: row => row.fields.season === 2 ? ['编号'] : ['目录'],
+        memo: ['私有'],
+      },
+    },
+  });
+  const source = open('source', [series, transfer]);
+  const first = await source('series', 'save', { work: '星空', season: 1, slug: '星空一', memo: '保密' });
+  const second = await source('series', 'save', { work: '星空', season: 2, slug: '星空二', memo: '保密' });
+  assert.equal(await source('transfer', 'export', ['无关']), 0);
+  const before = readFileSync(file);
+  await assert.rejects(source('transfer', 'export'), error => {
+    assert.equal(error.status, 400);
+    assert.match(error.message, /series:season\.season/);
+    assert.match(error.message, /series:season\.slug/);
+    assert.doesNotMatch(error.message, /星空|保密/);
+    return true;
+  });
+  assert.deepEqual(readFileSync(file), before);
+  assert.equal(await source('transfer', 'export', ['目录', '编号']), 2);
+  assert.doesNotMatch(readFileSync(file, 'utf8'), /保密|memo/);
+  const target = open('target', [series, transfer]);
+  assert.equal(await target('transfer', 'import'), 2);
+  assert.deepEqual(await target('series', 'list'), [{ ...first, memo: '' }, { ...second, memo: '' }]);
+});
+
+test('历史包的重复业务唯一键属于资料错误，整份替换也保留原目录', async t => {
+  const { file, open, closeLast } = fixture(t);
+  const source = open('source');
+  for (const progress of [1, 2]) await source('settings', 'save', { address: '同一地址', progress });
+  assert.equal(await source('transfer', 'export', ['设置', '进度']), 2);
+  const legacy = open('legacy');
+  assert.equal(await legacy('transfer', 'import'), 2);
+  assert.equal((await legacy('settings', 'read')).length, 2);
+
+  const Setting = defineModel('setting', { address: '', key: '', progress: 0 }, { unique: [['address']] });
+  const settings = { id: 'settings', models: [Setting], operations: {
+    save(input, use) { return use(Setting).create(input); },
+    read(_, use) { return use(Setting).get({}); },
+  } };
+  const transfer = createTransferModule({
+    product: 'example', file, defaultTags: ['设置'],
+    fields: { 'settings:setting': { address: ['设置'], key: ['设置'], progress: ['进度'] } },
+  });
+  const target = open('target', [settings, transfer]);
+  const invalid = { status: 400, outcome: 'rejected', message: /业务唯一键冲突.*settings:setting/ };
+  await assert.rejects(target('transfer', 'import'), invalid);
+  assert.deepEqual(await target('settings', 'read'), []);
+  const original = await target('settings', 'save', { address: '保留的地址' });
+  await assert.rejects(target('transfer', 'import'), { status: 409 });
+  await assert.rejects(target('transfer', 'import', { replace: true }), invalid);
+  assert.deepEqual(await target('settings', 'read'), [original]);
+  await closeLast();
+  const reopened = open('target', [settings, transfer]);
+  assert.deepEqual(await reopened('settings', 'read'), [original]);
+});
+
 test('多季资料导入保留嵌套 JSON、空值和原字符串数组，未导出的集数使用默认值', async t => {
   const { file, open } = fixture(t);
   const product = require('../src/examples/series/product.cjs');

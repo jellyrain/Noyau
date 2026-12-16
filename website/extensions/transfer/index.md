@@ -84,6 +84,38 @@ console.log(await post('/api/modules/settings/read'))   // 我的应用
 
 第一次导入前，`imported-data` 中没有业务记录。导入完成后，显示名称与导出时一致，原来的 `data` 目录仍保留源资料。
 
+## 选齐业务唯一键字段 {#unique-keys}
+
+继续使用上面的显示名称示例。在新建的样本目录中，把 `Profile`、`addExample` 中创建记录的语句和 Transfer 的 `fields` 改为以下内容。已有资料需要先[处理历史重复记录](../../guide/migration.md#unique-keys)。
+
+```js
+const Profile = defineModel('profile', { code: '', name: '' }, { unique: [['code']] })
+```
+
+```js
+return profiles.get({})[0]?.$ref ?? profiles.create({ code: 'app', name: '我的应用' }).$ref
+```
+
+```js
+fields: { 'settings:profile': { name: ['设置'], code: ['编号'] } },
+```
+
+启动 Server，在产品页面的控制台定义上面的 `post()`，再执行以下代码。
+
+```js
+await post('/api/modules/settings/addExample')
+for (const tags of [['设置'], ['设置', '编号']]) {
+  const response = await fetch('/api/modules/transfer/export', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tags }),
+  })
+  console.log(response.status, response.ok ? (await response.json()).data : await response.text())
+}
+```
+
+第一次只选中显示名称，控制台打印 `400 缺少业务唯一键字段：settings:profile.code`。原包保持不变。第二次选齐了标记，控制台打印 `200 1`。在空目录导入后再调用 `settings.addExample`，会返回原来的 `$ref`。模型有多组键时，每一组都要选齐。
+
 ## 导入已有资料的目录
 
 目标目录已有资料时，新格式包默认返回 HTTP 409。产品应先向用户说明替换范围，在用户确认后传入 `{ replace: true }`。

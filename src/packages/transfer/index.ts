@@ -136,10 +136,12 @@ function beginImport(snapshot: ModelSnapshot, legacy: boolean, replace: boolean)
 }
 
 function *selectRecords(snapshot: ModelSnapshot, rules: TransferOptions['fields'], selected: Set<string>) {
+  const missing = new Set<string>();
   const matches = (tags: readonly string[]) => tags.some(tag => selected.has(tag));
   for (const [model, fields] of Object.entries(rules)) {
     const candidates = Object.entries(fields).filter(([, tags]) => typeof tags === 'function' || matches(tags));
     if (!candidates.length || !selected.size) continue;
+    const keys = snapshot.keyFields(model);
     for (const row of snapshot.read(model)) {
       const entries = candidates.filter(([, tags]) => typeof tags !== 'function' || matches(tags(row)));
       if (!entries.length) continue;
@@ -147,9 +149,14 @@ function *selectRecords(snapshot: ModelSnapshot, rules: TransferOptions['fields'
         if (!Object.hasOwn(row.fields, name)) throw new Error('未声明的模型字段：' + model + '.' + name);
         return [name, row.fields[name]];
       });
-      yield { ...row, fields: Object.fromEntries(values) };
+      const selectedFields = Object.fromEntries(values);
+      for (const key of keys) {
+        if (!Object.hasOwn(selectedFields, key)) missing.add(model + '.' + key);
+      }
+      if (!missing.size) yield { ...row, fields: selectedFields };
     }
   }
+  if (missing.size) throw new InvalidDraft('缺少业务唯一键字段：' + [...missing].sort().join('、'));
 }
 
 export function createTransferModule(options: TransferOptions): ProductModule {

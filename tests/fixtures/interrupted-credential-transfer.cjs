@@ -17,9 +17,10 @@ async function main() {
     },
   }, '', undefined, { import: 'local' });
   const server = await serve(product, data, 0);
+  const original = join(fs.realpathSync.native(data), 'old.txt');
   const remove = fs.rmSync;
   fs.rmSync = (path, options) => {
-    if (path === join(data, 'old.txt') && phase === '移除旧资料') interrupt();
+    if (path === original && phase === '移除旧资料') interrupt();
     return remove(path, options);
   };
   try {

@@ -254,6 +254,51 @@ console.log(await catalog('history', null))
 
 这里的提醒是与事件一起保存的业务记录。需要实际投递时，可以在首次新建的分支里[登记可靠推送](../extensions/push/api.md#register-push)。方法的完整规则见 [upsert()](../api/models.md#upsert) 和 [insertIgnore()](../api/models.md#insert-ignore)。
 
+## 一次保存多条进度 {#batch}
+
+如果一次检查收到了同一季的多条进度，可以用 [`batch()`](../api/models.md#batch) 按顺序处理。在[前面的 `catalog.cjs`](#unique-keys) 末尾加上一个操作。
+
+```js [catalog.cjs]
+module.exports.operations.saveBatch = (items, use) => use(Season).batch(items)
+```
+
+重启 Server，在产品页面的控制台重新定义上面的 `catalog()` 函数。先登记作品 D 的第一季，把进度更新到第 6 集，再忽略一次重复登记。
+
+```js
+const seasonKey = ['work', 'season']
+const d1 = { work: 'D', season: 1 }
+const duplicate = { operation: 'insertIgnore', key: ['slug'], fields: { slug: 'd1', episode: 7 } }
+const batch = [
+  { operation: 'create', fields: { ...d1, slug: 'd1', episode: 5 } },
+  { operation: 'upsert', key: seasonKey, fields: { ...d1, episode: 6 } },
+  duplicate,
+]
+const results = await catalog('saveBatch', batch)
+console.table(results.map(({ status, record }) => ({
+  status, episode: record.episode, ref: record.$ref,
+})))
+console.log(await catalog('get', d1))
+```
+
+首次运行时，表格中的三行有相同的引用。依次可以看到 `created` 和 `5`、`updated` 和 `6`、`skipped` 和 `6`。查询只返回一条记录，进度是第 6 集。单独运行 `await catalog('saveBatch', [duplicate])` 只会得到 `skipped`，订阅者不会收到通知。
+
+接着尝试登记第二季，在最后一项把它的短名称改成第一季已占用的 `d1`。
+
+```js
+const d2 = { work: 'D', season: 2 }
+const changes = [
+  { operation: 'create', fields: { ...d2, slug: 'd2' } },
+  { operation: 'upsert', key: seasonKey, fields: { ...d1, episode: 9 } },
+  { operation: 'upsert', key: seasonKey, fields: { ...d2, slug: 'd1' } },
+]
+await catalog('saveBatch', changes).catch(error => console.log(error.message))
+console.log(await catalog('get', { work: 'D' }))
+```
+
+保存会因业务唯一键冲突收到 HTTP 400。查询仍只得到第一季的第 6 集。停止 Server，用桌面 App 接管这个资料目录后查询，结果相同。
+
+[后台任务](../extensions/tasks/api.md)也能在 `run({ call })` 中用 `await call('catalog', 'saveBatch', changes)` 提交同一批数据。冲突时调用会抛出错误。页面和任务都应等整个操作成功后再显示「已保存」。
+
 ## 区分未知集数和零集 {#series}
 
 如果新建一季时默认已有一集，集数尚未公布时又要显示「未知」，可以把集数声明成 `nullable(1)`。用 `json()` 保存每季的剧集标题，保留普通字符串数组来按标签筛选。

@@ -1,9 +1,12 @@
 import { join } from 'node:path';
 import { readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { InvalidDraft, NonEmptyDirectory, type Collection, type CredentialRestore, type Model, type ModelFields, type ModelSnapshot, type UseModel } from '@rain-noyau/extension-contract';
+import {
+  InvalidDraft, NonEmptyDirectory, type Collection, type CredentialRestore, type MigrationCollection,
+  type MigrationStep, type Model, type ModelFields, type ModelSnapshot, type UseModel,
+} from '@rain-noyau/extension-contract';
 import { createCollection, type StoredModel } from './collection';
-import type { RegisteredModule, RegisteredOperation } from './modules';
+import { registerModules, type RegisteredModule, type RegisteredOperation } from './modules';
 import type { ModuleObservation } from './observation';
 import { directoryLockFiles, type DirectoryLock } from './directory-lock';
 
@@ -44,6 +47,36 @@ function openStorage(directory: string, modules: readonly RegisteredModule[]) {
   return { db, collections, sources, directoryHasData };
 }
 
+export function runMigrationStep(directory: string, step: MigrationStep) {
+  let db: DatabaseSync | undefined;
+  let active = true;
+  const models = new Map<string, { model: Model; collection: StoredModel }>();
+  function use<F extends ModelFields>(id: string, model: Model<F>): MigrationCollection<F> {
+    if (!active) throw new Error('迁移步骤已经结束');
+    const name = id + ':' + model.name.toLowerCase();
+    let known = models.get(name);
+    if (known && known.model !== model) throw new Error('同一步骤重复声明迁移模型：' + name);
+    if (!known) {
+      registerModules({ page: directory, modules: [{ id, models: [model], operations: {} }] });
+      if (!db) {
+        db = openStorage(directory, []).db;
+        db.exec('BEGIN');
+      }
+      known = { model, collection: createCollection(db, id, model, 'migration') };
+      models.set(name, known);
+    }
+    const { get, count, update, remove } = known.collection;
+    return { get: get as Collection<F>['get'], count, update, remove };
+  }
+  try {
+    if (step(directory, use) !== undefined) throw new Error('迁移步骤须同步完成并返回 undefined');
+    db?.exec('COMMIT');
+  } finally {
+    active = false;
+    db?.close();
+  }
+}
+
 export function openDatabase(directory: string, modules: readonly RegisteredModule[], lock: DirectoryLock) {
   const credentials = modules.find(module => module.exportCredentials);
   const push = modules.find(module => module.registerPush);
@@ -59,6 +92,18 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
     let active = true;
     const changed = new Set<ModuleObservation>();
     const restored = new Set<RegisteredModule>();
+    let writeFailure: { error: unknown } | undefined;
+    function requireSuccess<T>(write: () => T): T {
+      try {
+        return write();
+      } catch (error) {
+        writeFailure ??= { error };
+        throw error;
+      }
+    }
+    function checkWrites() {
+      if (writeFailure) throw writeFailure.error;
+    }
     function markChanged(owner: RegisteredModule) {
       if (owner.observation) changed.add(owner.observation);
     }
@@ -82,7 +127,20 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
         checkWritable(storage);
         markChanged(owner);
       }
-      return {
+      const api: Collection<F> = {
+        batch(items) {
+          checkWritable(storage);
+          return requireSuccess(() => {
+            if (!Array.isArray(items)) throw new InvalidDraft('批量写入须提供数组');
+            return Array.from(items, item => {
+              const operation = item?.operation;
+              if (operation === 'create') return { status: 'created', record: api.create(item.fields) };
+              if (operation === 'upsert') return api.upsert(item.key, item.fields);
+              if (operation === 'insertIgnore') return api.insertIgnore(item.key, item.fields);
+              throw new InvalidDraft('无效的批量写入操作');
+            });
+          });
+        },
         create(fields) { writing(); return stored.create(fields) as ReturnType<Collection<F>['create']>; },
         upsert(key, fields) {
           checkWritable(storage);
@@ -101,12 +159,17 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
         update(where, changes) { writing(); return stored.update(where, changes); },
         remove(where) { writing(); return stored.remove(where); },
       };
+      return api;
     }
     function source(name: string) {
       if (!module.snapshotModels.has(name)) throw new InvalidDraft('模块未声明快照模型：' + name);
       return current.sources.get(name)!;
     }
     const snapshot: ModelSnapshot = {
+      keyFields(model) {
+        checkActive();
+        return [...source(model).collection.keyFields];
+      },
       *read(model) {
         checkActive();
         const storage = current;
@@ -171,22 +234,19 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
     original.db.exec('BEGIN');
     try {
       const use = scopedUse(module);
-      let registrationFailure: { error: unknown } | undefined;
       if (push?.registerPush) {
         const register = push.registerPush;
         use.registerPush = input => {
           checkWritable();
-          try {
-            return register(input, scopedUse(push));
-          } catch (error) {
-            registrationFailure ??= { error };
-            throw error;
-          }
+          return requireSuccess(() => register(input, scopedUse(push)));
         };
       }
       const result = await run(use, snapshot);
-      if (registrationFailure) throw registrationFailure.error;
-      for (const owner of restored) await owner.afterRestore?.(scopedUse(owner));
+      checkWrites();
+      for (const owner of restored) {
+        await owner.afterRestore?.(scopedUse(owner));
+        checkWrites();
+      }
       if (current !== original) {
         current.db.exec('COMMIT');
         current.db.close();

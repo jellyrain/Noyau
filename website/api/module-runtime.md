@@ -125,13 +125,16 @@ interface SnapshotRecord {
 }
 
 interface ModelSnapshot {
+  keyFields(model: string): readonly string[]
   read(model: string): Iterable<SnapshotRecord>
   restoreIntoEmpty(): (record: SnapshotRecord) => void
   replaceAll(): (record: SnapshotRecord) => void
 }
 ```
 
-核心调用模块操作时，通过第三个参数提供当前事务的 `ModelSnapshot`。`read()` 按批次迭代所声明模型的记录，每条包含字段及原始引用。`restoreIntoEmpty()` 检查资料目录为空，返回一个逐条写入的函数。写入时保留原始引用，使用模型默认值补齐省略的字段。模块操作成功后一起提交，操作抛错时一起回滚。操作结束后，快照接口随事务失效。
+核心调用模块操作时，通过第三个参数提供当前事务的 `ModelSnapshot`。`keyFields(model)` 接收已声明的 `模块标识:模型名称`，返回各组业务唯一键包含的字段名，重复字段只列一次。没有业务唯一键时返回空数组。
+
+`read()` 按批次迭代所声明模型的记录，每条包含字段及原始引用。`restoreIntoEmpty()` 检查资料目录为空，返回一个逐条写入的函数。写入时保留原始引用，各组业务唯一键字段均须提供，其他省略的字段用模型默认值补齐。缺少键字段或发生键冲突时抛出 `InvalidDraft`。模块操作成功后一起提交，操作抛错时一起回滚。操作结束后，快照接口随事务失效。
 
 在用户确认整份替换后可以调用 `replaceAll()`。每次模块操作仅可调用一次。它返回逐条写入新资料的函数，先前取得的集合、已开始读取的快照迭代器和写入函数随即失效。需要继续读取或写入时，请重新取得集合或迭代器。
 
