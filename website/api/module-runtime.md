@@ -7,7 +7,7 @@
 需要访问外部服务，并在访问前后分别保存资料时，可以把方法注册到 `ProductModule.actions`。
 
 ```ts
-type ActionContext = Pick<ModuleRuntime, 'signal' | 'transaction'>
+type ActionContext = Pick<ModuleRuntime, 'directory' | 'signal' | 'transaction'>
 type ModuleAction = (input: unknown, context: ActionContext) => Json | void | Promise<Json | void>
 ```
 
@@ -19,6 +19,7 @@ type ModuleAction = (input: unknown, context: ActionContext) => Json | void | Pr
 
 ```ts
 interface ModuleRuntime {
+  readonly directory: string
   readonly signal: AbortSignal
   changes(): AsyncIterable<void>
   transaction<T>(run: (use: UseModel) => T | Promise<T>): Promise<T>
@@ -34,6 +35,7 @@ interface ProductModule {
 
 | 成员 | 用途 |
 | --- | --- |
+| `directory` | 当前独占的资料目录的真实绝对路径。`actions` 也可以通过 `context.directory` 检查下载等外部文件是否与资料分开存放。 |
 | `signal` | 资料目录开始关闭时中止，通知后台函数收尾。 |
 | `changes()` | 无参数，返回异步可迭代对象。首次迭代立即继续，随后在本模块写入提交或整份替换后继续，关闭时结束。多次提交可能合并为一次通知，收到通知后应重新读取当前资料。 |
 | `transaction(run)` | 在本模块的模型上执行一次事务。回调接收 [use](./models.md#use-model)，Promise 在提交后兑现为回调结果。 |

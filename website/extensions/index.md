@@ -8,6 +8,7 @@
 | 定时执行任务，换端后查看结果 | [Tasks](./tasks/index.md) | [方法](./tasks/api.md) · [HTTP](./tasks/http.md) |
 | 保存主题选择，让多个页面跟着切换 | [Theme](./theme/index.md) | [方法](./theme/api.md) · [HTTP](./theme/http.md) |
 | 在本机加密保存凭据，换端后检查可用性 | [Credentials](./credentials/index.md) | [方法](./credentials/api.md) · [HTTP](./credentials/http.md) |
+| 检查新版、下载并查看进度 | [Updates](./updates/index.md) | [方法](./updates/api.md) · [HTTP](./updates/http.md) |
 | 自定义推送渠道，查询发送记录 | [Push](./push/index.md) | [方法](./push/api.md) · [HTTP](./push/http.md) |
 | 通过 OneBot v11 提醒 QQ 好友或群 | [OneBot](./push-qq-onebot/index.md) | [渠道配置](./push-qq-onebot/api.md) · [推送 HTTP](./push/http.md) |
 

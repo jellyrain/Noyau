@@ -65,6 +65,7 @@ export default defineConfig({
           { name: 'tasks', text: '后台任务 · Tasks' },
           { name: 'theme', text: '主题选择 · Theme' },
           { name: 'credentials', text: '凭据管理 · Credentials' },
+          { name: 'updates', text: '在线更新 · Updates' },
           { name: 'push', text: '推送渠道 · Push' },
           { name: 'push-qq-onebot', text: 'QQ 提醒 · OneBot' },
         ].map(({ name, text }) => ({
