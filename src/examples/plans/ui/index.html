@@ -11,8 +11,12 @@
     header, form, li { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap }
     header, li { justify-content: space-between }
     form { align-items: end; background: #f0f6f4; padding: 1rem; border-radius: .7rem }
-    button, input { box-sizing: border-box; height: 2.5rem; padding: 0 .7rem; border: 1px solid #b7cdc8; border-radius: .4rem; background: white; color: inherit; font: inherit }
-    input { display: block; margin-top: .25rem; width: 100% }
+    button, input, select { box-sizing: border-box; height: 2.5rem; padding: 0 .7rem; border: 1px solid #b7cdc8; border-radius: .4rem; background: white; color: inherit; font: inherit }
+    input, select { display: block; margin-top: .25rem; width: 100% }
+    fieldset { margin: 0; padding: 0; border: 0 }
+    fieldset:not([hidden]) { display: flex; flex-wrap: wrap; gap: .75rem }
+    fieldset label { display: flex; align-items: center; gap: .3rem; cursor: pointer }
+    input[type=checkbox] { margin: 0; width: 1.1rem; height: 1.1rem; accent-color: #10695e }
     button { cursor: pointer }
     button:hover { border-color: #147060 }
     button.primary { background: #10695e; color: white; border-color: #10695e }
@@ -32,8 +36,25 @@
   <output aria-live="polite"></output>
   <h2>执行计划</h2>
   <form>
-    <label>每日时刻<input type="time" name="time" required value="09:00"></label>
+    <label>计划类型<select name="kind">
+      <option value="daily">每日</option>
+      <option value="weekly">每周</option>
+      <option value="interval">固定间隔</option>
+    </select></label>
+    <label><span id="time-label">每日时刻</span><input type="time" name="time" required value="09:00"></label>
     <label>时区<input name="timeZone" required value="Asia/Shanghai" list="zones"></label>
+    <fieldset id="weekdays" hidden disabled>
+      <legend>执行日期</legend>
+      <label><input type="checkbox" name="weekday" value="1">周一</label>
+      <label><input type="checkbox" name="weekday" value="2">周二</label>
+      <label><input type="checkbox" name="weekday" value="3">周三</label>
+      <label><input type="checkbox" name="weekday" value="4">周四</label>
+      <label><input type="checkbox" name="weekday" value="5">周五</label>
+      <label><input type="checkbox" name="weekday" value="6">周六</label>
+      <label><input type="checkbox" name="weekday" value="7">周日</label>
+    </fieldset>
+    <label hidden>起点（UTC）<input type="datetime-local" name="startAt" step="0.001" required disabled></label>
+    <label hidden>间隔（秒）<input type="number" name="seconds" min="0.001" step="0.001" required disabled value="600"></label>
     <datalist id="zones"><option>Asia/Shanghai</option><option>UTC</option><option>America/New_York</option></datalist>
     <button class="primary">新建计划</button>
     <button type="reset" hidden>取消</button>

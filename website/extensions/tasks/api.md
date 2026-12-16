@@ -38,13 +38,16 @@ interface TaskContext {
 
 默认使用系统时钟。测试执行计划时可传入 `options.clock`。`now()` 返回自 Unix 纪元起的毫秒数。`schedule(at, wake)` 在绝对时刻 `at` 到达时唤醒调度器一次，返回取消本次唤醒的函数。如果安排时已经到点，应尽快调用 `wake()`。时钟前进跨过到期时刻时，也应唤醒调度器。此选项只控制执行计划，`every()` 继续使用运行端的定时器。
 
-## 每日执行计划 {#plans}
+## 执行计划 {#plans}
 
 从 `@rain-noyau/extension-contract/client` 导入 `callOperation`。下面各操作都属于管理操作，默认仅供后台调用。要在页面上使用，请在产品入口的 `managementAccess.tasks` 中[逐项授权](./index.md#daily)。
 
 ```ts
 type Daily = { kind: 'daily', time: string, timeZone: string }
-type Plan = Daily & {
+type Weekly = { kind: 'weekly', time: string, timeZone: string, weekdays: number[] }
+type Interval = { kind: 'interval', startAt: number, intervalMs: number }
+type Schedule = Daily | Weekly | Interval
+type Plan = Schedule & {
   id: string
   name: string
   enabled: boolean
@@ -53,7 +56,9 @@ type Plan = Daily & {
 }
 ```
 
-- `time` 使用 24 小时制的 `HH:mm`，`timeZone` 是所选时区，例如 `Asia/Shanghai`。两端按此时区计算。
+- `time` 使用 24 小时制的 `HH:mm`，`timeZone` 是所选时区，例如 `Asia/Shanghai`。两端按此时区计算每日和每周计划。时钟跳过指定时刻时，顺延到首个有效时刻。指定时刻重复时，只在第一次触发。
+- `weekdays` 指定每周的执行日期。使用从 `1`（周一）到 `7`（周日）的整数，至少选择一天，不能重复。
+- `startAt` 是固定间隔的起点，使用 Unix 毫秒时间戳。`intervalMs` 是正整数毫秒数，须为安全整数。起点、起点加一次间隔和下次执行时间都须在 JavaScript `Date` 的有效范围内。起点在未来时，首次触发就是起点。起点已到或已过时，按起点加整数倍间隔安排下一次。
 - `id` 标识这条计划，`name` 是已注册的任务名称。同名任务可以有多条计划。
 - `nextAt` 是下一次触发的 Unix 毫秒时间戳。暂停后为 `null`。
 - `lastRunId` 是这条计划最近一次已受理的任务标识，从未触发时为 `null`。用它查询 [tasks.list](#tasks-list) 核对执行结果。
@@ -61,8 +66,8 @@ type Plan = Daily & {
 | 操作 | 输入 | 成功时返回的 `data` |
 | --- | --- | --- |
 | `tasks.listPlans` | `null` | 全部计划 `Plan[]` |
-| `tasks.createPlan` | `Daily & { name: string, enabled?: boolean }` | 新建的 `Plan`，默认启用 |
-| `tasks.updatePlan` | `Daily & { id: string }` | 修改后的 `Plan`，保留原任务和启用状态 |
+| `tasks.createPlan` | `Schedule & { name: string, enabled?: boolean }` | 新建的 `Plan`，默认启用 |
+| `tasks.updatePlan` | `Schedule & { id: string }` | 修改后的 `Plan`，可以更换计划类型，保留原任务和启用状态 |
 | `tasks.pausePlan` | `{ id: string }` | 已暂停的 `Plan` |
 | `tasks.enablePlan` | `{ id: string }` | 已启用的 `Plan` |
 | `tasks.deletePlan` | `{ id: string }` | `true` |
@@ -78,9 +83,9 @@ const { data: runId } = await callOperation('tasks', 'run', { name: plan.name })
 console.log(plan.id, plan.nextAt, runId)
 ```
 
-新建、修改和重新启用都从未来的时刻开始。对已启用的计划再次调用 `enablePlan` 会保留原定时刻。手动运行单独受理，不推进任何计划。修改、暂停或删除计划后，已经受理的工作继续使用原任务标识。
+调用 `updatePlan` 时，传入新类型需要的全部排期字段。新建、修改和重新启用都从未来的时刻开始。对已启用的计划再次调用 `enablePlan` 会保留原定时刻。手动运行单独受理，不推进任何计划。修改、暂停或删除计划后，已经受理的工作继续使用原任务标识。
 
-## every()
+## every() {#every}
 
 ```ts
 function every(milliseconds: number): TaskTrigger
