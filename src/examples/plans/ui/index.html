@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>检查更新</title>
   <style>
-    body { max-width: 52rem; padding: 1.5rem; margin: auto; color: #1c3331; font: 15px/1.55 system-ui, sans-serif }
+    body { max-width: 60rem; padding: 1.5rem; margin: auto; color: #1c3331; font: 15px/1.55 system-ui, sans-serif }
     h1, h2 { margin: 0; font-weight: 650 }
     h2 { margin: 1.8rem 0 .65rem; font-size: 1.2rem }
-    header, form, li { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap }
+    header, form, li, .manual { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap }
     header, li { justify-content: space-between }
     form { align-items: end; background: #f0f6f4; padding: 1rem; border-radius: .7rem }
     button, input, select { box-sizing: border-box; height: 2.5rem; padding: 0 .7rem; border: 1px solid #b7cdc8; border-radius: .4rem; background: white; color: inherit; font: inherit }
@@ -28,14 +28,55 @@
     p { margin: .25rem 0; color: #526963 }
     table { width: 100%; border-collapse: collapse; font-size: .9rem }
     td { padding-right: .6rem }
-    td:last-child { overflow-wrap: anywhere; max-width: 18rem }
+    td:last-child, .ref { overflow-wrap: anywhere; max-width: 18rem; font: .8rem/1.5 ui-monospace, monospace; color: #46665f }
+    td:last-child { width: 40% }
+    td:not(:last-child), li div { overflow-wrap: anywhere }
+    h2 + p { margin-bottom: .6rem }
+    .manual { align-items: end }
+    .summary { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .5rem }
+    .summary div { flex: 1 1 13rem; border: 1px solid #cee0dc; border-radius: .7rem; padding: .8rem 1rem }
+    .summary strong { font-size: 1.15rem }
+    .summary p { margin: 0 0 .35rem }
+    .ref { display: block; margin-top: .3rem; max-width: none; user-select: all }
+    tbody td:last-child { user-select: all }
+    .state { font-weight: 600 }
+    .warning { color: #934909 }
+    @media (max-width: 38rem) {
+      body { padding: 1rem }
+      form label, form input, fieldset { min-width: 0; max-width: 100% }
+      .manual { width: 100% }
+      .manual label { flex: 1 }
+      li div { flex-basis: 100% }
+      li button { flex: 1 }
+      thead { position: absolute; clip-path: inset(100%) }
+      tbody, tr { display: block }
+      tr { padding: .6rem 0; border-bottom: 1px solid #dee9e6 }
+      td, td:last-child { display: block; border: 0; width: auto; max-width: none; padding: .25rem 0 }
+      td[data-label] { display: grid; grid-template-columns: 6rem 1fr; gap: .4rem }
+      td[data-label]::before { content: attr(data-label); color: #526963; font: 14px/1.5 system-ui, sans-serif }
+    }
   </style>
 </head>
 <body>
-  <header><h1>检查更新</h1><button id="run" class="primary">立即运行</button></header>
+  <header>
+    <div><h1>检查更新</h1><p>本机示例 · 当前安装版本 1</p></div>
+    <div class="manual">
+      <label>手动检查范围<select id="manual">
+        <option value="日常">正式版</option>
+        <option value="预览">预览版</option>
+        <option value="全量">全部版本</option>
+      </select></label>
+      <button id="run" class="primary">立即运行</button>
+    </div>
+  </header>
   <output aria-live="polite"></output>
+  <div class="summary" id="progress"></div>
   <h2>执行计划</h2>
+  <p>选择检查范围后，等待中的同组请求会合并。选择「正式版（单独运行）」可以保留每次检查。</p>
   <form>
+    <label>计划检查范围<select name="scope">
+      <option value="">正式版（单独运行）</option>
+    </select></label>
     <label>计划类型<select name="kind">
       <option value="daily">每日</option>
       <option value="weekly">每周</option>
@@ -65,10 +106,22 @@
   </form>
   <ul></ul>
   <p id="empty">还没有执行计划。</p>
+  <h2>更新事件</h2>
+  <p>同一版本只记录首次发现的任务。</p>
+  <table aria-label="更新事件">
+    <thead><tr><th>版本</th><th>首次发现（本机时间）</th><th>任务标识</th></tr></thead>
+    <tbody id="events"></tbody>
+  </table>
+  <h2>提醒记录</h2>
+  <p>开发组和测试组各有一个本机模拟收件箱。已接受表示渠道给出了回执，待确认时请先核对终端的收件记录。</p>
+  <table aria-label="提醒记录">
+    <thead><tr><th>版本</th><th>目标</th><th>发送结果</th><th>提醒编号</th></tr></thead>
+    <tbody id="deliveries"></tbody>
+  </table>
   <h2>检查记录</h2>
-  <table>
-    <thead><tr><th>本机时间</th><th>结果</th><th>任务标识</th></tr></thead>
-    <tbody></tbody>
+  <table aria-label="检查记录">
+    <thead><tr><th>本机时间</th><th>结果</th><th>状态</th><th>任务标识</th></tr></thead>
+    <tbody id="checks"></tbody>
   </table>
   <script type="module" src="./plans.js"></script>
 </body>

@@ -1,0 +1,107 @@
+# 定时检查更新并提醒
+
+用「检查更新」示例安排一次每日检查，查看发现的新版本，再核对两个目标各自的收件记录。示例从 `src/examples/plans/release.json` 读取正式版 2 和预览版 3，假设本机安装的是版本 1。两个收件箱都在本机模拟，无需登录 QQ 或连接外部更新源。
+
+## 查看第一次检查的结果
+
+先按[准备示例](./notes.md#准备示例)构建仓库，在仓库根目录运行桌面 App。
+
+```sh
+pnpm --filter @noyau-example/desktop exec electron ../plans/index.cjs
+```
+
+1. 在「计划检查范围」中选择「正式版」，保留每天上海时间 09:00，点击「新建计划」。检查下一次执行时间。
+2. 将「手动检查范围」改为「全部版本」，点击「立即运行」。记下页面显示的任务标识。
+3. 首次使用空资料目录时，「更新事件」应有正式版 2、预览版 3 两条记录，任务标识相同。「提醒记录」应有四条，开发组和测试组各收到两条。用提醒编号对照终端里「本机收件箱」打印的目标和消息。
+4. 等检查状态变成「已完成」，再次运行全部版本检查。「检查记录」会多出一行，页首的检查进度改用新标识。更新事件仍指向首次发现的任务，终端不会再打印这四条消息。
+
+关闭桌面窗口，等进程退出后在仓库根目录运行独立 Server。两端共用 `dist/plans`，同一时刻只启动一端。
+
+```sh
+node src/examples/plans/index.cjs
+```
+
+可以先不打开浏览器。到达计划时间后再打开终端打印的本机地址，核对「上次触发」与「检查记录」的任务标识。当天的正式版检查只推进正式版进度。按 `Ctrl+C` 停服后，桌面 App 可以接着检查。
+
+## 决定哪些请求可以合并
+
+示例把所有版本检查放在同一组，按受理顺序执行。只有还在等待的请求能合并。两次正式版检查合并后只查正式版，正式版与预览版合并后检查全部版本。全量检查已经包含两种版本。合并后的两条计划都记录自己的触发时间和同一个任务标识。
+
+如果你需要单独保留每次触发，选择「正式版（单独运行）」。这个选项也适用于原来没有指定 `input` 的计划。任务开始后再点击「立即运行」，新请求会排在后面。
+
+## 核对提醒
+
+一次保存同时写入检查记录、每种版本的进度、新发现的版本和对应的待发消息。示例用任务标识识别同一次检查，通过 `insertIgnore` 按版本类型和版本号判断是否首次发现。只有新建事件时才调用 [registerPush()](../extensions/push/api.md#register-push)。例如，正式版 2 的推送去重键是 `正式版/2`，两个目标分别有自己的提醒编号。
+
+「已完成」说明检查结束。「已接受」表示渠道返回了回执。若看到「发送结果待确认」，先用编号在收件端查找消息。这个模拟渠道没声明按编号去重，所以接管端不会自动重发结果待确认的提醒。[可靠推送的重试条件](../extensions/push/api.md#retry)
+
+## 接管和恢复旧备份 {#restore}
+
+接管原资料目录会继续处理已受理任务、补跑计划和投递待发消息。示例允许安全重试，已经保存过的任务标识再次执行时会跳过保存。恢复备份时保留检查记录、更新事件、进度和发送历史。备份里的待发消息改为「已跳过」，计划从恢复后的下一次开始。
+
+在构建后的仓库根目录运行以下测试。测试在临时目录中进行，不会替换示例的资料。它会启动桌面 App、独立 Server 和本机 Chrome，用可控时钟推进日期。
+
+```sh
+node --test tests/update-reminders.test.cjs
+```
+
+查看「原目录接管」与「空目录恢复」两段输出。原目录停机一周后只补最近一次检查，两条待发提醒沿用原编号送达。在空目录导入同一份备份时，旧提醒的 `attempts` 仍是 0。到次日上海时间 09:00 发现正式版 4 后，才会为两个目标各送一条新提醒。
+
+## 示例方法 {#api}
+
+```js
+const { createPlansProduct } = require('./src/examples/plans/product.cjs')
+const product = createPlansProduct(undefined, { backupFile: 'dist/plans-backup.jsonl' })
+```
+
+`createPlansProduct(clock?, options?)` 返回供桌面 App 和独立 Server 共用的产品入口。示例启动脚本已设置上面的备份路径。
+
+| 参数 | 用途 |
+| --- | --- |
+| `clock` | 可选的 [TaskClock](../extensions/tasks/api.md)，省略时使用系统时钟 |
+| `options.readRelease(input, signal)` | 可选的更新源函数，接收检查范围与中止信号，返回 `{ latest: number, preview: number }` 或相应的 Promise。默认读取本地文件 |
+| `options.channel` | 可选的 [PushChannel](../extensions/push/api.md)，默认使用本机模拟收件箱 `inbox` |
+| `options.backupFile` | 可选的备份文件路径。提供后注册 Transfer，导出标记为「检查历史」 |
+
+## 示例 HTTP 端点 {#http}
+
+在示例本机页面的控制台执行下面的代码。查询不会触发检查或发送。
+
+```js
+async function query(path, input = null) {
+  const response = await fetch('/api/modules/' + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  })
+  if (!response.ok) throw new Error(await response.text())
+  return (await response.json()).data
+}
+console.table(await query('checks/list'))
+const { progress, events } = await query('checks/updates')
+console.table(progress)
+console.table(events)
+console.table(await query('push/list', { target: '开发组' }))
+```
+
+各端点均使用 `POST` 和 JSON 正文。成功时响应中的 `data` 如下。两种版本分别用 `track` 表示「正式版」或「预览版」，`version` 表示版本号，`runId` 表示任务标识。
+
+| 路径 | 正文 | 返回值 |
+| --- | --- | --- |
+| `/api/modules/checks/list` | `null` | 按检查时间倒序的 `{ $ref, runId, checkedAt, result }[]`，时间为毫秒时间戳 |
+| `/api/modules/checks/updates` | `null` | `{ progress, events }`，两项都是 `{ $ref, track, version, runId }[]`。前者按类型保留最近的检查，后者记录首次发现 |
+| `/api/modules/tasks/run` | `{"name":"检查更新","input":"全量"}` | 新受理或已合并的任务标识 |
+| `/api/modules/push/list` | `null` 或 `{"target":"开发组"}` | 可见发送记录，含目标、提醒编号、去重键、尝试次数和结果 |
+| `/api/modules/transfer/export` | `null` | 写入指定备份文件的记录数，同名文件会被替换 |
+| `/api/modules/transfer/import` | `null` | 从指定备份文件恢复到空目录的记录数 |
+
+创建、修改计划和手动运行时，`input` 可选 `"日常"`（正式版）、`"预览"`（预览版）、`"全量"`（全部版本）或 `null`（单独检查正式版）。保存检查结果的 `checks.save` 仅供后台调用。[计划管理](../extensions/tasks/http.md#plans) · [发送记录](../extensions/push/http.md) · [备份导入](../extensions/transfer/http.md#import)
+
+## 一次双端复验 {#verified}
+
+2026 年 12 月 16 日在 Windows 上运行源码示例。将时钟从上海时间 6 月 1 日 08:30 推到 6 月 4 日 11:00，09:00 和 10:00 的两条计划各补最近一次。手动预览检查并入这两条日常检查，最终共用一次全量检查。等待、保存前、保存后、收件箱离线和收件后尚未返回回执时依次强退，每次都换另一端接管。
+
+| 起始端 | 两条计划记录的任务标识 | 已收件但待确认的提醒编号 |
+| --- | --- | --- |
+| 桌面 App | `tasks:run/9801d6e2-8bf4-452e-8eb3-933ee67c60c1` | `push:reminder/1f0beecc-d4df-4cd4-92b6-5597a5b98d72` |
+| 独立 Server | `tasks:run/8552ddab-ee32-465d-ad5f-1c38410cbd6b` | `push:reminder/587dc1c4-ec61-4657-8a23-d416ab50ed04` |
+
+两次接管均读回正式版 2 和预览版 3。合并任务从 `pending` 进入 `running`，最后为 `completed`，两条计划都排到了 6 月 5 日。每轮实收四条，每个编号只出现一次。三条记录为 `accepted`，上表中的一条为 `unconfirmed`。再次运行测试时标识会变化。
