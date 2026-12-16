@@ -1,8 +1,9 @@
-import type { ChannelAvailability, ChannelResult, PushChannel, PushMessage } from '@rain-noyau/push';
+import type { ChannelAvailability, ChannelResult, PushChannel, PushCredential, PushMessage } from '@rain-noyau/push';
 
 export interface OneBotOptions {
   baseUrl: string;
   token?: string;
+  credentialRefs?: readonly string[];
   timeoutMs?: number;
 }
 
@@ -43,19 +44,25 @@ async function readReceipt(response: Response, token?: string): Promise<ChannelR
   return { status: 'unconfirmed', reason: '未取得含消息编号的 OneBot 成功回执' };
 }
 
-export function createOneBotChannel({ baseUrl, token, timeoutMs = 10000 }: OneBotOptions): PushChannel {
+export function createOneBotChannel({ baseUrl, token: fixed, credentialRefs, timeoutMs = 10000 }: OneBotOptions): PushChannel {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2147483647) {
     throw new RangeError('OneBot 回执超时须为 1 至 2147483647 毫秒');
   }
+  if (credentialRefs !== undefined && fixed !== undefined) throw new Error('OneBot 的 token 和凭据引用只能选择一种');
   const url = URL.canParse(baseUrl) ? new URL(baseUrl) : undefined;
   let configError = '';
   if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || /[?#]/.test(url.href)) {
     configError = '请配置 OneBot HTTP 服务地址';
-  } else if (token !== undefined && (typeof token !== 'string' || /[^\x21-\x7e]/.test(token))) {
-    configError = 'OneBot token 格式无效';
+  }
+  function validate(credential?: PushCredential) {
+    if (configError) return configError;
+    if (credentialRefs && !credential) return 'OneBot 凭据缺失，请重新授权';
+    const token = credential?.value ?? fixed;
+    if (token !== undefined && (typeof token !== 'string' || /[^\x21-\x7e]/.test(token))) return 'OneBot token 格式无效';
   }
   const address = url?.href.replace(/\/+$/, '');
-  async function post<T>(action: string, body: object, signal: AbortSignal, read: (response: Response) => Promise<T>) {
+  async function post<T>(action: string, body: object, signal: AbortSignal, token: string | undefined,
+    read: (response: Response) => Promise<T>) {
     const headers = new Headers({ 'content-type': 'application/json' });
     if (token) headers.set('authorization', 'Bearer ' + token);
     const response = await fetch(address + '/' + action, {
@@ -69,15 +76,16 @@ export function createOneBotChannel({ baseUrl, token, timeoutMs = 10000 }: OneBo
   }
 
   return {
-    id: 'qq-onebot',
+    id: 'qq-onebot', credentialRefs,
     validateTarget(target) {
       if (!recipient(target) || Object.keys(target).length !== 1) return '请指定一个有效的 user_id 或 group_id';
     },
-    async testConnection(signal): Promise<ChannelAvailability> {
-      if (configError) return { available: false, reason: configError };
+    async testConnection(signal, credential): Promise<ChannelAvailability> {
+      const reason = validate(credential);
+      if (reason) return { available: false, reason };
       try {
         const timeout = AbortSignal.timeout(timeoutMs);
-        return await post<ChannelAvailability>('get_status', {}, AbortSignal.any([signal, timeout]), async response => {
+        return await post<ChannelAvailability>('get_status', {}, AbortSignal.any([signal, timeout]), credential?.value ?? fixed, async response => {
           if (response.status !== 200) return { available: false, reason: 'OneBot 连接失败（HTTP ' + response.status + '）' };
           const reply = await response.json();
           if (reply?.status === 'ok' && reply.retcode === 0 && reply.data?.good === true && reply.data.online !== false) {
@@ -89,17 +97,20 @@ export function createOneBotChannel({ baseUrl, token, timeoutMs = 10000 }: OneBo
         return { available: false, reason: '未能取得 OneBot 运行状态' };
       }
     },
-    availability() {
-      return configError ? { available: false, reason: configError } : { available: true };
+    availability(signal, credential) {
+      const reason = validate(credential);
+      return reason ? { available: false, reason } : { available: true };
     },
-    async send({ target, message }, signal): Promise<ChannelResult> {
+    async send({ target, message }, signal, reminderId, credential): Promise<ChannelResult> {
       const to = recipient(target);
       if (!to) return { status: 'failed', reason: '请指定一个有效的 user_id 或 group_id' };
-      if (configError) return { status: 'failed', reason: configError };
+      const reason = validate(credential);
+      if (reason) return { status: 'failed', reason };
+      const token = credential?.value ?? fixed;
       const deadline = AbortSignal.timeout(timeoutMs);
       try {
         const body = { [to.field]: to.id, message, auto_escape: true };
-        return await post(to.action, body, AbortSignal.any([signal, deadline]), response => readReceipt(response, token));
+        return await post(to.action, body, AbortSignal.any([signal, deadline]), token, response => readReceipt(response, token));
       } catch {
         return { status: 'unconfirmed', reason: deadline.aborted ? '等待 OneBot 回执超时' : '未能取得完整的 OneBot 回执' };
       }
