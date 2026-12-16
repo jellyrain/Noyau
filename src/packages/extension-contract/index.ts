@@ -51,6 +51,8 @@ export interface GetOptions<F extends ModelFields> {
 
 export interface Collection<F extends ModelFields> {
   create(fields: Partial<Properties<F>>): Saved<F>;
+  upsert(key: readonly KeyField<F>[], fields: Partial<Properties<F>>): { status: 'created' | 'updated'; record: Saved<F> };
+  insertIgnore(key: readonly KeyField<F>[], fields: Partial<Properties<F>>): { status: 'created' | 'skipped'; record: Saved<F> };
   get(where: Where<F>, options?: GetOptions<F>): Saved<F>[];
   count(where: Where<F>): number;
   update(where: Where<F>, changes: Partial<Properties<F>>): number;

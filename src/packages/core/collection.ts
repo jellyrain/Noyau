@@ -74,7 +74,7 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
   const { unique = [] } = model;
   if (!Array.isArray(unique)) throw new Error('业务唯一键须为字段组合列表');
   const indexPrefix = prefix.toLowerCase() + ':unique-key:';
-  const keys = new Set<string>();
+  const keys = new Map<string, readonly string[]>();
   for (const key of unique) {
     if (!Array.isArray(key) || !key.length || new Set(key).size !== key.length) {
       throw new Error('每组业务唯一键须包含至少一个字段，且字段不能重复');
@@ -86,7 +86,7 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
     const signature = [...key].sort().join(':');
     const name = indexPrefix + signature.toLowerCase();
     if (keys.has(name)) throw new Error('重复的业务唯一键：' + signature);
-    keys.add(name);
+    keys.set(name, [...key]);
     const fields = key.map(field => `"${column(field)}"`).join(', ');
     withUniqueKeys(() => db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS "${name}" ON ${main} (${fields})`));
   }
@@ -274,7 +274,43 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
     writeLists([id], changedLists);
   }
 
+  function declaredKey(key: readonly string[]) {
+    const selected = Array.isArray(key) && [...keys.values()].find(fields =>
+      fields.length === key.length && fields.every(field => key.includes(field)));
+    if (!selected) throw new InvalidDraft('请指定已声明的业务唯一键');
+    return selected;
+  }
+
+  function matchingId(key: readonly string[], input: Record<string, unknown>) {
+    if (!plainObject(input)) throw new InvalidDraft('字段须为对象');
+    const params = key.map(field => {
+      if (!Object.hasOwn(input, field)) throw new InvalidDraft('缺少业务唯一键字段：' + field);
+      return scalarValue(field, input[field], scalars.get(field)!);
+    });
+    const where = key.map(field => `"${column(field)}" = ?`).join(' AND ');
+    return db.prepare(`SELECT id FROM ${main} WHERE ${where}`).get(...params)?.id as string | undefined;
+  }
+
   return {
+    upsert(key: readonly string[], input: Record<string, unknown>) {
+      const id = matchingId(declaredKey(key), input);
+      if (!id) return { status: 'created' as const, record: this.create(input) };
+      this.update({ $ref: prefix + '/' + id }, input);
+      return { status: 'updated' as const, record: read(id)! };
+    },
+    insertIgnore(key: readonly string[], input: Record<string, unknown>) {
+      const selected = declaredKey(key);
+      const id = matchingId(selected, input);
+      if (!id) return { status: 'created' as const, record: this.create(input) };
+      parseFields(input, false);
+      const record = read(id)!;
+      for (const other of keys.values()) {
+        if (other === selected || !other.some(field => Object.hasOwn(input, field))) continue;
+        const owner = matchingId(other, { ...record, ...input });
+        if (owner && owner !== id) throw new InvalidDraft('业务唯一键冲突：' + model.name);
+      }
+      return { status: 'skipped' as const, record };
+    },
     create(input: Record<string, unknown>) {
       const id = randomUUID();
       insert(id, input);
