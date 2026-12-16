@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   defineModel, InvalidDraft, type ActionContext, type Json, type ModuleRuntime, type ProductModule, type Saved, type UseModel,
 } from '@rain-noyau/extension-contract';
-import { Settings, type StoredSettings, availabilityOf, channelManagement, encodeTarget, fields, hasText, publicDetail } from './channels';
+import { Settings, type StoredSettings, availabilityOf, channelManagement, encodeTarget, fields, hasText, publicDetail, sameTarget } from './channels';
 
 export type { ChannelSettings, ChannelStatus } from './channels';
 export type PushMessage = { target: string | { [key: string]: Json }; message: string };
@@ -30,6 +30,7 @@ export interface PushChannel {
   readonly immediateOnly?: boolean;
   readonly deduplicates?: boolean;
   bindTarget?(input: unknown): TargetBindingResult;
+  normalizeTarget?(target: PushMessage['target']): PushMessage['target'];
   validateTarget?(target: PushMessage['target'], credentialRef?: string): string | undefined;
   testConnection?(signal: AbortSignal, credential?: PushCredential): ChannelAvailability | Promise<ChannelAvailability>;
   availability(signal: AbortSignal, credential?: PushCredential): ChannelAvailability | Promise<ChannelAvailability>;
@@ -114,10 +115,10 @@ async function deliver(channel: PushChannel, input: PushMessage, signal: AbortSi
   }
 }
 
-function skipReason(config: StoredSettings | undefined, target: string) {
+function skipReason(channel: PushChannel | undefined, config: StoredSettings | undefined, target: string) {
   if (!config) return '渠道尚未配置';
   if (!config.enabled) return '渠道已停用';
-  if (config.target !== target) return '渠道的接收目标已变更';
+  if (!sameTarget(channel, config.target, target)) return '渠道的接收目标已变更';
 }
 
 function skipReminder(use: UseModel, row: Reminder, reason: string) {
@@ -125,9 +126,9 @@ function skipReminder(use: UseModel, row: Reminder, reason: string) {
   use(Reminders).update({ $ref: row.$ref, pending: true, result: row.result }, { result, pending: false });
 }
 
-function skipOldTargets(use: UseModel, config: StoredSettings) {
+function skipOldTargets(channel: PushChannel | undefined, use: UseModel, config: StoredSettings) {
   for (const row of use(Reminders).get({ channel: config.channel, pending: true })) {
-    const reason = skipReason(config, row.target);
+    const reason = skipReason(channel, config, row.target);
     if (reason) skipReminder(use, row, reason);
   }
 }
@@ -144,7 +145,7 @@ async function sendReminder(row: Reminder, channel: PushChannel | undefined, { s
   if (uncertain && channel?.deduplicates !== true) return;
   const config = prepare && await transaction(use => {
     const [settings] = use(Settings).get({ channel: row.channel });
-    const reason = skipReason(settings, row.target);
+    const reason = skipReason(channel, settings, row.target);
     if (!reason) return settings;
     skipReminder(use, row, reason);
   });
@@ -268,7 +269,7 @@ export function createPushModule(channels: readonly PushChannel[], options: Push
     registered.set(channel.id, channel);
   }
   const { configure, setEnabled, channels: status, testConnection, prepare } =
-    channelManagement(registered, credentials, reliable ? skipOldTargets : undefined);
+    channelManagement(registered, credentials, reliable ? (use, row) => skipOldTargets(registered.get(row.channel), use, row) : undefined);
 
   async function send(input: unknown, { signal, transaction }: ActionContext, test = false) {
     if (managed && !test) fields(input, ['channel', 'target', 'message']);
@@ -280,7 +281,7 @@ export function createPushModule(channels: readonly PushChannel[], options: Push
     const config = managed ? await transaction(use => {
       const [row] = use(Settings).get({ channel });
       if (!row) throw new InvalidDraft('请先配置渠道');
-      if (!test && row.target !== encodeTarget(data.target as PushMessage['target'])) {
+      if (!test && !sameTarget(selected, row.target, encodeTarget(data.target as PushMessage['target']))) {
         throw new InvalidDraft('发送目标与渠道配置不符');
       }
       return row;
@@ -322,19 +323,26 @@ export function createPushModule(channels: readonly PushChannel[], options: Push
       const { channel, target, message } = request(input);
       if (!input || typeof input !== 'object' || !('dedupKey' in input) || !hasText(input.dedupKey) ||
           /[\p{Surrogate}\u0000]/u.test(input.dedupKey)) throw new InvalidDraft('无效的推送去重键');
+      const selected = registered.get(channel);
+      const config = managed ? use(Settings).get({ channel })[0] : undefined;
+      if (!selected?.credentialRefs || config?.credentialRef) {
+        const error = selected?.validateTarget?.(target, config?.credentialRef || undefined);
+        if (error) throw new InvalidDraft(error);
+      }
       const key = { channel, target: encodeTarget(target), dedupKey: input.dedupKey };
       const reminders = use(Reminders);
-      const [existing] = reminders.get(key);
+      const existing = selected?.normalizeTarget
+        ? reminders.get({ channel, dedupKey: key.dedupKey }).find(row => sameTarget(selected, row.target, key.target))
+        : reminders.get(key)[0];
       const text = JSON.stringify(message);
       const digest = createHash('sha256').update(text).digest('hex');
       if (existing) {
         if (existing.digest !== digest) throw new InvalidDraft('推送去重键已对应另一条消息');
         return reminder(existing);
       }
-      const selected = registered.get(channel);
       if (!selected) throw new InvalidDraft('未注册的推送渠道：' + channel);
       const reason = selected.immediateOnly ? immediateOnlyReason :
-        managed && skipReason(use(Settings).get({ channel })[0], key.target);
+        managed && skipReason(selected, config, key.target);
       const result = JSON.stringify(reason ? { status: 'skipped', reason } : { status: 'pending' });
       return reminder(reminders.create({ ...key, digest, message: reason ? '' : text, result, pending: !reason }));
     } : undefined,
@@ -347,8 +355,10 @@ export function createPushModule(channels: readonly PushChannel[], options: Push
         const deliveries = use(Deliveries).get(filter).map(record);
         const records = reliable ? deliveries.concat(use(Reminders).get({ ...filter, hidden: false }).map(reminder)) : deliveries;
         if (target === undefined) return records;
-        const encoded = encodeTarget(target as PushMessage['target']);
-        return records.filter(item => encodeTarget(item.target) === encoded);
+        return records.filter(item => {
+          const selected = registered.get(item.channel);
+          return encodeTarget(item.target, selected) === encodeTarget(target as PushMessage['target'], selected);
+        });
       },
       clearHistory(_, use) {
         let count = 0;

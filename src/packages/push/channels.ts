@@ -9,11 +9,16 @@ export type ChannelStatus = Omit<ChannelSettings, 'target'> & {
 
 export const Settings = defineModel('channel', { channel: '', target: '', credentialRef: '', enabled: false, targetVersion: 0 }, { unique: [['channel']] });
 
-export function encodeTarget(target: PushMessage['target']) {
-  return JSON.stringify(target, (_, value) => {
+export function encodeTarget(target: PushMessage['target'], channel?: PushChannel) {
+  return JSON.stringify(channel?.normalizeTarget?.(target) ?? target, (_, value) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
     return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
   });
+}
+
+export function sameTarget(channel: PushChannel | undefined, left: string, right: string) {
+  return left === right || !!channel?.normalizeTarget &&
+    encodeTarget(JSON.parse(left), channel) === encodeTarget(JSON.parse(right), channel);
 }
 
 export function hasText(value: unknown): value is string {
@@ -106,7 +111,7 @@ export function channelManagement(registered: ReadonlyMap<string, PushChannel>, 
     const encoded = encodeTarget(target as PushMessage['target']);
     const [previous] = use(Settings).get({ channel });
     const { record } = use(Settings).upsert(['channel'], {
-      ...(previous && previous.target !== encoded && { targetVersion: previous.targetVersion + 1 }),
+      ...(previous && !sameTarget(selected, previous.target, encoded) && { targetVersion: previous.targetVersion + 1 }),
       channel, target: encoded, credentialRef: hasText(credentialRef) ? credentialRef : '',
     });
     onChange?.(use, record);

@@ -8,7 +8,7 @@ export interface OneBotOptions {
 }
 
 function recipient(target: PushMessage['target']) {
-  if (!target || typeof target !== 'object') return;
+  if (!target || typeof target !== 'object' || Object.keys(target).length !== 1) return;
   const privateChat = Object.hasOwn(target, 'user_id');
   if (privateChat === Object.hasOwn(target, 'group_id')) return;
   const field = privateChat ? 'user_id' : 'group_id';
@@ -77,8 +77,14 @@ export function createOneBotChannel({ baseUrl, token: fixed, credentialRefs, tim
 
   return {
     id: 'qq-onebot', credentialRefs,
+    normalizeTarget(target) {
+      const to = recipient(target);
+      if (!to) return target;
+      const id = Number(to.id);
+      return { [to.field]: Number.isSafeInteger(id) ? id : to.id };
+    },
     validateTarget(target) {
-      if (!recipient(target) || Object.keys(target).length !== 1) return '请指定一个有效的 user_id 或 group_id';
+      if (!recipient(target)) return '请指定一个有效的 user_id 或 group_id';
     },
     async testConnection(signal, credential): Promise<ChannelAvailability> {
       const reason = validate(credential);

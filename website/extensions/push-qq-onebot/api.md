@@ -26,7 +26,7 @@ function createOneBotChannel(options: OneBotOptions): PushChannel
 
 ## 连接测试与目标校验
 
-在[渠道管理](../push/api.md#managed)中，OneBot 只接受下表中单个目标字段。保存配置时不会访问服务。服务地址和超时由产品传入 `createOneBotChannel()`。使用凭据引用时，本次连接测试和每次投递都从当前端取得 token，配置只保存引用。
+OneBot 只接受下表中单个目标字段。即使未开启[渠道管理](../push/api.md#managed)，登记带有多余字段的可靠推送也会撤销本次保存。比较目标时，数字和同值的十进制字符串视作同一号码，发送和保存时沿用原写法。用同一去重键分别向 `{ user_id: '123' }` 和 `{ user_id: 123 }` 登记同文提醒，返回同一编号，好友只收到一条。保存配置时不会访问服务。服务地址和超时由产品传入 `createOneBotChannel()`。使用凭据引用时，本次连接测试和每次投递都从当前端取得 token，配置只保存引用。
 
 `testPushConnection({ channel: 'qq-onebot' })` 向相同服务 POST `get_status`，遵守同样的鉴权和超时设置，不跟随重定向。服务同步返回成功、`good` 为 `true` 且 `online` 没有报告离线时，返回 `{ available: true }`。失败时返回 `{ available: false, reason }`。这个结果不能证明机器人能向某个群发送消息，请另行使用 `sendTestPush()` 并在群中核对。[OneBot 运行状态](https://github.com/botuniverse/onebot-11/blob/master/api/public.md#get_status-获取运行状态)
 
