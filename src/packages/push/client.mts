@@ -1,5 +1,5 @@
 import { callOperation } from '@rain-noyau/extension-contract/client';
-import type { PushRecord, PushRequest } from './index.js';
+import type { ChannelAvailability, ChannelSettings, ChannelStatus, PushRecord, PushRequest } from './index.js';
 
 export async function sendPush(input: PushRequest): Promise<PushRecord> {
   return (await callOperation<PushRecord>('push', 'send', input)).data;
@@ -9,6 +9,26 @@ export async function clearPushHistory(): Promise<number> {
   return (await callOperation<number>('push', 'clearHistory')).data;
 }
 
-export async function listPushRecords(): Promise<PushRecord[]> {
-  return (await callOperation<PushRecord[]>('push', 'list')).data;
+export async function listPushRecords(filter?: Partial<Pick<PushRequest, 'channel' | 'target'>>): Promise<PushRecord[]> {
+  return (await callOperation<PushRecord[]>('push', 'list', filter)).data;
+}
+
+export async function listPushChannels(): Promise<ChannelStatus[]> {
+  return (await callOperation<ChannelStatus[]>('push', 'channels')).data;
+}
+
+export async function configurePushChannel(input: Omit<ChannelSettings, 'enabled'>): Promise<ChannelSettings> {
+  return (await callOperation<ChannelSettings>('push', 'configure', input)).data;
+}
+
+export async function setPushChannelEnabled(input: { channel: string; enabled: boolean }): Promise<ChannelSettings> {
+  return (await callOperation<ChannelSettings>('push', 'setEnabled', input)).data;
+}
+
+export async function testPushConnection(input: { channel: string }): Promise<ChannelAvailability> {
+  return (await callOperation<ChannelAvailability>('push', 'testConnection', input)).data;
+}
+
+export async function sendTestPush(input: { channel: string; message: string }): Promise<PushRecord> {
+  return (await callOperation<PushRecord>('push', 'testSend', input)).data;
 }

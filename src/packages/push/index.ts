@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto';
-import { defineModel, InvalidDraft, type Json, type ModuleRuntime, type ProductModule, type Saved, type UseModel } from '@rain-noyau/extension-contract';
+import {
+  defineModel, InvalidDraft, type ActionContext, type Json, type ModuleRuntime, type ProductModule, type Saved, type UseModel,
+} from '@rain-noyau/extension-contract';
+import { Settings, type StoredSettings, availabilityOf, channelManagement, encodeTarget, fields, hasText } from './channels';
 
+export type { ChannelSettings, ChannelStatus } from './channels';
 export type PushMessage = { target: string | { [key: string]: Json }; message: string };
 export type PushRequest = PushMessage & { channel: string };
 export type ChannelResult =
@@ -12,6 +16,8 @@ export type ChannelAvailability = { available: true } | { available: false; reas
 export interface PushChannel {
   readonly id: string;
   readonly deduplicates?: boolean;
+  validateTarget?(target: PushMessage['target']): string | undefined;
+  testConnection?(signal: AbortSignal): ChannelAvailability | Promise<ChannelAvailability>;
   availability(signal: AbortSignal): ChannelAvailability | Promise<ChannelAvailability>;
   send(input: PushMessage, signal: AbortSignal, reminderId?: string): ChannelResult | Promise<ChannelResult>;
 }
@@ -31,13 +37,6 @@ type Reminder = Saved<typeof Reminders.defaults>;
 
 const maxAttempts = 3;
 const availabilityCheckMs = 1_000;
-
-function encodeTarget(target: PushMessage['target']) {
-  return JSON.stringify(target, (_, value) => {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
-    return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
-  });
-}
 
 function reminder(row: Reminder): PushRecord {
   return { ...record(row), dedupKey: row.dedupKey, attempts: row.attempts };
@@ -71,10 +70,6 @@ function record(row: Saved<typeof Deliveries.defaults>): PushRecord {
   return { id: row.$ref, channel: row.channel, target: JSON.parse(row.target), result: JSON.parse(row.result) };
 }
 
-function hasText(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().length > 0;
-}
-
 function request(input: unknown): PushRequest {
   if (!input || typeof input !== 'object' || !('channel' in input) || typeof input.channel !== 'string' ||
       !('message' in input) || typeof input.message !== 'string' || !('target' in input) ||
@@ -82,19 +77,6 @@ function request(input: unknown): PushRequest {
     throw new InvalidDraft('推送需要渠道标识、目标和消息文本');
   }
   return { channel: input.channel, target: input.target as PushMessage['target'], message: input.message };
-}
-
-async function availabilityOf(channel: PushChannel, signal: AbortSignal): Promise<ChannelAvailability> {
-  try {
-    const result = await channel.availability(signal);
-    if (result?.available === true) return { available: true };
-    if (result?.available === false && hasText(result.reason)) {
-      return { available: false, reason: result.reason };
-    }
-    return { available: false, reason: '渠道未报告可用性' };
-  } catch (error) {
-    return { available: false, reason: error instanceof Error && error.message || '渠道可用性检查失败' };
-  }
 }
 
 async function deliver(channel: PushChannel, input: PushMessage, signal: AbortSignal, reminderId?: string): Promise<ChannelResult> {
@@ -115,9 +97,35 @@ async function deliver(channel: PushChannel, input: PushMessage, signal: AbortSi
   }
 }
 
-async function sendReminder(row: Reminder, channel: PushChannel | undefined, { signal, transaction }: ModuleRuntime) {
+function skipReason(config: StoredSettings | undefined, target: string) {
+  if (!config) return '渠道尚未配置';
+  if (!config.enabled) return '渠道已停用';
+  if (config.target !== target) return '渠道的接收目标已变更';
+}
+
+function skipReminder(use: UseModel, row: Reminder, reason: string) {
+  const result = reminder(row).result.status === 'pending' ? JSON.stringify({ status: 'skipped', reason }) : row.result;
+  use(Reminders).update({ $ref: row.$ref, pending: true, result: row.result }, { result, pending: false });
+}
+
+function skipOldTargets(use: UseModel, config: StoredSettings) {
+  for (const row of use(Reminders).get({ channel: config.channel, pending: true })) {
+    const reason = skipReason(config, row.target);
+    if (reason) skipReminder(use, row, reason);
+  }
+}
+
+async function sendReminder(row: Reminder, channel: PushChannel | undefined, { signal, transaction }: ModuleRuntime, managed: boolean) {
   const uncertain = reminder(row).result.status === 'unconfirmed';
   if (uncertain && channel?.deduplicates !== true) return;
+  if (managed) {
+    const skipped = await transaction(use => {
+      const reason = skipReason(use(Settings).get({ channel: row.channel })[0], row.target);
+      if (reason) skipReminder(use, row, reason);
+      return reason;
+    });
+    if (skipped) return;
+  }
   const availability = channel && await availabilityOf(channel, signal);
   if (signal.aborted) return;
   const where = { $ref: row.$ref, pending: true, result: row.result, attempts: row.attempts };
@@ -150,7 +158,7 @@ async function sendReminder(row: Reminder, channel: PushChannel | undefined, { s
   if (retry) return attempts * 250;
 }
 
-async function sendPending(channels: ReadonlyMap<string, PushChannel>, runtime: ModuleRuntime) {
+async function sendPending(channels: ReadonlyMap<string, PushChannel>, runtime: ModuleRuntime, managed: boolean) {
   const { signal, transaction } = runtime;
   let worker = Promise.resolve();
   let timer: NodeJS.Timeout | undefined;
@@ -171,7 +179,7 @@ async function sendPending(channels: ReadonlyMap<string, PushChannel>, runtime: 
       if (signal.aborted) return;
       let deadline = deadlines.get(row.$ref) ?? 0;
       if (deadline <= performance.now()) {
-        const delay = await sendReminder(row, channels.get(row.channel), runtime);
+        const delay = await sendReminder(row, channels.get(row.channel), runtime, managed);
         if (!delay) continue;
         deadline = performance.now() + delay;
       }
@@ -190,7 +198,7 @@ async function sendPending(channels: ReadonlyMap<string, PushChannel>, runtime: 
   }
 }
 
-export function createPushModule(channels: readonly PushChannel[], { reliable = false } = {}): ProductModule {
+export function createPushModule(channels: readonly PushChannel[], { reliable = false, managed = false } = {}): ProductModule {
   const registered = new Map<string, PushChannel>();
   for (const channel of channels) {
     if (!hasText(channel.id) || /[\p{Surrogate}\u0000]/u.test(channel.id) || registered.has(channel.id)) {
@@ -201,11 +209,57 @@ export function createPushModule(channels: readonly PushChannel[], { reliable = 
     }
     registered.set(channel.id, channel);
   }
+  const { configure, setEnabled, channels: status, testConnection } =
+    channelManagement(registered, reliable ? skipOldTargets : undefined);
+
+  async function send(input: unknown, { signal, transaction }: ActionContext, test = false) {
+    const data = test ? fields(input, ['channel', 'message']) : request(input);
+    const { channel, message } = data;
+    if (!hasText(channel) || typeof message !== 'string') throw new InvalidDraft('请指定渠道和消息文本');
+    const selected = registered.get(channel);
+    if (!selected) throw new InvalidDraft('未注册的推送渠道：' + channel);
+    const config = managed ? await transaction(use => {
+      const [row] = use(Settings).get({ channel });
+      if (!row) throw new InvalidDraft('请先配置渠道');
+      if (!test && row.target !== encodeTarget(data.target as PushMessage['target'])) {
+        throw new InvalidDraft('发送目标与渠道配置不符');
+      }
+      return row;
+    }) : undefined;
+    const target: PushMessage['target'] = config ? JSON.parse(config.target) : data.target as PushMessage['target'];
+    const availability: ChannelAvailability = config && !config.enabled
+      ? { available: false, reason: '渠道已停用' }
+      : await availabilityOf(selected, signal);
+    const initial: PushResult = availability.available
+      ? { status: 'unconfirmed', reason: '尚未记录渠道回执' }
+      : { status: 'unavailable', reason: availability.reason };
+    const saved = await transaction(use => {
+      const result: PushResult = config && !use(Settings).count(config)
+        ? { status: 'unavailable', reason: '渠道配置已变更，请重新核对' }
+        : initial;
+      return use(Deliveries).create({ channel, target: JSON.stringify(target), result: JSON.stringify(result) });
+    });
+    const attempt = record(saved);
+    if (attempt.result.status === 'unavailable') return attempt;
+    const result: ChannelResult = signal.aborted
+      ? { status: 'failed', reason: '运行端正在退出，发送已取消' }
+      : await deliver(selected, { target, message }, signal);
+    return transaction(use => {
+      const changes = { result: JSON.stringify(result) };
+      if (!use(Deliveries).update(saved, changes)) {
+        throw new Error('发送期间资料目录已替换');
+      }
+      return record({ ...saved, ...changes });
+    });
+  }
+
   return {
     id: 'push',
-    management: ['clearHistory'],
-    models: reliable ? [Deliveries, Reminders] : [Deliveries],
-    background: reliable ? runtime => sendPending(registered, runtime) : undefined,
+    management: managed
+      ? ['clearHistory', 'configure', 'setEnabled', 'channels', 'testConnection', 'testSend', 'send']
+      : ['clearHistory'],
+    models: [Deliveries, ...(reliable ? [Reminders] : []), ...(managed ? [Settings] : [])],
+    background: reliable ? runtime => sendPending(registered, runtime, managed) : undefined,
     afterRestore: reliable ? restoreHistory : undefined,
     registerPush: reliable ? (input, use) => {
       const { channel, target, message } = request(input);
@@ -221,12 +275,21 @@ export function createPushModule(channels: readonly PushChannel[], { reliable = 
         return reminder(existing);
       }
       if (!registered.has(channel)) throw new InvalidDraft('未注册的推送渠道：' + channel);
-      return reminder(reminders.create({ ...key, digest, message: text, result: JSON.stringify({ status: 'pending' }) }));
+      const reason = managed && skipReason(use(Settings).get({ channel })[0], key.target);
+      const result = JSON.stringify(reason ? { status: 'skipped', reason } : { status: 'pending' });
+      return reminder(reminders.create({ ...key, digest, message: text, result, pending: !reason }));
     } : undefined,
     operations: {
-      list(_, use) {
-        const records = use(Deliveries).get({}).map(record);
-        return reliable ? records.concat(use(Reminders).get({ hidden: false }).map(reminder)) : records;
+      ...managed && { configure, setEnabled },
+      list(input, use) {
+        const { channel, target } = fields(input ?? {}, ['channel', 'target']);
+        if (channel !== undefined && !hasText(channel)) throw new InvalidDraft('无效的渠道标识');
+        const filter = channel === undefined ? {} : { channel };
+        const deliveries = use(Deliveries).get(filter).map(record);
+        const records = reliable ? deliveries.concat(use(Reminders).get({ ...filter, hidden: false }).map(reminder)) : deliveries;
+        if (target === undefined) return records;
+        const encoded = encodeTarget(target as PushMessage['target']);
+        return records.filter(item => encodeTarget(item.target) === encoded);
       },
       clearHistory(_, use) {
         let count = 0;
@@ -245,29 +308,8 @@ export function createPushModule(channels: readonly PushChannel[], { reliable = 
       },
     },
     actions: {
-      async send(input, { signal, transaction }) {
-        const { channel, target, message } = request(input);
-        const selected = registered.get(channel);
-        if (!selected) throw new InvalidDraft('未注册的推送渠道：' + channel);
-        const availability = await availabilityOf(selected, signal);
-        const initial: PushResult = availability.available
-          ? { status: 'unconfirmed', reason: '尚未记录渠道回执' }
-          : { status: 'unavailable', reason: availability.reason };
-        const saved = await transaction(use => use(Deliveries).create({
-          channel, target: JSON.stringify(target), result: JSON.stringify(initial),
-        }));
-        if (!availability.available) return record(saved);
-        const result: ChannelResult = signal.aborted
-          ? { status: 'failed', reason: '运行端正在退出，发送已取消' }
-          : await deliver(selected, { target, message }, signal);
-        return transaction(use => {
-          const changes = { result: JSON.stringify(result) };
-          if (!use(Deliveries).update(saved, changes)) {
-            throw new Error('发送期间资料目录已替换');
-          }
-          return record({ ...saved, ...changes });
-        });
-      },
+      ...managed && { channels: status, testConnection, testSend: (input, context) => send(input, context, true) },
+      send,
     },
   };
 }

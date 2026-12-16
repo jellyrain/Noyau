@@ -109,11 +109,70 @@ node server.cjs
 
 要向 QQ 好友或群发送提醒，可以在同一个注册入口接入 OneBot 实现包。[发送与核对 QQ 提醒](../push-qq-onebot/index.md)
 
+## 在页面分别管理收件箱与 OneBot {#managed}
+
+沿用前面的 `inbox.cjs`。在产品根目录安装 OneBot 实现包，准备一个允许测试的群和对应的 [OneBot 服务](../push-qq-onebot/index.md)。没有服务时也能运行页面、配置渠道和测试本地收件箱。
+
+```sh
+pnpm add --save-exact @rain-noyau/push-qq-onebot@0.6.0
+```
+
+把产品入口换成下面的代码。服务地址和鉴权信息由产品提供。两端都使用 `managed: true`，每个渠道只向当前启用的目标发送。这个示例允许桌面 App 和 Server 本机页面管理渠道，局域网访客不能更改目标或发起测试。普通即时发送 `send` 仍只供后台调用。
+
+```js [product.cjs]
+const { join } = require('node:path')
+const { createPushModule } = require('@rain-noyau/push')
+const { createOneBotChannel } = require('@rain-noyau/push-qq-onebot')
+const inbox = require('./inbox.cjs')
+
+const local = {
+  ...inbox,
+  validateTarget(target) {
+    if (target !== '值班组') return '收件箱只接受值班组的消息'
+  },
+  testConnection() {
+    return inbox.availability()
+  },
+}
+const qq = createOneBotChannel({
+  baseUrl: process.env.ONEBOT_URL ?? 'http://127.0.0.1:5700',
+  token: process.env.ONEBOT_TOKEN,
+})
+
+module.exports = {
+  page: join(__dirname, 'ui'),
+  modules: [createPushModule([local, qq], { managed: true })],
+  managementAccess: {
+    push: {
+      channels: 'local', configure: 'local', setEnabled: 'local',
+      testConnection: 'local', testSend: 'local',
+    },
+  },
+}
+```
+
+用下方示例替换 `push-page/index.html`。连接检查和发送测试消息有各自的按钮。输入框用于保存目标和查询历史，测试消息只发给后台已保存的目标。
+
+<<< ../../../src/examples/push/index.html
+
+在产品根目录重新构建并启动 Server。
+
+```sh
+pnpm exec vite build push-page --outDir ../ui
+node server.cjs
+```
+
+1. 选择「值班收件箱」，保存「值班组」后点击「启用」。点击「测试连接」，可写时显示 `available: true`，收件箱不会增加消息。
+2. 点击「向已保存目标发送测试消息」，核对 `inbox/messages.jsonl` 中的「测试提醒」和页面上的回执。点击「查询输入目标的历史」可再次查看它。
+3. 选择「OneBot 群聊」，填写测试群号，保存并启用。连接检查通过后再发送一次测试消息。核对群里的消息和页面中的 `receipt`。服务地址、鉴权或连接异常时，先按提示修复，回执待确认时先检查收件记录。
+4. 停用 OneBot，切回收件箱。它仍处于启用状态，之前的回执也还在。停服并运行 `pnpm exec electron desktop.cjs`，桌面页面显示原配置和本端可用性。以后更换群号时，可以输入旧群号直接查询历史，无需把目标改回去。
+5. 要让本机页面只能检查连接，移除 `testSend: 'local'` 并重启。再点击发送测试消息的按钮会显示 `403`，没有新消息。直接请求[测试发送端点](./http.md)同样会被拒绝。
+
 ## 让提醒随业务保存一起生效 {#reliable}
 
 当你要在保存检查进度的同时登记提醒，可以在同一次业务操作里调用 `registerPush()`。即使保存后立刻退出，下次接管同一资料目录时，运行端也能找到待发消息。只需要即时发送的产品可以继续使用前面的写法。
 
-保留上面的 `inbox.cjs` 和已构建的页面。在示例项目根目录安装与宿主版本一致的模型契约包。
+沿用最初的 `inbox.cjs` 和「通知值班组」页面。在示例项目根目录安装与宿主版本一致的模型契约包。
 
 ```sh
 pnpm add --save-exact @rain-noyau/extension-contract@0.6.0
