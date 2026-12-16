@@ -76,14 +76,18 @@ export interface ProductModule {
   snapshotModels?: readonly string[];
   operations: Readonly<Record<string, Operation>>;
   actions?: Readonly<Record<string, ModuleAction>>;
+  management?: readonly string[];
   observable?: readonly string[];
   background?(runtime: ModuleRuntime): Promise<void>;
 }
+
+export type ManagementAccess = 'background' | 'local' | 'guest';
 
 export interface ProductEntry {
   page: string;
   verificationPage?: string;
   modules: readonly ProductModule[];
+  managementAccess?: Readonly<Record<string, Readonly<Record<string, ManagementAccess>>>>;
   maxDraftBytes?: number;
   migration?: {
     version: number;

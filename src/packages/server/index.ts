@@ -74,7 +74,7 @@ export async function serve(product: HostProduct, directory: string, port = 3210
           headers: { 'content-type': request.headers['content-type'] ?? '', accept: request.headers.accept ?? '' },
           body: request.method === 'POST' ? request.body : undefined,
           signal: request.method === 'GET' ? request.signal : undefined,
-        }));
+        }), guest ? 'guest' : 'local');
         if (guest && request.method === 'GET' && (!access.settings.lan || (access.settings.requireKey && !verified))) {
           return reply.code(403).send('请从本机入口确认访问权限');
         }

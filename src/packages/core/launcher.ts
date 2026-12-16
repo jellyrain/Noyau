@@ -39,7 +39,7 @@ async function baseline(product: InstalledProduct, directory: string, lock: Dire
   if (!fresh) requireDatabase(directory);
   if (!product.upgrade.version || (!fresh && (storedVersion ?? 1) !== dataVersion)) throw new Error('请核对升级前的程序和资料版本');
   const { module, operation, input } = product.upgrade.read;
-  const registry = registerModules(product.modules);
+  const registry = registerModules(product);
   const owner = registry.get(module);
   const read = owner?.operations.get(operation);
   if (!owner?.observation?.operations.has(operation) || !read || !('transaction' in read)) {

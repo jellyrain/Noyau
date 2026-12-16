@@ -45,10 +45,12 @@ interface MigrationOptions {
 ## session.handle() {#handle}
 
 ```ts
-session.handle(request: Request): Promise<Response>
+session.handle(request: Request, entry?: 'local' | 'guest'): Promise<Response>
 ```
 
 传入页面资源或[业务模块](./http/modules.md)的请求，返回对应的响应。会话关闭后，新请求返回 HTTP 503。
+
+宿主在受理页面请求时用 `entry` 标明入口，供核心检查[管理操作权限](./product-entry.md#management-access)。桌面 App 和 Server 本机入口传 `'local'`，获准访问的局域网访客传 `'guest'`。省略时按 `'guest'` 处理。自定义宿主须先完成访问验证，再根据实际入口传值。请勿从请求参数或请求头中读取此值。
 
 ## session.startHost() {#start-host}
 

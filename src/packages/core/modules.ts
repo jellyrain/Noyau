@@ -1,4 +1,4 @@
-import type { Model, ModuleAction, Operation, ProductModule } from '@rain-noyau/extension-contract';
+import type { ManagementAccess, Model, ModuleAction, Operation, ProductEntry } from '@rain-noyau/extension-contract';
 import { ModuleObservation } from './observation';
 
 const moduleId = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
@@ -7,13 +7,14 @@ export type RegisteredOperation = { transaction: Operation } | { action: ModuleA
 
 export interface RegisteredModule {
   operations: Map<string, RegisteredOperation>;
+  management: Map<string, ManagementAccess>;
   observation?: ModuleObservation;
   models: Set<Model>;
   snapshotModels: Set<string>;
   id: string;
 }
 
-export function registerModules(modules: readonly ProductModule[]) {
+export function registerModules({ modules, managementAccess = {} }: ProductEntry) {
   const registry = new Map<string, RegisteredModule>();
   for (const module of modules) {
     if (!moduleId.test(module.id)) throw new Error('无效的模块标识：' + module.id);
@@ -38,6 +39,11 @@ export function registerModules(modules: readonly ProductModule[]) {
       names.add(model.name.toLowerCase());
       models.add(model);
     }
+    const management = new Map<string, ManagementAccess>();
+    for (const name of module.management ?? []) {
+      if (!operations.has(name)) throw new Error('未注册的管理操作：' + module.id + '/' + name);
+      management.set(name, 'background');
+    }
     const observable = new Set(module.observable);
     for (const name of observable) {
       const operation = operations.get(name);
@@ -45,12 +51,23 @@ export function registerModules(modules: readonly ProductModule[]) {
     }
     registry.set(module.id, {
       id: module.id, operations, models, snapshotModels: new Set(module.snapshotModels),
+      management,
       observation: observable.size ? new ModuleObservation(observable) : undefined,
     });
   }
   for (const module of modules) {
     for (const id of module.requires ?? []) {
       if (!registry.has(id)) throw new Error(module.id + ' 缺少依赖：' + id);
+    }
+  }
+  for (const [id, grants] of Object.entries(managementAccess)) {
+    const module = registry.get(id);
+    for (const [name, scope] of Object.entries(grants)) {
+      if (!module?.management.has(name)) throw new Error('未声明为管理操作：' + id + '/' + name);
+      if (scope !== 'background' && scope !== 'local' && scope !== 'guest') {
+        throw new Error('无效的管理操作范围：' + id + '/' + name);
+      }
+      module.management.set(name, scope);
     }
   }
   return registry;
