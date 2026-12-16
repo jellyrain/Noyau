@@ -44,7 +44,7 @@ module.exports = {
 
 ::: details 在使用构建工具的项目中安装客户端
 ```sh
-pnpm add --save-exact @rain-noyau/extension-contract@0.6.0
+pnpm add --save-exact @rain-noyau/extension-contract@0.7.1
 ```
 :::
 

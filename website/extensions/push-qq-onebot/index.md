@@ -7,7 +7,7 @@
 在产品包所在目录安装与宿主版本一致的推送规范包和实现包。
 
 ```sh
-pnpm add --save-exact @rain-noyau/push@0.6.0 @rain-noyau/push-qq-onebot@0.6.0
+pnpm add --save-exact @rain-noyau/push@0.7.1 @rain-noyau/push-qq-onebot@0.7.1
 ```
 
 下面的产品入口从宿主环境读取服务地址和可选的 token。将创建的模块加入产品现有的 `modules`。凭据只传给宿主中的渠道实现。

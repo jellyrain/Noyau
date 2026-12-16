@@ -7,7 +7,7 @@
 沿用[快速上手](../../guide/quick-start.md)里的 `server.cjs` 和 `desktop.cjs`。在项目根目录安装与宿主版本一致的扩展包。
 
 ```sh
-pnpm add --save-exact @rain-noyau/credentials @rain-noyau/push
+pnpm add --save-exact @rain-noyau/credentials@0.7.1 @rain-noyau/push@0.7.1
 ```
 
 在项目根目录创建 `receiver.cjs`，运行 `node receiver.cjs`。这个本机服务仅供演示，只接受两个测试值，终端会打印收到消息时使用的授权版本。
@@ -132,7 +132,7 @@ module.exports = {
 沿用上面的本机库和演示接收端。在项目根目录安装与宿主版本一致的 Transfer。
 
 ```sh
-pnpm add --save-exact @rain-noyau/transfer
+pnpm add --save-exact @rain-noyau/transfer@0.7.1
 ```
 
 在 `product.cjs` 中向 `createCredentialsModule` 的选项添加 `exportable: ['bot']`。保留 `local` 和渠道声明，将末尾的 `module.exports` 替换为以下内容。

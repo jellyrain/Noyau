@@ -9,7 +9,7 @@
 在 `hello-noyau` 根目录安装模型契约包。以下命令和文件路径都相对于这个目录。
 
 ```sh
-pnpm add --save-exact @rain-noyau/extension-contract@0.6.0
+pnpm add --save-exact @rain-noyau/extension-contract@0.7.1
 ```
 
 新建 `notes.cjs`。`defineModel()` 用默认字段声明要保存的数据，`models` 把这个模型注册给模块。操作通过第二个参数 `use` 取得集合，再读写其中的记录。
