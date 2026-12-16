@@ -52,7 +52,7 @@ test('从可升级桌面包安装在线更新', async t => {
   t.after(() => source.close());
   async function start(entry, mode) {
     const report = join(root, mode + '.jsonl');
-    const args = ['--mode=' + mode, '--result=' + report, '--source=http://127.0.0.1:' + source.address().port + '/manifest.json'];
+    const args = ['--entry=' + entry, '--mode=' + mode, '--result=' + report, '--source=http://127.0.0.1:' + source.address().port + '/manifest.json'];
     if (!windows) args.push('--no-sandbox');
     try {
       await promisify(execFile)(entry, args, { timeout: 90000, windowsHide: true });
@@ -88,5 +88,6 @@ test('从可升级桌面包安装在线更新', async t => {
     confirming,
     { delivered: id, version: '2.0.0' },
     { ...upgraded, task: { name: 'check', id, status: 'completed' }, receipt: id },
+    { hidden: true, restored: true, draft: '升级后的草稿' },
   ]);
 });
