@@ -81,6 +81,12 @@ importers:
         specifier: workspace:0.1.0
         version: link:../extension-contract
 
+  src/packages/credentials:
+    dependencies:
+      '@rain-noyau/extension-contract':
+        specifier: workspace:0.1.0
+        version: link:../extension-contract
+
   src/packages/desktop:
     dependencies:
       '@rain-noyau/core':

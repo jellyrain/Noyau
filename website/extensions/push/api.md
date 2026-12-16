@@ -30,6 +30,20 @@ function registerPush(use: UseModel, input: ReliablePushRequest): PushRecord
 
 未启用可靠推送、首次登记的渠道未注册或输入无效时，登记会抛出 `InvalidDraft`。业务模块无法通过登记函数访问推送模块的模型。
 
+## pushHistoryFields() {#history-fields}
+
+从 `@rain-noyau/push` 导入，配合启用了可靠推送的模块与 [createTransferModule()](../transfer/api.md#create-transfer-module) 使用。
+
+```ts
+function pushHistoryFields(
+  tags: readonly string[],
+): Record<string, Record<string, readonly string[]>>
+```
+
+传入导出标记列表，返回可展开到 `fields` 的字段声明。命中标记时，同时收录即时发送记录和可靠推送历史，包括目标、结果、尝试次数和去重依据。可靠推送只导出正文摘要，已清理的记录恢复后仍不显示。
+
+导入时，`pending` 转为 `skipped`，其他结果保持原状。所有导入的提醒都停止自动投递，包括支持去重的渠道上仍待确认的记录。接管同一个资料目录时，运行端继续处理待发消息。[恢复示例](./index.md#restore-history)
+
 ## PushChannel
 
 渠道作者从 `@rain-noyau/push` 导入以下类型。`Json` 表示 JSON 值。
@@ -40,26 +54,39 @@ type PushRequest = PushMessage & { channel: string }
 type ChannelAvailability = { available: true } | { available: false; reason: string }
 type ChannelResult =
   | { status: 'accepted'; receipt: string }
-  | { status: 'failed' | 'unconfirmed'; reason: string }
+  | { status: 'failed'; reason: string; retryable?: boolean }
+  | { status: 'unconfirmed'; reason: string }
 
 interface PushChannel {
   readonly id: string
+  readonly deduplicates?: boolean
   availability(signal: AbortSignal): ChannelAvailability | Promise<ChannelAvailability>
-  send(input: PushMessage, signal: AbortSignal): ChannelResult | Promise<ChannelResult>
+  send(input: PushMessage, signal: AbortSignal, reminderId?: string): ChannelResult | Promise<ChannelResult>
 }
 ```
 
 - `id` 使用有效 Unicode 文本，至少含一个非空白字符，且不能含空字符（U+0000）。
+- `deduplicates` 默认为 `false`。仅当渠道能保证同一 `reminderId` 的重复请求不会产生多条消息时才声明为 `true`。这项保证必须覆盖两端交接和进程重启。
 - `availability()` 在当前运行端检查所需配置和能力。返回 `available: false` 时提供原因。即时发送记录为 `unavailable`，可靠推送保留原目标的 `pending` 记录。检查抛错也按本端不可用处理。
-- `send()` 接收产品指定的目标和消息。目标可以是名称，也可以是渠道认识的 JSON 对象，例如 `{ group: "编辑组" }`。网络渠道可以把 `signal` 与自己的超时信号传给请求，以响应宿主退出。
+- `send()` 接收产品指定的目标和消息。目标可以是名称，也可以是渠道认识的 JSON 对象，例如 `{ group: "编辑组" }`。网络渠道可以把 `signal` 与自己的超时信号传给请求，以响应宿主退出。可靠推送的第三个参数 `reminderId` 是该条推送记录的 `id`，所有尝试都使用同一个编号。即时发送时它为 `undefined`。
 
 | 渠道观察到的结果 | 应返回的结果 |
 | --- | --- |
 | 服务按渠道约定明确接受 | 将实际收到的确认凭证放入 `receipt`。例如消息服务可返回 `{ status: 'accepted', receipt: '42' }`。若 webhook 明确约定 HTTP 204 即表示接受，可记录 `{ status: 'accepted', receipt: 'HTTP 204' }`。 |
 | 服务明确拒绝 | `{ status: 'failed', reason: '目标不存在' }` |
+| 服务明确未受理，稍后可恢复 | `{ status: 'failed', reason: '渠道繁忙', retryable: true }` |
 | 请求发出后断线、超时或只获得异步受理通知 | `{ status: 'unconfirmed', reason: '尚无最终回执' }` |
 
 发送方法抛错或返回的回执不完整时，框架保留「结果待确认」。`receipt` 和 `reason` 需要包含非空白文本。
+
+### 可靠推送何时重试 {#retry}
+
+每条可靠推送最多尝试 3 次，包含首次发送和换端后的尝试。运行端在调用渠道前将尝试次数与 `unconfirmed` 一起保存。即使进程在发送途中退出，接管端仍可核对已开始的尝试。
+
+- 可用性检查未通过时，运行端保留原目标，定时重新检查并更新原因。检查不会消耗发送次数。
+- 明确未受理且返回 `retryable: true` 时，记录先回到 `pending`，等待下一次尝试。达到上限后保留 `failed` 和渠道返回的原因。没有标为可恢复的明确拒绝会立即停止重试。
+- 在途退出、断线或回执不完整时，结果为 `unconfirmed`。只有原发送端和当前端都声明渠道按提醒编号去重，且未达到上限，才会用同一个编号重试。若历史尝试仍待确认，后续一次拒绝也无法证明此前的消息未被接受。
+- 已接受、已跳过和从备份恢复的提醒不会重发。即时发送始终只尝试一次。
 
 ## sendPush() 与 listPushRecords()
 
@@ -67,13 +94,14 @@ interface PushChannel {
 
 ```ts
 type PushResult = ChannelResult
-  | { status: 'unavailable'; reason: string }
+  | { status: 'unavailable' | 'skipped'; reason: string }
   | { status: 'pending'; reason?: string }
 type PushRecord = {
   id: string
   channel: string
   target: PushMessage['target']
   dedupKey?: string
+  attempts?: number
   result: PushResult
 }
 
@@ -83,7 +111,7 @@ function listPushRecords(): Promise<PushRecord[]>
 
 `sendPush()` 每次调用发起一次新的发送。框架先将渠道和目标随资料目录保存，再调用可用渠道，并在记录最终结果后返回。服务拒绝或请求断线时，Promise 也会兑现，产品可查看 `result.status`。选用未注册的渠道时，请求被拒绝。
 
-`listPushRecords()` 无参数，返回当前资料目录中的发送记录。可靠推送记录包含 `dedupKey`，已登记但尚未开始发送时为 `pending`，渠道暂不可用时可查看 `reason`。可用 `id` 核对同一次发送。渠道还在等待回执时也能查到该条记录，此时状态为 `unconfirmed`。回执丢失或换端后，先重读记录。查询不会触发重发。
+`listPushRecords()` 无参数，返回当前资料目录中的发送记录。可靠推送记录包含 `dedupKey` 和 `attempts`。`pending` 表示等待首次发送或重试，`attempts` 从 `0` 开始累计，渠道暂不可用时可查看 `reason`。可用 `id` 核对同一次发送。渠道还在等待回执时也能查到该条记录，此时状态为 `unconfirmed`。回执丢失或换端后，先重读记录。查询不会触发重发。
 
 后台任务可以通过 `await call('push', 'send', input)` 与 `await call('push', 'list')` 取得相同的记录。产品若声明任务可安全重试，需要确保按原任务标识重跑时也能避免重复产生业务副作用。[后台任务的重试约定](../tasks/api.md)
 
