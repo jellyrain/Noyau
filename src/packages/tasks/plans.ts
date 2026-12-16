@@ -19,8 +19,12 @@ export const Plans = defineModel('plan', {
   name: '', ...scheduleFields, enabled: true, nextAt: 0, lastRunId: '',
 });
 
-function view({ $ref, nextAt, lastRunId, ...plan }: Saved<typeof Plans.defaults>) {
-  return { ...plan, id: $ref, nextAt: plan.enabled ? nextAt : null, lastRunId: lastRunId || null };
+function view(record: Saved<typeof Plans.defaults>) {
+  const { $ref, nextAt, lastRunId, time, timeZone, weekdays, startAt, intervalMs, ...plan } = record;
+  const result = { ...plan, id: $ref, nextAt: plan.enabled ? nextAt : null, lastRunId: lastRunId || null };
+  if (plan.kind === 'interval') return { ...result, startAt, intervalMs };
+  if (plan.kind === 'weekly') return { ...result, time, timeZone, weekdays: weekdays.map(Number) };
+  return { ...result, time, timeZone };
 }
 
 function taskName(input: unknown, definitions: ReadonlyMap<string, unknown>) {
