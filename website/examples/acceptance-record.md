@@ -42,7 +42,7 @@
 - 候选提交（完整 SHA）为 `7a10bcde7a10bcde7a10bcde7a10bcde7a10bcde`。
 - 实测系统、架构和执行环境为 W1、W2 各用一台本机 Windows 11 x64，U1、U2 共用一台 Ubuntu 24.04 x64 图形工作站。CI 使用 Windows Server 2025 x64 和 Ubuntu 24.04 x64。
 - 产品名为 `notes`，候选版本为 1.4.0，升级起点为 1.3.0。
-- 锁定的精确 Noyau 版本为 `0.6.0`。
+- 锁定的精确 Noyau 版本为 `0.7.0`。
 - 同一候选提交的 CI 运行链接为 `https://github.example.org/team/notes/actions/runs/812/attempts/1`。
 
 ### 最终文件
@@ -51,25 +51,25 @@
 
 **W1 · 桌面 App，Windows x64，免安装**
 
-- 完整文件名为 `notes-1.4.0-desktop-windows-x64.zip`，构建时的 Noyau 版本为 `0.6.0`。
+- 完整文件名为 `notes-1.4.0-desktop-windows-x64.zip`，构建时的 Noyau 版本为 `0.7.0`。
 - 清单摘要 `a17c08dea17c08dea17c08dea17c08dea17c08dea17c08dea17c08dea17c08de`
 - 下载实算 `a17c08dea17c08dea17c08dea17c08dea17c08dea17c08dea17c08dea17c08de`
 
 **W2 · 桌面 App，Windows x64，安装版**
 
-- 完整文件名为 `notes-1.4.0-desktop-windows-x64.exe`，构建时的 Noyau 版本为 `0.6.0`。
+- 完整文件名为 `notes-1.4.0-desktop-windows-x64.exe`，构建时的 Noyau 版本为 `0.7.0`。
 - 清单摘要 `b298d6f1b298d6f1b298d6f1b298d6f1b298d6f1b298d6f1b298d6f1b298d6f1`
 - 下载实算 `b298d6f1b298d6f1b298d6f1b298d6f1b298d6f1b298d6f1b298d6f1b298d6f1`
 
 **U1 · 桌面 App，Ubuntu x64，tar.gz**
 
-- 完整文件名为 `notes-1.4.0-desktop-ubuntu-x64.tar.gz`，构建时的 Noyau 版本为 `0.6.0`。
+- 完整文件名为 `notes-1.4.0-desktop-ubuntu-x64.tar.gz`，构建时的 Noyau 版本为 `0.7.0`。
 - 清单摘要 `c4ab731ec4ab731ec4ab731ec4ab731ec4ab731ec4ab731ec4ab731ec4ab731e`
 - 下载实算 `c4ab731ec4ab731ec4ab731ec4ab731ec4ab731ec4ab731ec4ab731ec4ab731e`
 
 **U2 · 独立 Server，Ubuntu x64，tar.gz**
 
-- 完整文件名为 `notes-1.4.0-server-ubuntu-x64.tar.gz`，构建时的 Noyau 版本为 `0.6.0`。
+- 完整文件名为 `notes-1.4.0-server-ubuntu-x64.tar.gz`，构建时的 Noyau 版本为 `0.7.0`。
 - 清单摘要 `d1ef521ad1ef521ad1ef521ad1ef521ad1ef521ad1ef521ad1ef521ad1ef521a`
 - 下载实算 `d1ef521ad1ef521ad1ef521ad1ef521ad1ef521ad1ef521ad1ef521ad1ef521a`
 
