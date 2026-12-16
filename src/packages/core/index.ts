@@ -3,6 +3,7 @@ import { InvalidDraft, NonEmptyDirectory, operationOutcomeHeader, type ActionCon
 import { openDatabase } from './database';
 import { lockDirectory, type DirectoryLock } from './directory-lock';
 import { registerModules, type RegisteredModule, type RegisteredOperation } from './modules';
+import { ModuleObservation } from './observation';
 import { inside, loadPages } from './pages';
 import { openMigratedData, type MigrationOptions } from './migration';
 import { firstLaunch, recoveryReport, requireDatabase, type HostProduct } from './upgrade';
@@ -209,6 +210,11 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
         if (closed) return;
         await run({
           signal: shutdown.signal,
+          changes() {
+            if (!active) throw new Error('模块后台运行已结束');
+            const observation = owner.observation ??= new ModuleObservation(new Set());
+            return observation.changes(shutdown.signal);
+          },
           async transaction(action) {
             if (!active) throw new Error('模块后台运行已结束');
             return enqueue(() => database.transaction(owner, action));
