@@ -12,9 +12,9 @@ function createPhotoTransferProduct(file, confirmImport = false) {
       'notes:note': { title: tags, photo: tags, source: tags },
     },
   }));
-  if (confirmImport) {
-    product.managementAccess = { transfer: { preview: 'local', cancelImport: 'local', import: 'local' } };
-  }
+  product.managementAccess = {
+    transfer: { import: 'local', ...(confirmImport && { preview: 'local', cancelImport: 'local' }) },
+  };
   return product;
 }
 

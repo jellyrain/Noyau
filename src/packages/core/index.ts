@@ -109,7 +109,9 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
     const operation = module?.operations.get(name);
     if (!module || !operation || (attachment && !module.attachmentFields)) return new Response(null, { status: 404 });
     const scope = module.management.get(name);
-    if (scope === 'background' || (scope === 'local' && entry !== 'local')) {
+    const denied = scope === 'background' || (scope === 'local' && entry !== 'local');
+    const emptyOnly = denied && module.allowEmptyImport && name === 'import' && request.method === 'POST';
+    if (denied && !emptyOnly) {
       return rejectedOperation(403, '当前入口无权调用此管理操作');
     }
     if (restoring) return rejectedOperation(503, '正在恢复资料，请稍后重试');
@@ -144,10 +146,10 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
     if (id === 'transfer' && name === 'preview' && scope && selectImportFile) {
       return worker(submit(request, module, operation, 'select'));
     }
-    return schedule(operation, () => submit(request, module, operation));
+    return schedule(operation, () => submit(request, module, operation, emptyOnly ? 'empty' : undefined));
   }
 
-  async function submit(request: Request, module: RegisteredModule, operation: RegisteredOperation, step?: 'select' | 'confirm') {
+  async function submit(request: Request, module: RegisteredModule, operation: RegisteredOperation, step?: 'select' | 'confirm' | 'empty') {
     if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
       return new Response(null, { status: 415 });
     }
@@ -163,7 +165,10 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
       const file = await selectImportFile!();
       return enqueue(() => execute(module, operation, input, undefined, file));
     }
-    if (!step) return execute(module, operation, input);
+    if (step === 'empty' && input && typeof input === 'object' && 'replace' in input && input.replace === true) {
+      return rejectedOperation(403, '当前入口无权整份替换资料');
+    }
+    if (step !== 'confirm') return execute(module, operation, input);
     if (closed || restoring) return rejectedOperation(503, '资料目录已停止受理操作');
     if (!database.canConfirm(input)) return rejectedOperation(409, '请先预览并确认整份替换');
     restoring = true;

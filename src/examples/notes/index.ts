@@ -26,5 +26,6 @@ export function createNotesProduct(ui = 'vue', directory = defaultDirectory, one
     page: join(__dirname, 'ui', ui),
     verificationPage: join(__dirname, 'ui', 'verification'),
     modules,
+    managementAccess: { transfer: { import: 'local' } },
   };
 }

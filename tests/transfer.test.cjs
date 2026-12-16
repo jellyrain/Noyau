@@ -23,13 +23,13 @@ function fixture(t, addressTags = ['设置'], options = {}) {
     for (const session of sessions) await session.close();
     rmSync(root, { recursive: true, force: true, maxRetries: 3 });
   });
-  function open(name, modules = [settings, transfer], page = join(__dirname, '../src/examples/notes/dist/ui/vue')) {
-    const session = openProduct({ page, modules }, join(root, name));
+  function open(name, modules = [settings, transfer], page = join(__dirname, '../src/examples/notes/dist/ui/vue'), managementAccess = { transfer: { import: 'local' } }) {
+    const session = openProduct({ page, modules, managementAccess }, join(root, name));
     sessions.push(session);
-    return async (module, operation, input = null) => {
+    return async (module, operation, input = null, entry = 'local') => {
       const response = await session.handle(new Request('http://product/api/modules/' + module + '/' + operation, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
-      }));
+      }), entry);
       if (!response.ok) throw Object.assign(new Error(await response.text()), {
         status: response.status, outcome: response.headers.get('noyau-operation-outcome'),
       });
@@ -382,4 +382,25 @@ test('资料目录内仍有产品页面时，整份替换会停止并保留当�
   const target = open('target', undefined, page);
   await assert.rejects(target('transfer', 'import', { replace: true }), /产品页面/);
   assert.equal(readFileSync(join(page, 'index.html'), 'utf8'), '<h1>笔记</h1>');
+});
+
+test('未启用预览的普通导出和空目录导入仍向访客开放，整份替换须单独授权', async t => {
+  const { open } = fixture(t);
+  const source = open('source');
+  const incoming = await source('settings', 'save', { address: '导出内容' });
+  assert.equal(await source('transfer', 'export', null, 'guest'), 1);
+  const target = open('target', undefined, undefined, {});
+  assert.equal(await target('transfer', 'import', null, 'guest'), 1);
+  const saved = await target('settings', 'save', { address: '保留资料' });
+  for (const entry of ['guest', 'local']) {
+    await assert.rejects(target('transfer', 'import', { replace: true }, entry), { status: 403, outcome: 'rejected' });
+    await assert.rejects(target('transfer', 'import', null, entry), { status: 409 });
+  }
+  assert.deepEqual(new Set(await target('settings', 'read')), new Set([incoming, saved]));
+  const granted = open('granted', undefined, undefined, { transfer: { import: 'local' } });
+  const original = await granted('settings', 'save', { address: '原内容' });
+  await assert.rejects(granted('transfer', 'import', { replace: true }, 'guest'), { status: 403 });
+  assert.deepEqual(await granted('settings', 'read'), [original]);
+  assert.equal(await granted('transfer', 'import', { replace: true }), 1);
+  assert.deepEqual(await granted('settings', 'read'), [incoming]);
 });

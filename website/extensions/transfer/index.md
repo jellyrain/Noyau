@@ -213,6 +213,6 @@ if (preview) {
 即使包中只包含「设置」，整份替换也会移除目标资料目录内原有的其他记录、附件和未完成任务。需要保留目标内容时，请改用空资料目录。
 :::
 
-未启用 `confirmImport` 的产品仍可使用原有的[导入方式](./api.md#import)。
+未启用预览和凭据迁移的产品仍可使用原有的[导入方式](./api.md#import)。普通导出、导入空目录沿用原访问范围。要让桌面 App 和本机入口在用户确认后整份替换，请在产品入口声明 `managementAccess: { transfer: { import: 'local' } }`。此时访客直接提交 `{ replace: true }` 会收到 HTTP 403，原资料保持不变。
 
 [查看预览和口令参数](./api.md#preview) · [在最小笔记中导出并读回附件](../../examples/features.md#transfer)
