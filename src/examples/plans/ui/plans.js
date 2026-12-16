@@ -4,7 +4,7 @@ const cancel = form.querySelector('[type=reset]');
 const message = document.querySelector('output');
 const list = document.querySelector('ul');
 const records = document.querySelector('tbody');
-const { kind, time, timeZone, startAt, seconds } = form.elements;
+const { kind, time, timeZone, startAt, seconds, catchUp } = form.elements;
 const weekdays = document.querySelector('#weekdays');
 let editing;
 
@@ -61,7 +61,8 @@ function row(plan) {
   const item = document.createElement('li');
   const info = document.createElement('div');
   info.append(element('strong', describe(plan) + ' '),
-    element('span', enabled ? '已启用' : '已暂停'));
+    element('span', enabled ? '已启用' : '已暂停'),
+    element('p', plan.catchUp === 'skip' ? '错过时跳过' : '错过时补最近一次'));
   if (enabled) {
     const next = plan.kind === 'interval' ? utc(nextAt) : format(nextAt, plan.timeZone);
     info.append(element('p', '下次执行 ' + next));
@@ -69,6 +70,7 @@ function row(plan) {
   const edit = button('修改', () => {
     editing = id;
     kind.value = plan.kind;
+    catchUp.value = plan.catchUp;
     if (plan.kind === 'interval') {
       startAt.value = new Date(plan.startAt).toISOString().slice(0, -1);
       seconds.value = plan.intervalMs / 1000;
@@ -122,7 +124,7 @@ form.onreset = () => {
 };
 form.onsubmit = event => {
   event.preventDefault();
-  const schedule = { kind: kind.value };
+  const schedule = { kind: kind.value, catchUp: catchUp.value };
   if (kind.value === 'interval') {
     schedule.startAt = Date.parse(startAt.value + 'Z');
     schedule.intervalMs = Math.round(seconds.valueAsNumber * 1000);

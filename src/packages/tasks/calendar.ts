@@ -34,11 +34,13 @@ export function readSchedule(input: unknown) {
 
 const day = 86_400_000;
 
-export function nextOccurrence(schedule: typeof scheduleFields, now: number) {
+export function occurrence(schedule: typeof scheduleFields, now: number, direction: 'next' | 'latest' = 'next') {
   if (schedule.kind === 'interval') {
     const { startAt, intervalMs } = schedule;
     if (startAt > now) return startAt;
-    const nextAt = now + (intervalMs - (now - startAt) % intervalMs);
+    const latest = now - (now - startAt) % intervalMs;
+    if (direction === 'latest') return latest;
+    const nextAt = latest + intervalMs;
     if (!validInstant(nextAt)) throw new InvalidDraft('下次执行时间超出日期范围');
     return nextAt;
   }
@@ -79,10 +81,11 @@ export function nextOccurrence(schedule: typeof scheduleFields, now: number) {
   const [hour, minute] = time.split(':').map(Number);
   const today = Math.floor(local(now) / day) * day;
   const first = today + (hour * 60 + minute) * 60_000;
-  for (let target = first; target <= first + 7 * day; target += day) {
+  for (let offset = 0; offset <= 7; offset++) {
+    const target = first + (direction === 'next' ? offset : -offset) * day;
     if (schedule.kind === 'weekly' && !weekdays.includes(String(new Date(target).getUTCDay() || 7))) continue;
     const at = resolve(target);
-    if (at > now) return at;
+    if (direction === 'next' ? at > now : at <= now) return at;
   }
-  throw new InvalidDraft('找不到有效的下次执行时间');
+  throw new InvalidDraft('找不到有效的计划时间');
 }
