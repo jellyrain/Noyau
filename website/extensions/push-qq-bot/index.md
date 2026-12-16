@@ -1,6 +1,6 @@
 # 用 QQ 官方机器人发送提醒
 
-通过 `@rain-noyau/push-qq-bot`，你可以在产品页填写接收目标，给好友或群发送纯文本提醒。官方机器人和 [OneBot](../push-qq-onebot/index.md) 可以同时启用，各自保存目标和发送记录。
+通过 `@rain-noyau/push-qq-bot`，你可以在产品页用绑定码选择会话或手填接收目标，给好友或群发送纯文本提醒。官方机器人和 [OneBot](../push-qq-onebot/index.md) 可以同时启用，各自保存目标和发送记录。
 
 ## 用本机模拟服务收消息 {#demo}
 
@@ -23,6 +23,17 @@ node src/examples/qq-bot/index.cjs
 ```
 
 两个运行端共用仓库内的 `dist/qq-bot`。官方机器人仍停用，原目标和发送记录都保留。切换到 OneBot 后可以继续测试连接和发消息。按 `Ctrl+C` 停止 Server。
+
+## 用绑定码选择会话 {#binding}
+
+在上面的示例中，你可以留空 OpenID。示例用终端模拟 QQ 来信。输入命令时，把 `A1B2C3D4E5F6` 换成页面显示的绑定码。
+
+1. 选择「QQ 官方机器人」和「私聊」，点击「获取绑定码」。在启动示例的终端里输入 `私聊 A1B2C3D4E5F6`，按回车。
+2. 回到页面，点击「核对目标」，确认显示「私聊 Alice」。这时原配置仍然有效。点击「确认绑定」后，已保存的目标变为 `Alice`。如果渠道已停用，请先点击「启用」。
+3. 点击「发送到已保存目标」，终端会打印「本机模拟收件 Alice 测试提醒」。点击「查询所填目标的历史」，核对消息编号。
+4. 改选「群聊」，重新获取绑定码。先试着用新码发送私聊，再点击「核对目标」。页面提示「暂未收到匹配的绑定码」，已保存目标仍为 `Alice`。用 `群聊` 加空格和新码模拟群内 @ 机器人，核对「群聊 Team_A」并确认绑定。再次测试时，终端会打印「本机模拟收件 Team_A 测试提醒」。
+
+绑定码五分钟内有效，重新获取会使旧码失效。只接受第一个匹配的会话。如果核对结果有误，请重新获取。确认换目标后，原目标的待发消息会标为已跳过，历史仍然可查。
 
 ## 接入自己的产品
 
@@ -59,6 +70,43 @@ module.exports = {
 ```
 
 这份入口仅允许本机页面管理渠道、测试和查看历史。要同时使用 OneBot，把 [createOneBotChannel()](../push-qq-onebot/api.md) 的返回值也放入 `createPushModule()` 的渠道数组。
+
+## 从已验证的 QQ 来信取得目标 {#events}
+
+在 QQ 开放平台订阅单聊和群聊 @ 消息。请按[事件订阅与通知](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/interface-framework/event-emit.html)在产品后台验证 Webhook 请求签名，或从已完成鉴权的网关连接接收事件。仅把已验证的事件和对应的应用标识传给同一个 `bot` 实例。应用标识应取自验签所用的应用配置或连接身份。
+
+```js
+function onVerifiedMessage(appId, payload) {
+  return bot.receiveVerifiedEvent(appId, payload)
+}
+```
+
+[receiveVerifiedEvent()](./api.md#receive-event) 只记录匹配的候选目标。产品页通过 `push.configure` 获取绑定码、核对目标和确认保存。以下代码可放在产品页面中运行。用户在 QQ 私聊中发送绑定码后点击「确定」即可核对目标。要绑定群聊，把 `kind` 改为 `'group'`，请用户在目标群 @ 机器人并发送绑定码。
+
+```js
+async function bind(binding) {
+  const response = await fetch('/api/modules/push/configure', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ channel: 'qq-bot', binding }),
+  })
+  if (!response.ok) throw new Error(await response.text())
+  return (await response.json()).data
+}
+
+const { code } = await bind({
+  action: 'start', appId: '10001', credentialRef: 'notice', kind: 'private',
+})
+alert('请在五分钟内给机器人发送 ' + code)
+const { target } = await bind({ action: 'check', code })
+if (!target) {
+  console.log('暂未收到匹配的绑定码')
+} else if (confirm('确认绑定 ' + JSON.stringify(target) + '？')) {
+  console.log(await bind({ action: 'confirm', code }))
+}
+```
+
+确认成功后会打印包含 `target` 和 `enabled` 的配置。获取和确认绑定码都需要目标管理权限。启用渠道、测试发送和查看记录仍需分别授权。产品页没有接收 QQ 回调的端点，切勿把来信处理函数注册为公开操作。
 
 ## 从产品页测试
 

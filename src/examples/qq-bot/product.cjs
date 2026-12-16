@@ -13,6 +13,14 @@ exports.createQQProduct = function (baseUrl) {
   const oneBot = createOneBotChannel({ baseUrl });
   const push = createPushModule([bot, oneBot], { managed: true, reliable: true, credentials });
   return {
+    simulateChat(line) {
+      const [kind, content, extra] = line.trim().split(/\s+/);
+      if (!content || extra || !['私聊', '群聊'].includes(kind)) return false;
+      const message = { content, timestamp: new Date().toISOString() };
+      return bot.receiveVerifiedEvent('10001', kind === '私聊'
+        ? { op: 0, t: 'C2C_MESSAGE_CREATE', d: { ...message, author: { user_openid: 'Alice' } } }
+        : { op: 0, t: 'GROUP_AT_MESSAGE_CREATE', d: { ...message, group_openid: 'Team_A' } });
+    },
     page: join(__dirname, 'ui'),
     modules: [credentials, { ...push, management: [...push.management, 'list'] }],
     managementAccess: { push: {

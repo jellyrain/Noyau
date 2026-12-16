@@ -81,10 +81,19 @@ export function channelManagement(registered: ReadonlyMap<string, PushChannel>, 
   }
 
   function configure(input: unknown, use: UseModel) {
-    const { channel, target, credentialRef } = fields(input, ['channel', 'target', 'credentialRef']);
+    const config = fields(input, ['channel', 'target', 'credentialRef', 'binding']);
+    const { channel } = config;
     if (!hasText(channel)) throw new InvalidDraft('请指定渠道');
     const selected = registered.get(channel);
     if (!selected) throw new InvalidDraft('请指定已注册的推送渠道');
+    let { target, credentialRef } = config;
+    if ('binding' in config) {
+      if (!selected.bindTarget || 'target' in config || 'credentialRef' in config) throw new InvalidDraft('无效的目标绑定请求');
+      const result = selected.bindTarget(config.binding);
+      if ('reason' in result) throw new InvalidDraft(result.reason);
+      if ('preview' in result) return result.preview;
+      ({ target, credentialRef } = result);
+    }
     const permitted = selected.credentialRefs
       ? hasText(credentialRef) && selected.credentialRefs.includes(credentialRef)
       : credentialRef === undefined;

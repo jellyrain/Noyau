@@ -1,3 +1,4 @@
+import { createBinding, isOpenID } from './binding';
 import type { ChannelAvailability, ChannelResult, PushChannel, PushCredential, PushMessage } from '@rain-noyau/push';
 
 export interface QQBotOptions {
@@ -6,16 +7,20 @@ export interface QQBotOptions {
   applications: readonly { appId: string; credentialRef: string }[];
 }
 
+export interface QQBotChannel extends PushChannel {
+  receiveVerifiedEvent(appId: string, event: unknown): boolean;
+}
+
 function recipient(target: PushMessage['target']) {
   if (!target || typeof target !== 'object' || Object.keys(target).length !== 2 ||
       typeof target.appId !== 'string') return;
   const group = Object.hasOwn(target, 'group_openid');
   const id = group ? target.group_openid : target.openid;
-  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(id)) return;
+  if (!isOpenID(id)) return;
   return { appId: target.appId, id, group };
 }
 
-export function createQQBotChannel({ applications, baseUrl = 'https://api.bot.qq.com', timeoutMs = 10000 }: QQBotOptions): PushChannel {
+export function createQQBotChannel({ applications, baseUrl = 'https://api.bot.qq.com', timeoutMs = 10000 }: QQBotOptions): QQBotChannel {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2147483647) {
     throw new RangeError('QQ 机器人超时须为 1 至 2147483647 毫秒');
   }
@@ -58,6 +63,7 @@ export function createQQBotChannel({ applications, baseUrl = 'https://api.bot.qq
   }
 
   return {
+    ...createBinding(apps),
     id: 'qq-bot', credentialRefs: [...apps.keys()],
     validateTarget(target, ref) {
       const to = recipient(target);
