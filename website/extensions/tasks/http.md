@@ -25,3 +25,35 @@ console.log(await response.json())
 ```
 
 [查看任务状态的含义](./api.md#tasks-list)
+
+## 管理执行计划与手动运行 {#plans}
+
+这些端点使用 `POST` 和 `Content-Type: application/json`。产品按操作名逐项授权，未获授权返回 HTTP 403。无效的时刻、时区、任务名称或不存在的计划标识会返回 HTTP 400。成功时返回 HTTP 200 和 `{ data, version }`，其中 `version` 是框架版本。[计划字段和返回值](./api.md#plans)
+
+| 路径 | JSON 正文示例 | `data` |
+| --- | --- | --- |
+| `/api/modules/tasks/listPlans` | `null` | 计划数组 |
+| `/api/modules/tasks/createPlan` | `{"name":"检查更新","kind":"daily","time":"09:00","timeZone":"Asia/Shanghai"}` | 新建的计划 |
+| `/api/modules/tasks/updatePlan` | `{"id":"…","kind":"daily","time":"10:00","timeZone":"UTC"}` | 修改后的计划 |
+| `/api/modules/tasks/pausePlan` | `{"id":"…"}` | 暂停后的计划 |
+| `/api/modules/tasks/enablePlan` | `{"id":"…"}` | 启用后的计划 |
+| `/api/modules/tasks/deletePlan` | `{"id":"…"}` | `true` |
+| `/api/modules/tasks/run` | `{"name":"检查更新"}` | 任务标识 |
+
+在[检查更新示例](./index.md#daily)的本机页面控制台执行以下代码。先新建一条暂停的计划，再用返回的计划标识启用它。两次输出的 `id` 应相同，`nextAt` 从 `null` 变成未来的毫秒时间戳。
+
+```js
+async function task(operation, input) {
+  const response = await fetch('/api/modules/tasks/' + operation, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  })
+  if (!response.ok) throw new Error(await response.text())
+  return (await response.json()).data
+}
+
+const paused = await task('createPlan', {
+  name: '检查更新', kind: 'daily', time: '09:00', timeZone: 'Asia/Shanghai', enabled: false,
+})
+console.log(paused)
+console.log(await task('enablePlan', { id: paused.id }))
+```

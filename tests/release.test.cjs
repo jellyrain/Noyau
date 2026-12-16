@@ -7,7 +7,7 @@ const { join } = require('node:path');
 const test = require('node:test');
 const { acceptanceReport } = require('./acceptance.cjs');
 
-const names = ['core', 'desktop', 'extension-contract', 'push', 'push-qq-onebot', 'server', 'tasks', 'theme', 'transfer'];
+const names = ['core', 'credentials', 'desktop', 'extension-contract', 'push', 'push-qq-onebot', 'server', 'tasks', 'theme', 'transfer'];
 const version = '1.0.0';
 const tag = 'v1.0.0';
 const sha256 = data => createHash('sha256').update(data).digest('hex');
@@ -104,7 +104,7 @@ function setup(t, products = []) {
   return { git, root, commit, run, reports, command, output, npm, packages, input, artifacts };
 }
 
-test('同一候选的九包和双 x64 记录逐项复核，失败、跳过、缺项或混用其他提交均不打标签', async t => {
+test('同一候选的全部扩展包和双 x64 记录逐项复核，失败、跳过、缺项或混用其他提交均不打标签', async t => {
   const { reports, command, git, run } = setup(t);
   await command();
   for (const path of reports) {
@@ -114,6 +114,7 @@ test('同一候选的九包和双 x64 记录逐项复核，失败、跳过、缺
       r => { r.counts.skipped++; },
       r => { r.passed = false; },
       r => { r.versions.push = '0.1.0'; },
+      r => { delete r.versions.credentials; },
       r => { r.groups['升级与回档'].pop(); },
       r => { r.groups['升级与回档'][0].actual = '不符'; },
     ]) {
@@ -129,14 +130,14 @@ test('同一候选的九包和双 x64 记录逐项复核，失败、跳过、缺
   assert.equal(git('tag'), '');
 });
 
-test('发布清单绑定九份 npm 原件，QQ 必须核对四条真实会话和换端后的编号', async t => {
+test('发布清单绑定全部 npm 原件，QQ 必须核对四条真实会话和换端后的编号', async t => {
   const { input, npm, packages, command, output, commit } = setup(t);
   await command();
   const report = read(join(output, 'acceptance.json'));
   assert.equal(report.commit, commit);
   assert.equal(report.x64.length, 2);
   assert.deepEqual(report.qq, input.qq);
-  assert.equal(report.packages.length, 9);
+  assert.equal(report.packages.length, names.length);
   for (const { file } of packages) {
     assert.equal(report.packages.find(pkg => pkg.file === file).sha256, sha256(file));
     assert.equal(readFileSync(join(output, file), 'utf8'), file);

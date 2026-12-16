@@ -94,6 +94,43 @@ const saved = use(Note).create({ title: '第一条笔记', tags: ['工作'] })
 
 `$ref` 用于之后定位同一条记录。自行声明的 `id` 字段是普通业务字段，仍按你声明的类型读写。
 
+## collection.upsert(key, fields) {#upsert}
+
+```ts
+upsert(key: readonly KeyField<F>[], fields: Partial<Properties<F>>):
+  { status: 'created' | 'updated'; record: Saved<F> }
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `key` | 选择 [`unique`](#define-model) 中已声明的一整组字段。字段顺序不限，单字段键也使用数组，例如 `['slug']`。 |
+| `fields` | 写入的字段对象。必须显式提供 `key` 中每个字段的值。只有全部相等才匹配。 |
+
+匹配时更新传入的字段，保留原 `$ref` 和省略的字段，返回 `{ status: 'updated', record }`。未匹配时按 [`create()`](#create) 的规则新建，所有业务唯一键字段都要显式提供，返回 `{ status: 'created', record }`。`record` 是写入后的完整记录。
+
+```js
+const progress = use(Season).upsert(['work', 'season'], {
+  work: 'A', season: 1, slug: 'a1',
+})
+```
+
+## collection.insertIgnore(key, fields) {#insert-ignore}
+
+```ts
+insertIgnore(key: readonly KeyField<F>[], fields: Partial<Properties<F>>):
+  { status: 'created' | 'skipped'; record: Saved<F> }
+```
+
+`key` 和 `fields` 的要求及新建结果与 [`upsert()`](#upsert) 相同。匹配时返回 `{ status: 'skipped', record }`，其中 `record` 是未修改的原记录。跳过本身不会通知订阅者。
+
+```js
+const result = use(Season).insertIgnore(['slug'], {
+  work: 'A', season: 1, slug: 'a1',
+})
+```
+
+两种方法都会校验字段，并且只按选定的键匹配。选择未声明的键、缺少必要字段、字段类型不符或与其他记录的业务唯一键冲突时抛出 `InvalidDraft`。例如按作品和季匹配到第一季，却指定了第二季已占用的 `slug`，即使调用 `insertIgnore()` 也会报错。完整示例见[按键保存进度](../guide/save-data.md#save-progress)。
+
 ## collection.get(where, options?) {#get}
 
 ```ts

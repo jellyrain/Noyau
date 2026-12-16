@@ -83,6 +83,18 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
       }
       return {
         create(fields) { writing(); return stored.create(fields) as ReturnType<Collection<F>['create']>; },
+        upsert(key, fields) {
+          checkWritable(storage);
+          const result = stored.upsert(key, fields);
+          markChanged(owner);
+          return result as ReturnType<Collection<F>['upsert']>;
+        },
+        insertIgnore(key, fields) {
+          checkWritable(storage);
+          const result = stored.insertIgnore(key, fields);
+          if (result.status === 'created') markChanged(owner);
+          return result as ReturnType<Collection<F>['insertIgnore']>;
+        },
         get(where, options) { checkActive(storage); return stored.get(where, options) as ReturnType<Collection<F>['get']>; },
         count(where) { checkActive(storage); return stored.count(where); },
         update(where, changes) { writing(); return stored.update(where, changes); },

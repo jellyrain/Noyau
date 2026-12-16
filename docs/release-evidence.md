@@ -1,6 +1,6 @@
 # 为候选提交填写验收记录
 
-从[发布流程](release.md)确认交付范围。框架首版发布 `core`、`extension-contract`、`desktop`、`server`、`transfer`、`tasks`、`theme`、`push` 和 `push-qq-onebot` 九个包。最小笔记用于验收。只发布框架时，保留 `scripts/release/products.json` 中的空数组，现场记录的 `files` 和 `handoffs` 也填空数组。九包中的 QQ 渠道仍须验收。
+从[发布流程](release.md)确认交付范围。框架首版发布 `core`、`extension-contract`、`desktop`、`server`、`transfer`、`tasks`、`theme`、`push` 和 `push-qq-onebot` 九个包。最小笔记用于验收。只发布框架时，保留 `scripts/release/products.json` 中的空数组，现场记录的 `files` 和 `handoffs` 也填空数组。后续版本从候选提交的 `src/packages/*/package.json` 核对所有非私有的 `@rain-noyau/*` 包。每个包都须出现在两个 x64 平台的版本记录和 npm 原件清单中。OneBot 渠道仍须按下文验收。
 
 ## 先声明要交付的产品文件
 
@@ -20,7 +20,7 @@
 ]
 ```
 
-`artifact` 是产品构建作业在同一次「框架包发布」候选运行中上传的 Actions 产物名。产品接入时在候选工作流中提供该作业。产物根目录放打包器生成的 `manifest.json` 和原文件，多个格式可以共享一份清单。构建使用的 Noyau 版本要与候选的九包版本一致。从这份产物取文件到目标环境验收。Windows x64 也要在本地 Windows 11 上验收从该次运行下载的原件。日常检查中的旧 Electron 测试包和 `updates/` 不参与交付。
+`artifact` 是产品构建作业在同一次「框架包发布」候选运行中上传的 Actions 产物名。产品接入时在候选工作流中提供该作业。产物根目录放打包器生成的 `manifest.json` 和原文件，多个格式可以共享一份清单。构建使用的 Noyau 版本要与候选的框架包版本一致。从这份产物取文件到目标环境验收。Windows x64 也要在本地 Windows 11 上验收从该次运行下载的原件。日常检查中的旧 Electron 测试包和 `updates/` 不参与交付。
 
 | platform | arch | 实测 system 与 runner | desktop 格式 | server 格式 |
 | --- | --- | --- | --- | --- |

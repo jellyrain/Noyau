@@ -101,6 +101,119 @@ async function data(session, module, op, input) {
   return (await response.json()).data;
 }
 
+test('按键保存进度时新建或更新同一条记录，保留原引用和未提交的字段', async t => {
+  const session = fixture(t).open({ modules: [catalog] });
+  const key = ['work', 'season'];
+  const fields = { work: 'A', season: 1, slug: 'a1', episode: 5, tags: ['在追'] };
+  const saved = await data(session, 'catalog', 'upsert', { key, fields });
+  assert.equal(saved.status, 'created');
+  assert.ok(saved.record.$ref);
+  assert.equal(saved.record.episode, 5);
+  const updated = await data(session, 'catalog', 'upsert', {
+    key, fields: { work: 'A', season: 1, episode: 6 },
+  });
+  const expected = { ...saved.record, episode: 6 };
+  assert.deepEqual(updated, { status: 'updated', record: expected });
+  assert.deepEqual(await data(session, 'catalog', 'get', { $ref: saved.record.$ref }), [expected]);
+  assert.deepEqual(await data(session, 'catalog', 'get', {}), [expected]);
+});
+
+test('按键登记事件只在首次创建提醒，重复时保留原记录且不通知订阅者', async t => {
+  const session = fixture(t).open({ modules: [catalog] });
+  const read = async () => (await session.handle(new Request('http://product/api/modules/catalog/history'))).json();
+  const empty = await read();
+  const fields = { work: 'A', season: 1, episode: 6, title: '初见' };
+  const first = await data(session, 'catalog', 'discover', fields);
+  assert.equal(first.status, 'created');
+  assert.ok(first.record.$ref);
+  const saved = await read();
+  assert.notEqual(saved.revision, empty.revision);
+  assert.deepEqual(saved.data.events, [first.record]);
+  assert.deepEqual(saved.data.reminders.map(row => row.event), [first.record.$ref]);
+  const retry = await data(session, 'catalog', 'discover', { ...fields, title: '重试' });
+  assert.deepEqual(retry, { status: 'skipped', record: first.record });
+  assert.deepEqual(await read(), saved);
+});
+
+test('按键写入遇到另一条记录占用的业务唯一键时拒绝保存，不能当成重复跳过', async t => {
+  const session = fixture(t).open({ modules: [catalog] });
+  const fields = { work: 'A', season: 1, slug: 'a1', episode: 5 };
+  const first = await data(session, 'catalog', 'create', fields);
+  const second = await data(session, 'catalog', 'create', { work: 'A', season: 2, slug: 'a2' });
+  for (const operation of ['upsert', 'insertIgnore']) {
+    for (const attempt of [
+      { key: ['work', 'season'], fields: { ...fields, season: 3 } },
+      { key: ['work', 'season'], fields: { ...fields, season: 2 } },
+      { key: ['slug'], fields: { ...fields, slug: 'a2' } },
+    ]) {
+      const response = await invoke(session, 'catalog', operation, attempt);
+      assert.equal(response.status, 400, JSON.stringify({ operation, attempt }));
+      assert.match(await response.text(), /业务唯一键冲突/);
+    }
+  }
+  const same = await data(session, 'catalog', 'insertIgnore', { key: ['slug'], fields });
+  assert.deepEqual(same, { status: 'skipped', record: first });
+  assert.deepEqual(new Set(await data(session, 'catalog', 'get', {})), new Set([first, second]));
+});
+
+test('按键写入要求完整的已声明键，重复提交也校验字段', async t => {
+  const session = fixture(t).open({ modules: [catalog] });
+  const fields = { work: 'A', season: 0, slug: 'a0' };
+  const key = ['season', 'work'];
+  const saved = await data(session, 'catalog', 'insertIgnore', { key, fields });
+  assert.equal(saved.status, 'created');
+  for (const operation of ['upsert', 'insertIgnore']) {
+    for (const attempt of [
+      { key: [], fields },
+      { key: ['work'], fields },
+      { key: ['work', 'work'], fields },
+      { key: ['id'], fields: { ...fields, id: 0 } },
+      { key, fields: { work: 'A', slug: 'a0' } },
+      { key, fields: { work: 'B', season: 1 } },
+      { key, fields: { ...fields, episode: null } },
+      { key, fields: { ...fields, season: { gte: 0 } } },
+      { key, fields: { ...fields, unknown: 0 } },
+    ]) {
+      const response = await invoke(session, 'catalog', operation, attempt);
+      assert.equal(response.status, 400, JSON.stringify({ operation, attempt }));
+    }
+  }
+  assert.deepEqual(await data(session, 'catalog', 'get', {}), [saved.record]);
+});
+
+test('按键保存进度并登记事件，桌面 App 接管重试后 Server 读回原引用和唯一提醒', { timeout: 30000 }, async t => {
+  const { electron, runHostFixture } = require('./fixtures/run-host.cjs');
+  const { openTaskHost } = require('./fixtures/task-host.cjs');
+  const { page, directory } = fixture(t);
+  const product = { page, modules: [catalog] };
+  const open = () => openTaskHost(product, directory);
+  const key = ['work', 'season'];
+  const fields = { work: 'A', season: 1, slug: 'a1', episode: 5 };
+  const event = { work: 'A', season: 1, episode: 6, title: '初见' };
+  const server = await open();
+  let first, progress, history;
+  try {
+    first = await server.call('catalog', 'upsert', { key, fields });
+    progress = await server.call('catalog', 'upsert', { key, fields: { ...fields, episode: 6 } });
+    assert.deepEqual(progress, { status: 'updated', record: { ...first.record, episode: 6 } });
+    const attempts = await Promise.all([1, 2].map(() => server.call('catalog', 'discover', event)));
+    assert.deepEqual(attempts.map(result => result.status).sort(), ['created', 'skipped']);
+    history = await server.call('catalog', 'history');
+    assert.deepEqual(history.events, [attempts[0].record]);
+    assert.deepEqual(history.reminders.map(item => item.event), [attempts[0].record.$ref]);
+  } finally { await server.close(); }
+  const desktop = await runHostFixture(electron, 'seasons.cjs', ['retry', directory, page]);
+  const skipped = { status: 'skipped', record: history.events[0] };
+  assert.deepEqual(desktop, { seasons: [progress.record], progress, event: skipped, history });
+  const next = await open();
+  try {
+    assert.deepEqual(await next.call('catalog', 'get', { $ref: first.record.$ref }), [progress.record]);
+    assert.deepEqual(await next.call('catalog', 'discover', event), skipped);
+    assert.deepEqual(await next.call('catalog', 'history'), history);
+    t.diagnostic(JSON.stringify(desktop));
+  } finally { await next.close(); }
+});
+
 test('业务唯一键允许同作品不同季共存，组合键与单字段键分别拒绝重复', async t => {
   const session = fixture(t).open({ modules: [catalog, moduleFor('archive', Season)] });
   const first = { work: 'A', season: 1, slug: 'a1', id: 42 };

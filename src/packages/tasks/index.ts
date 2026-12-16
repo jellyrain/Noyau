@@ -1,4 +1,8 @@
-import { defineModel, type ModuleRuntime, type ProductModule, type Saved } from '@rain-noyau/extension-contract';
+import type { ModuleRuntime, ProductModule } from '@rain-noyau/extension-contract';
+import { acceptRun, Runs, RunStatus, type TaskRun } from './runs';
+import { Plans, planOperations, watchPlans, systemClock, type TaskClock } from './plans';
+
+export type { TaskClock } from './plans';
 
 export type TaskTrigger = (submit: () => Promise<string>, signal: AbortSignal) => void;
 
@@ -24,19 +28,9 @@ export interface TaskContext {
 export interface TaskDefinition {
   name: string;
   safeToRetry?: boolean;
-  trigger: TaskTrigger;
+  trigger?: TaskTrigger;
   run(context: TaskContext): void | Promise<void>;
 }
-
-enum RunStatus {
-  Pending = 'pending',
-  Running = 'running',
-  Completed = 'completed',
-  Unconfirmed = 'unconfirmed',
-}
-
-const Runs = defineModel('run', { name: '', status: RunStatus.Pending });
-type TaskRun = Saved<typeof Runs.defaults>;
 
 async function execute(task: TaskDefinition, record: TaskRun, { signal, transaction, call }: ModuleRuntime) {
   if (signal.aborted) return;
@@ -59,39 +53,43 @@ async function execute(task: TaskDefinition, record: TaskRun, { signal, transact
   }
 }
 
-async function schedule(definitions: ReadonlyMap<string, TaskDefinition>, runtime: ModuleRuntime) {
+async function runPending(definitions: ReadonlyMap<string, TaskDefinition>, runtime: ModuleRuntime) {
   const { signal } = runtime;
-  const stopped = new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
-  const submissions = new Set<Promise<string>>();
-  let worker = Promise.resolve();
-
-  function queue(record: TaskRun) {
-    const task = definitions.get(record.name);
-    if (!task) return;
-    worker = worker.then(() => execute(task, record, runtime)).catch(error => {
-      if (error !== signal.reason) console.error('后台任务执行失败', task.name, record.$ref, error);
-    });
+  for await (const _ of runtime.changes()) {
+    const pending = await runtime.transaction(use => use(Runs).get({ status: RunStatus.Pending }));
+    for (const record of pending) {
+      if (signal.aborted) return;
+      const task = definitions.get(record.name);
+      if (!task) continue;
+      try {
+        await execute(task, record, runtime);
+      } catch (error) {
+        if (error !== signal.reason) console.error('后台任务执行失败', task.name, record.$ref, error);
+      }
+    }
   }
+}
+
+async function schedule(definitions: ReadonlyMap<string, TaskDefinition>, runtime: ModuleRuntime, clock: TaskClock) {
+  const { signal } = runtime;
+  const submissions = new Set<Promise<string>>();
   function submit(task: TaskDefinition, subscription: AbortSignal) {
     if (subscription.aborted) return Promise.reject(new Error('资料目录已停止受理触发'));
-    const saved = runtime.transaction(use => use(Runs).create({ name: task.name, status: RunStatus.Pending }))
-      .then(record => { queue(record); return record.$ref; });
+    const saved = runtime.transaction(use => acceptRun(use, task.name));
     submissions.add(saved);
     return saved.finally(() => { submissions.delete(saved); });
   }
   try {
-    const recovered = await runtime.transaction(use => {
+    await runtime.transaction(use => {
       const runs = use(Runs);
-      const ready = runs.get({ status: RunStatus.Pending });
       for (const record of runs.get({ status: RunStatus.Running })) {
-        if (definitions.get(record.name)?.safeToRetry === true) ready.push(record);
-        else runs.update({ $ref: record.$ref }, { status: RunStatus.Unconfirmed });
+        const retry = definitions.get(record.name)?.safeToRetry === true;
+        runs.update({ $ref: record.$ref }, { status: retry ? RunStatus.Pending : RunStatus.Unconfirmed });
       }
-      return ready;
     });
-    for (const record of recovered) queue(record);
     for (const task of definitions.values()) {
       if (signal.aborted) break;
+      if (!task.trigger) continue;
       const failed = new AbortController();
       const subscription = AbortSignal.any([signal, failed.signal]);
       try {
@@ -101,30 +99,32 @@ async function schedule(definitions: ReadonlyMap<string, TaskDefinition>, runtim
         console.error('无法订阅任务触发条件', task.name, error);
       }
     }
-    if (!signal.aborted) await stopped;
+    await Promise.all([watchPlans(definitions, runtime, clock), runPending(definitions, runtime)]);
   } finally {
     await Promise.allSettled(submissions);
-    await worker;
   }
 }
 
-export function createTasksModule(tasks: readonly TaskDefinition[]): ProductModule {
+export function createTasksModule(tasks: readonly TaskDefinition[], { clock = systemClock }: { clock?: TaskClock } = {}): ProductModule {
   const definitions = new Map<string, TaskDefinition>();
   for (const definition of tasks) {
     const { name, safeToRetry, trigger, run } = definition;
     if (!name.trim() || definitions.has(name)) throw new Error('无效或重复的任务名称：' + name);
-    if (typeof trigger !== 'function' || typeof run !== 'function') throw new Error('任务需要触发条件和函数：' + name);
+    if ((trigger !== undefined && typeof trigger !== 'function') || typeof run !== 'function') throw new Error('无效的任务函数或触发条件：' + name);
     definitions.set(name, { name, safeToRetry, trigger, run });
   }
 
+  const plans = planOperations(definitions, clock);
   return {
     id: 'tasks',
-    models: [Runs],
+    models: [Runs, Plans],
+    management: Object.keys(plans),
     operations: {
+      ...plans,
       list(_, use) {
         return use(Runs).get({}).map(({ $ref, name, status }) => ({ id: $ref, name, status }));
       },
     },
-    background: runtime => schedule(definitions, runtime),
+    background: runtime => schedule(definitions, runtime, clock),
   };
 }

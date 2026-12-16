@@ -201,6 +201,59 @@ await catalog('create', { work: 'B', season: 1, slug: 'a2' })
 
 创建记录时，所有键字段都要显式传入。修改时可以只传变化的字段，改到其他记录已占用的键会使本次操作失败。为已有资料新增约束时，先在[迁移步骤](./migration.md)中处理历史重复值。详见 [defineModel()](../api/models.md#define-model)。
 
+## 按键保存进度，只为新发现的剧集登记提醒 {#save-progress}
+
+继续使用上面的 `catalog.cjs`。同一季的进度可以多次更新，同一集的提醒只登记一次。把下面的代码追加到文件末尾。宿主和模型契约包都需要支持 `upsert()` 和 `insertIgnore()`。
+
+```js [catalog.cjs]
+const Episode = defineModel('episode', { work: '', season: 0, episode: 0, title: '' }, {
+  unique: [['work', 'season', 'episode']],
+})
+const Reminder = defineModel('reminder', { event: '' })
+module.exports.models.push(Episode, Reminder)
+
+module.exports.operations.saveProgress = (fields, use) => {
+  return use(Season).upsert(['work', 'season'], fields)
+}
+
+module.exports.operations.discover = (fields, use) => {
+  const result = use(Episode).insertIgnore(['work', 'season', 'episode'], fields)
+  if (result.status === 'created') {
+    use(Reminder).create({ event: result.record.$ref })
+  }
+  return result
+}
+
+module.exports.operations.history = (_, use) => {
+  return { events: use(Episode).get({}), reminders: use(Reminder).get({}) }
+}
+```
+
+重启 Server，在产品页面的控制台重新定义上一节的 `catalog()` 函数。先保存作品 C 第一季的进度。
+
+```js
+const season = { work: 'C', season: 1 }
+const fifth = await catalog('saveProgress', { ...season, slug: 'c1', episode: 5 })
+const sixth = await catalog('saveProgress', { ...season, episode: 6 })
+console.log(fifth.status, sixth.status)
+console.log(await catalog('get', { $ref: fifth.record.$ref }))
+```
+
+首次运行会打印 `created updated`。用第一条回执的引用能读到一条进度，`episode` 是 `6`，`slug` 仍是 `'c1'`。新建需要提供所有业务唯一键字段。更新时只要提供用于匹配的整组键和要修改的字段。
+
+接着模拟重复发现第 6 集。
+
+```js
+const episode = { work: 'C', season: 1, episode: 6 }
+console.log(await catalog('discover', { ...episode, title: '初见' }))
+console.log(await catalog('discover', { ...episode, title: '重试' }))
+console.log(await catalog('history', null))
+```
+
+两次的 `status` 依次是 `created`、`skipped`，`record` 都是标题为「初见」的同一条记录。历史中只有一条事件和一条提醒，提醒的 `event` 等于事件的 `$ref`。停止 Server 后用桌面 App 打开同一资料目录，重新定义 `catalog()` 并再运行上面的发现代码，两次都会跳过。
+
+这里的提醒是与事件一起保存的业务记录。需要实际投递时，可以在首次新建的分支里[登记可靠推送](../extensions/push/api.md#register-push)。方法的完整规则见 [upsert()](../api/models.md#upsert) 和 [insertIgnore()](../api/models.md#insert-ignore)。
+
 ## 接下来
 
 - 要按时间和标题查找记录并显示总数，请看[筛选与分页](./filter-data.md)。

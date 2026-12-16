@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const { globSync, mkdirSync, writeFileSync } = require('node:fs');
+const { globSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const os = require('node:os');
 const { join } = require('node:path');
 const { run } = require('node:test');
@@ -41,8 +41,19 @@ function acceptanceReport(records, counts) {
   return { passed, counts, missing, groups };
 }
 
-const packages = ['core', 'desktop', 'extension-contract', 'push', 'push-qq-onebot', 'server', 'tasks', 'theme', 'transfer'];
-module.exports = { acceptanceReport, packages };
+function frameworkPackages(root) {
+  const packages = [];
+  const directory = join(root, 'src/packages');
+  for (const file of globSync('*/package.json', { cwd: directory })) {
+    const manifest = JSON.parse(readFileSync(join(directory, file), 'utf8'));
+    if (manifest.private || !manifest.name.startsWith('@rain-noyau/')) continue;
+    const name = manifest.name.slice('@rain-noyau/'.length);
+    assert.equal(join(name, 'package.json'), file);
+    packages.push(name);
+  }
+  return packages.sort();
+}
+module.exports = { acceptanceReport, frameworkPackages };
 
 function candidate() {
   const { GITHUB_ACTIONS, GITHUB_SHA, GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, RUNNER_OS } = process.env;
@@ -54,6 +65,7 @@ function candidate() {
     assert.ok(GITHUB_SERVER_URL && GITHUB_REPOSITORY && GITHUB_RUN_ID && GITHUB_RUN_ATTEMPT);
     runUrl = `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}`;
   }
+  const packages = frameworkPackages(join(__dirname, '..'));
   const versions = Object.fromEntries(packages.map(name => [name, require(`../src/packages/${name}/package.json`).version]));
   const locked = require('../src/examples/desktop/package.json').dependencies['@rain-noyau/desktop'].replace(/^workspace:/, '');
   for (const version of Object.values(versions)) assert.equal(version, locked);
