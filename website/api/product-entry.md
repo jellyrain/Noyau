@@ -46,6 +46,8 @@ interface ProductModule {
   observable?: readonly string[]
   background?(runtime: ModuleRuntime): Promise<void>
   snapshotModels?: readonly string[]
+  attachmentFields?: Readonly<Record<string, readonly string[]>>
+  verifyAttachment?(digest: string, content: string): void
   afterRestore?(use: UseModel): void | Promise<void>
   registerPush?(input: Json, use: UseModel): Json
 }
@@ -62,6 +64,8 @@ interface ProductModule {
 | `observable` | 可供页面[订阅](#声明可订阅的读取操作)的读取操作名。 |
 | `background` | 宿主就绪后启动的[后台运行函数](./module-runtime.md#module-background)。 |
 | `snapshotModels` | 需要通过[快照接口](./module-runtime.md#snapshot-models)访问的模型标识，用于跨模块导入导出等场景。 |
+| `attachmentFields` | 由 [Attachments](../extensions/attachments/api.md) 声明哪些模型字段引用附件。 |
+| `verifyAttachment` | 由 `attachments` 模块提供，校验原件的 SHA-256 摘要和 Base64 内容。成功返回 `undefined`，校验失败抛出错误。 |
 | `afterRestore` | [备份恢复时整理本模块的记录](./module-runtime.md#after-restore)，例如跳过旧的提醒。 |
 | `registerPush` | 由 `push` 模块接收待发消息的登记参数，通过自己的 `use` 写入并返回记录。业务模块调用 [registerPush(use, input)](../extensions/push/api.md#register-push)，无需实现该方法。 |
 

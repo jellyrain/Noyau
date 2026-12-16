@@ -61,6 +61,7 @@ export default defineConfig({
       '/extensions/': [
         { text: '扩展包', items: [{ text: '按功能选择', link: '/extensions/' }] },
         ...[
+          { name: 'attachments', text: '离线附件 · Attachments' },
           { name: 'transfer', text: '导入与导出 · Transfer' },
           { name: 'tasks', text: '后台任务 · Tasks' },
           { name: 'theme', text: '主题选择 · Theme' },

@@ -46,7 +46,8 @@ async function baseline(product: InstalledProduct, directory: string, lock: Dire
   if (!owner?.observation?.operations.has(operation) || !read || !('transaction' in read)) {
     throw new Error('请在 observable 中声明升级时读取的操作');
   }
-  const { data: db } = openMigratedData(product, directory, lock, {}, () => openDatabase(directory, [...registry.values()], lock));
+  const { data: db } = openMigratedData(product, directory, lock, {},
+    migrating => openDatabase(directory, [...registry.values()], lock, migrating));
   try {
     const value = await db.transaction(owner, (use, snapshot) => read.transaction(input ?? null, use, snapshot), 'read');
     return { directory, version: product.upgrade.version, dataVersion, expected: JSON.stringify(value ?? null) };

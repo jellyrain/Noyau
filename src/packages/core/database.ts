@@ -5,15 +5,17 @@ import {
   InvalidDraft, NonEmptyDirectory, type Collection, type CredentialRestore, type MigrationCollection,
   type MigrationStep, type Model, type ModelFields, type ModelSnapshot, type UseModel,
 } from '@rain-noyau/extension-contract';
+import { attachmentChecks } from './attachments';
 import { createCollection, type StoredModel } from './collection';
 import { registerModules, type RegisteredModule, type RegisteredOperation } from './modules';
 import type { ModuleObservation } from './observation';
 import { directoryLockFiles, type DirectoryLock } from './directory-lock';
 
-function openStorage(directory: string, modules: readonly RegisteredModule[]) {
+function openStorage(directory: string, modules: readonly RegisteredModule[], migrating = false) {
   const db = new DatabaseSync(join(directory, 'noyau.sqlite'), { enableForeignKeyConstraints: true });
   const collections = new Map<RegisteredModule, Map<Model, StoredModel>>();
-  const sources = new Map<string, { collection: StoredModel; owner: RegisteredModule }>();
+  const sources = new Map<string, { collection: StoredModel; model: Model; owner: RegisteredModule }>();
+  let attachments;
   try {
     db.function('noyau_lower', { deterministic: true, directOnly: true },
       value => typeof value === 'string' ? value.toLowerCase() : null);
@@ -23,7 +25,7 @@ function openStorage(directory: string, modules: readonly RegisteredModule[]) {
       for (const model of module.models) {
         const collection = createCollection(db, module.id, model);
         registered.set(model, collection);
-        sources.set(module.id + ':' + model.name, { collection, owner: module });
+        sources.set(module.id + ':' + model.name, { collection, model, owner: module });
       }
       collections.set(module, registered);
     }
@@ -32,6 +34,8 @@ function openStorage(directory: string, modules: readonly RegisteredModule[]) {
         if (!sources.has(name)) throw new Error('未注册的快照模型：' + name);
       }
     }
+    attachments = attachmentChecks(modules, sources);
+    if (migrating) attachments?.checkAll();
     db.exec('COMMIT');
   } catch (error) {
     db.close();
@@ -44,7 +48,7 @@ function openStorage(directory: string, modules: readonly RegisteredModule[]) {
     const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'").all();
     return tables.some(({ name }) => db.prepare('SELECT 1 FROM "' + String(name).replaceAll('"', '""') + '" LIMIT 1').get());
   }
-  return { db, collections, sources, directoryHasData };
+  return { db, collections, sources, attachments, directoryHasData };
 }
 
 export function runMigrationStep(directory: string, step: MigrationStep) {
@@ -77,14 +81,14 @@ export function runMigrationStep(directory: string, step: MigrationStep) {
   }
 }
 
-export function openDatabase(directory: string, modules: readonly RegisteredModule[], lock: DirectoryLock) {
+export function openDatabase(directory: string, modules: readonly RegisteredModule[], lock: DirectoryLock, migrating = false) {
   const credentials = modules.find(module => module.exportCredentials);
   const push = modules.find(module => module.registerPush);
-  function reopen() {
+  function reopen(checkMigration = false) {
     lock.recover();
-    return openStorage(directory, modules);
+    return openStorage(directory, modules, checkMigration);
   }
-  let live: ReturnType<typeof openStorage> | undefined = reopen();
+  let live: ReturnType<typeof openStorage> | undefined = reopen(migrating);
   async function transaction<Result>(module: RegisteredModule, run: (use: UseModel, snapshot: ModelSnapshot) => Result | Promise<Result>,
     mode: 'read' | 'write' = 'write', operation?: RegisteredOperation) {
     const original = live ??= reopen();
@@ -127,6 +131,10 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
         checkWritable(storage);
         markChanged(owner);
       }
+      const checkAttachments = (fields: Record<string, unknown>) => {
+        const attachments = storage.attachments;
+        if (attachments) requireSuccess(() => attachments.checkWrite(stored, fields));
+      };
       const api: Collection<F> = {
         batch(items) {
           checkWritable(storage);
@@ -141,22 +149,36 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
             });
           });
         },
-        create(fields) { writing(); return stored.create(fields) as ReturnType<Collection<F>['create']>; },
+        create(fields) {
+          writing();
+          const record = stored.create(fields);
+          checkAttachments(record);
+          return record as ReturnType<Collection<F>['create']>;
+        },
         upsert(key, fields) {
           checkWritable(storage);
           const result = stored.upsert(key, fields);
+          checkAttachments(result.record);
           markChanged(owner);
           return result as ReturnType<Collection<F>['upsert']>;
         },
         insertIgnore(key, fields) {
           checkWritable(storage);
           const result = stored.insertIgnore(key, fields);
-          if (result.status === 'created') markChanged(owner);
+          if (result.status === 'created') {
+            checkAttachments(result.record);
+            markChanged(owner);
+          }
           return result as ReturnType<Collection<F>['insertIgnore']>;
         },
         get(where, options) { checkActive(storage); return stored.get(where, options) as ReturnType<Collection<F>['get']>; },
         count(where) { checkActive(storage); return stored.count(where); },
-        update(where, changes) { writing(); return stored.update(where, changes); },
+        update(where, changes) {
+          writing();
+          const count = stored.update(where, changes);
+          if (count) checkAttachments(changes);
+          return count;
+        },
         remove(where) { writing(); return stored.remove(where); },
       };
       return api;
@@ -247,6 +269,7 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
         await owner.afterRestore?.(scopedUse(owner));
         checkWrites();
       }
+      if (restored.size) current.attachments?.checkAll();
       if (current !== original) {
         current.db.exec('COMMIT');
         current.db.close();

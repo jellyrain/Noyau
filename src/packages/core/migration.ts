@@ -79,7 +79,7 @@ export function migrationJournal(directory: string, lock: DirectoryLock) {
 }
 
 export function openMigratedData<T extends { close(): void }>(product: ProductEntry, directory: string,
-  lock: DirectoryLock, options: MigrationOptions, open: () => T) {
+  lock: DirectoryLock, options: MigrationOptions, open: (migrating: boolean) => T) {
   const journal = lock.journal;
   const { record, setPhase, recover } = migrationJournal(directory, lock);
   const target = product.migration?.version ?? 1;
@@ -90,7 +90,7 @@ export function openMigratedData<T extends { close(): void }>(product: ProductEn
   if (version > target) throw new Error(`资料版本 v${version} 比产品支持的 v${target} 更新`);
   if (version === target && !options.upgrading) {
     const failure = stored?.failure != null ? new MigrationRecoveryError(String(stored.failure), version).message : undefined;
-    return { data: open(), failure, awaitingConfirmation: false, confirm() {}, rollback(_reason?: unknown) {} };
+    return { data: open(false), failure, awaitingConfirmation: false, confirm() {}, rollback(_reason?: unknown) {} };
   }
   if (stored?.failure != null && !options.retryMigration) throw new MigrationRecoveryError(String(stored.failure), version);
   const name = '.noyau-migration-' + randomUUID();
@@ -124,7 +124,7 @@ export function openMigratedData<T extends { close(): void }>(product: ProductEn
     setPhase('installing');
     moveEntries(candidate, directory, migrated);
     if (version < target && product.migration!.validate(directory) !== undefined) throw new Error('迁移校验须同步完成并返回 undefined');
-    data = open();
+    data = open(true);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     if (record()?.phase === 'working') rmSync(stage, { recursive: true, force: true });

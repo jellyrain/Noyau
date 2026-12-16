@@ -130,6 +130,8 @@ export interface ProductModule {
   requires?: readonly string[];
   models?: readonly Model[];
   snapshotModels?: readonly string[];
+  attachmentFields?: Readonly<Record<string, readonly string[]>>;
+  verifyAttachment?(digest: string, content: string): void;
   prepareCredentials?(entries: unknown, use: UseModel): Promise<CredentialRestore>;
   exportCredentials?(refs: string[], use: UseModel): Promise<CredentialEntry[]>;
   registerPush?(input: Json, use: UseModel): Json;

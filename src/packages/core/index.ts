@@ -74,12 +74,12 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
   const launch = options.upgradeId ? firstLaunch(product, directory, lock, options.upgradeId) : undefined;
   const report = launch ? undefined : recoveryReport(product, directory, lock);
   if (launch) options = { upgrading: true, retryMigration: true };
-  const migration = openMigratedData(product, directory, lock, options, () => {
+  const migration = openMigratedData(product, directory, lock, options, migrating => {
     if (options.upgrading) requireDatabase(directory);
     launch?.start();
     const registry = registerModules(product);
     const servePage = loadPages(product.page, directory);
-    return { registry, servePage, ...openDatabase(directory, [...registry.values()], lock) };
+    return { registry, servePage, ...openDatabase(directory, [...registry.values()], lock, migrating) };
   });
   const database = migration.data;
   const { registry, servePage } = database;
@@ -88,7 +88,8 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
 
   async function dispatch(request: Request, url: URL, entry: 'local' | 'guest'): Promise<Response> {
     const { pathname } = url;
-    const match = /^\/api\/modules\/([^/]+)\/([^/]+)$/.exec(pathname);
+    const attachment = /^\/api\/attachments\/([0-9a-f]{64})$/.exec(pathname);
+    const match = attachment ? ['', 'attachments', 'read'] : /^\/api\/modules\/([^/]+)\/([^/]+)$/.exec(pathname);
     if (!match) return new Response(null, { status: 404 });
     let id: string, name: string;
     try {
@@ -99,13 +100,29 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
     }
     const module = registry.get(id);
     const operation = module?.operations.get(name);
-    if (!module || !operation) return new Response(null, { status: 404 });
+    if (!module || !operation || (attachment && !module.attachmentFields)) return new Response(null, { status: 404 });
     const scope = module.management.get(name);
     if (scope === 'background' || (scope === 'local' && entry !== 'local')) {
       return rejectedOperation(403, '当前入口无权调用此管理操作');
     }
     const observation = module.observation;
     if (migration.awaitingConfirmation && !observation?.operations.has(name)) return rejectedOperation(503, '请先确认升级成功');
+    if (attachment) {
+      if (!('transaction' in operation)) return new Response(null, { status: 404 });
+      if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 });
+      return enqueue(() => invoke(module, operation, { ref: attachment[1] }, content => {
+        if (typeof content !== 'string') return new Response(null, { status: 404 });
+        return new Response(request.method === 'HEAD' ? null : Buffer.from(content, 'base64'), {
+          headers: {
+            'cache-control': 'no-store',
+            'content-type': 'application/octet-stream',
+            'x-content-type-options': 'nosniff',
+            'content-security-policy': "default-src 'none'; sandbox",
+            'cross-origin-resource-policy': 'same-origin',
+          },
+        });
+      }, 'read'));
+    }
     if (request.method === 'GET' && observation?.operations.has(name)) {
       const since = url.searchParams.get('since');
       const signal = AbortSignal.any([request.signal, shutdown.signal]);

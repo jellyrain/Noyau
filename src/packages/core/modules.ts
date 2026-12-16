@@ -11,6 +11,8 @@ export interface RegisteredModule {
   observation?: ModuleObservation;
   models: Set<Model>;
   snapshotModels: Set<string>;
+  attachmentFields?: ProductModule['attachmentFields'];
+  verifyAttachment?: ProductModule['verifyAttachment'];
   prepareCredentials?: ProductModule['prepareCredentials'];
   exportCredentials?: ProductModule['exportCredentials'];
   registerPush?: ProductModule['registerPush'];
@@ -57,6 +59,8 @@ export function registerModules({ modules, managementAccess = {} }: ProductEntry
       id: module.id, operations, models, snapshotModels: new Set(module.snapshotModels),
       management,
       afterRestore: module.afterRestore,
+      attachmentFields: module.id === 'attachments' ? module.attachmentFields : undefined,
+      verifyAttachment: module.id === 'attachments' ? module.verifyAttachment : undefined,
       prepareCredentials: module.id === 'credentials' ? module.prepareCredentials : undefined,
       exportCredentials: module.id === 'credentials' ? module.exportCredentials : undefined,
       registerPush: module.id === 'push' ? module.registerPush : undefined,
