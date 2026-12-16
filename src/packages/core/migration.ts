@@ -1,3 +1,4 @@
+import type { PortableOptions } from './portable';
 import { randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,12 +9,14 @@ import { syncDirectories, syncTree } from './durability';
 import { copyForMigration, inspectFiles } from './migration-checkpoint';
 
 export interface MigrationOptions {
+  portable?: PortableOptions;
   retryMigration?: boolean;
   upgrading?: boolean;
   upgradeId?: string;
 }
 
 export interface HostMigrationOptions<Host> {
+  portable?: PortableOptions;
   retryMigration?: boolean;
   upgradeId?: string;
   confirmUpgrade?(host: Host): void | Promise<void>;

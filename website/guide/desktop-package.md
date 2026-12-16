@@ -176,3 +176,39 @@ module.exports = (directory, { format, update }) => ({
 - Windows 免安装版在原目录切换程序，安装版继续使用原桌面快捷方式。升级时需要为旧版临时副本和解压后的更新包留出磁盘空间。
 - Ubuntu 保留 `/opt/hello/hello` 和管理员安装的 `/opt/hello/current/chrome-sandbox`。请将程序解压到上文指定的无空格路径。普通用户首次打开时，框架在该用户的应用数据目录中建立可更新的程序副本。用户目录可以包含空格，后续升级无需改写 `/opt`。
 - 新版首次启动失败或 `confirm` 返回 `false` 时，更新程序会恢复原来的程序、Electron 和资料，自动打开旧版并显示失败原因。升级期间请让更新程序正常运行到结束。
+
+## 移动便携目录或打开副本 {#portable}
+
+如果用户要把程序和笔记一起移到同一台电脑的另一个磁盘，可以从第一版起交付便携包。沿用上面的[产品工厂和更新按钮](#upgrade)，将构建脚本改为以下内容。
+
+```js [pack.cjs]
+const { packDesktop } = require('@rain-noyau/desktop/pack')
+const { version } = require('./package.json')
+
+console.table(packDesktop({
+  project: __dirname,
+  product: 'hello',
+  entry: 'desktop.cjs',
+  files: ['product.cjs', 'ui'],
+  output: 'dist/portable-' + version,
+  upgrade: { portable: true },
+}))
+```
+
+在项目目录执行 `node pack.cjs`，把压缩包解压到可写位置。从 Windows 的 `hello/program/hello.exe` 或 Ubuntu 的 `hello/program/hello` 打开。Ubuntu 使用无空格路径，保留管理员安装的 `hello/program/chrome-sandbox` 的 root 所有权和 `4755` 权限。仅把权限交给可信的桌面用户，并在移动后重新核对沙箱助手。
+
+| 子目录 | 存放的内容 |
+| --- | --- |
+| `program` | 启动入口、`current` 下的程序和升级期间的回退文件 |
+| `data` | 产品资料、任务进度与待发消息。独立 Server 接管时打开这里 |
+| `runtime` | 浏览器资料、Electron 日志、临时文件和下载目录。接入在线更新时可把下载缓存放在 `app.getPath('downloads')` 下 |
+
+先关闭 App 并确认已经退出托盘，等升级或回档结束。如果 Server 正在使用资料，也要先停服。移动或复制整个 `hello` 目录，保留隐藏文件。再从新位置的同一入口打开。
+
+- 旧位置已不再使用时，选择「继续使用原资料」。页面会读回移动前的笔记，后台沿用原进度补跑和投递。
+- 要保留两份时，选择「作为副本打开」。编辑副本不会改动原资料。副本的后台工作保持暂停，下次打开时可选择「保持暂停」。核对任务记录和待发消息后再选择「启用后台工作」，以免重复执行或发送。
+- 选择「稍后决定」或直接让无确认界面的 Server 接管时，仍可读写资料，后台工作暂停。下次在桌面打开时可以重新选择。通过指向同一实际目录的别名启动仍须取得独占权。
+
+把版本改为 `1.1.0`，再次运行 `node pack.cjs`。从移动后的入口安装新版。若在新版的 `confirm` 中返回 `false`，应回到旧版和配套资料。恢复正常确认逻辑，用新输出目录重新构建并安装。再次从移动后的入口打开，应看到新版。固定安装仍按原路径核对资料，不会改用旁边的 `data` 目录。
+
+在 Noyau 仓库构建完成后，可用 `node --test tests/portable.test.cjs tests/portable-package.cjs` 复验。前者使用可控时钟和模拟渠道验证补跑、暂停和续发，后者生成两个版本的真实桌面包，移动目录、打开副本，再核对拒绝升级和成功升级后的正文与浏览器存储。

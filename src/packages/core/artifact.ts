@@ -8,6 +8,7 @@ interface Package {
   main?: string;
   entry?: string;
   directory?: string;
+  portable?: boolean;
   productName?: string;
   platform?: string;
   arch?: string;
