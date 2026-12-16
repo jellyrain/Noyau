@@ -311,7 +311,7 @@ const Season = defineModel('season', {
 }, { unique: [['season']] })
 ```
 
-先按[准备示例](../examples/notes.md#准备示例)构建仓库。在仓库根目录启动 Server，打开终端打印的本机地址，点击「登记三季」。
+多季示例在 `src/examples/series/package.json` 中声明了模型、桌面和 Server 所需的包。先按[准备示例](../examples/notes.md#准备示例)安装依赖并构建仓库。在仓库根目录启动 Server，打开终端打印的本机地址，点击「登记三季」。
 
 ```sh
 node src/examples/series/index.cjs
