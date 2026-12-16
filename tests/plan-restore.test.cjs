@@ -18,7 +18,7 @@ test('原目录接管沿用任务标识并补跑，恢复同一备份保留历�
   const directory = join(root, 'data');
   const clock = planClock('2026-06-01T00:30Z');
   const name = '检查更新';
-  const schedule = { name, kind: 'daily', time: '09:00', timeZone: 'Asia/Shanghai' };
+  const schedule = { name, input: { scope: '日常' }, kind: 'daily', time: '09:00', timeZone: 'Asia/Shanghai' };
   const product = createPlansProduct(clock);
   const tags = ['历史'];
   product.modules.push(createTransferModule({
@@ -28,12 +28,12 @@ test('原目录接管沿用任务标识并补跑，恢复同一备份保留历�
   let offline = false;
   const tasks = createTasksModule([{
     name, safeToRetry: true,
-    async run({ id, signal, call }) {
+    async run({ id, input, signal, call }) {
       if (offline) {
         await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
         signal.throwIfAborted();
       }
-      await call('checks', 'save', { runId: id, checkedAt: clock.now(), result: '已检查' });
+      await call('checks', 'save', { runId: id, checkedAt: clock.now(), result: input?.scope ?? '已检查' });
     },
   }], { clock });
   product.modules = product.modules.map(module => module.id === 'tasks' ? tasks : module);
@@ -101,6 +101,7 @@ test('原目录接管沿用任务标识并补跑，恢复同一备份保留历�
     const [next, previous] = await read('checks');
     assert.deepEqual(previous, check);
     assert.equal(next.checkedAt, clock.now());
+    assert.equal(next.result, '日常');
     assert.ok(!ids.includes(next.runId));
     assert.deepEqual(new Set(records), new Set([...restored, { id: next.runId, name, status: 'completed' }]));
   } finally { await server.close(); }

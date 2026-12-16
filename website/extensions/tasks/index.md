@@ -104,6 +104,48 @@ node src/examples/plans/index.cjs
 
 每日和每周计划也可这样设置。比如在上海时间每天 9 点检查，停机三天后在上午 11 点由使用 UTC 的独立 Server 接管。默认只补当天上午 9 点的检查，下一次仍在上海时间次日上午 9 点。设备从休眠中唤醒也遵循相同规则。可以通过 [`lastScheduledAt` 和 `lastRunId`](./api.md#plans) 核对补的是哪一次。
 
+### 合并等待中的日常检查与全量检查 {#merge}
+
+沿用本页开头的 `journal` 模块，在 `product.cjs` 中替换 `const tasks` 的声明，保留原来的导出。下面的「同步」和「检查更新」共用一组。「同步」执行时提交两次检查，这样两次请求都能在检查开始前受理。
+
+```js
+const tasks = createTasksModule([
+  {
+    name: '同步',
+    group: '版本',
+    trigger(submit) { void submit().catch(console.error) },
+    async run({ call }) {
+      const name = '检查更新'
+      const daily = await call('tasks', 'run', { name, input: '日常' })
+      const full = await call('tasks', 'run', { name, input: '全量' })
+      console.log(daily, full)
+    },
+  },
+  {
+    name: '检查更新',
+    group: '版本',
+    merge(waiting, incoming) {
+      return waiting === '全量' || incoming === '全量' ? '全量' : '日常'
+    },
+    async run({ id, input, call }) {
+      await call('journal', 'save', { trigger: id, text: input + '检查' })
+    },
+  },
+])
+```
+
+运行 `node server.cjs`。终端应打印两个相同的任务标识。用[前面的查询](#查询运行记录)查看 `journal`，本次启动只新增一条「全量检查」，`trigger` 就是这个标识。删除 `merge` 方法再试，两次请求会各有一个标识，依次保存「日常检查」和「全量检查」。
+
+执行计划也能设置 `input`。如果两条计划已经到期，手动检查又在同组任务等待期间提交，两条计划的 `lastRunId` 和手动运行返回的标识会相同。任务开始后到达的新请求另行排队。修改、暂停或删除计划不会取消已经受理的检查。
+
+在构建后的仓库根目录运行以下用例，可用真实资料目录复验两端交接。
+
+```sh
+node --test tests/task-merge.test.cjs
+```
+
+查看「换端接管」输出。两条计划的 `A`、`B` 与手动请求 `C` 共用 `id`，运行中到达的 `D` 取得 `later`。声明安全重试时，接管端用 `id` 完成 `A、B、C`，次日计划与 `D` 合并到 `later`。未声明安全重试的用例先暂停一条计划并删除另一条，接管后 `id` 显示为 `unconfirmed`，只执行 `later` 对应的 `D`。
+
 ### 从备份恢复计划和历史 {#restore}
 
 如果用户要把检查记录一起带走，请在检查更新示例的产品入口注册 [Transfer](../transfer/index.md)，用 `taskHistoryFields()` 标记计划和任务，再单独标记业务模块中的检查记录。以下代码放在 `createPlansProduct()` 返回产品入口之前，把 `transfer` 加入返回值的 `modules` 数组。

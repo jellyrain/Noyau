@@ -9,7 +9,7 @@ const test = require('node:test');
 const { createCacheCleanup, DataDirectoryInUseError, openProduct } = require('../src/packages/core');
 const { defineModel, InvalidDraft, json, nullable } = require('../src/packages/extension-contract');
 const { limitDatabasePages } = require('./fixtures/limited-storage.cjs');
-const { catalog, Season } = require('./fixtures/seasons.cjs');
+const { catalog, Season, batchProduct, conflictingBatch } = require('./fixtures/seasons.cjs');
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'noyau-modules-'));
@@ -206,6 +206,118 @@ test('Server 保存多季资料，桌面 App 显示未知集数和零集并整�
     const restored = await next.read('series');
     assert.deepEqual(restored, expected);
     t.diagnostic(JSON.stringify({ before, labels, after, restored }));
+  } finally { await next.close(); }
+});
+
+test('批量写入按输入顺序创建、更新并跳过重复，逐项返回当时的记录', async t => {
+  const session = fixture(t).open({ modules: [catalog] });
+  const fields = { work: 'A', season: 1, slug: 'a1', episode: 5, tags: ['在追'] };
+  const results = await data(session, 'catalog', 'save', [
+    { operation: 'create', fields },
+    { operation: 'upsert', key: ['work', 'season'], fields: { work: 'A', season: 1, episode: 6 } },
+    { operation: 'insertIgnore', key: ['slug'], fields: { slug: 'a1', episode: 7 } },
+  ]);
+  const first = { $ref: results[0].record.$ref, ...fields, id: 0 };
+  const latest = { ...first, episode: 6 };
+  assert.ok(first.$ref);
+  assert.deepEqual(results, [
+    { status: 'created', record: first },
+    { status: 'updated', record: latest },
+    { status: 'skipped', record: latest },
+  ]);
+  assert.deepEqual(await data(session, 'catalog', 'get', {}), [latest]);
+});
+
+test('批量写入拒绝非数组、缺项和不支持的操作，已处理的项一起撤销', async t => {
+  const session = fixture(t).open({ modules: [catalog] });
+  const first = { operation: 'create', fields: { work: 'A', season: 1, slug: 'a1' } };
+  for (const items of [[first, { operation: 'remove', key: {} }], [first, null], first]) {
+    const response = await invoke(session, 'catalog', 'save', items);
+    assert.equal(response.status, 400);
+    assert.deepEqual(await data(session, 'catalog', 'get', {}), []);
+  }
+});
+
+test('批量写入末项违反另一组业务唯一键，即使业务捕获错误也拒绝整次保存', async t => {
+  const session = fixture(t).open({ modules: [{ ...catalog, operations: {
+    ...catalog.operations,
+    attempt(items, use) {
+      use(Season).update({}, { tags: ['更新中'] });
+      try {
+        return use(Season).batch(items);
+      } catch (error) {
+        if (!(error instanceof InvalidDraft)) throw error;
+        return '已处理';
+      }
+    },
+  } }] });
+  const first = await data(session, 'catalog', 'create', { work: 'A', season: 1, slug: 'a1', episode: 5 });
+  const response = await invoke(session, 'catalog', 'attempt', conflictingBatch);
+  assert.equal(response.status, 400);
+  assert.equal(response.headers.get('noyau-operation-outcome'), 'rejected');
+  assert.match(await response.text(), /业务唯一键冲突/);
+  assert.deepEqual(await data(session, 'catalog', 'get', {}), [first]);
+});
+
+test('批量写入提交后订阅者读到整批结果，全部跳过、空批和失败均不通知', async t => {
+  const session = fixture(t).open({ modules: [catalog] });
+  const read = async (since = '') => (await session.handle(new Request(
+    'http://product/api/modules/catalog/list?since=' + since,
+  ))).json();
+  const save = items => data(session, 'catalog', 'save', items);
+  const empty = await read();
+  const changed = read(empty.revision);
+  const items = [1, 3].map(season => ({
+    operation: 'insertIgnore', key: ['slug'], fields: { work: 'A', season, slug: 'a' + season },
+  }));
+  const results = await save(items);
+  assert.deepEqual(results.map(row => row.status), ['created', 'created']);
+  const saved = await changed;
+  assert.notEqual(saved.revision, empty.revision);
+  assert.deepEqual(saved.data, results.map(row => row.record));
+  const retry = await save(items);
+  assert.deepEqual(retry, saved.data.map(record => ({ status: 'skipped', record })));
+  assert.deepEqual(await read(), saved);
+  assert.deepEqual(await save([]), []);
+  assert.deepEqual(await read(), saved);
+  assert.equal((await invoke(session, 'catalog', 'save', conflictingBatch)).status, 400);
+  assert.deepEqual(await read(), saved);
+});
+
+test('Server 后台任务和桌面 App 页面批量写入同一操作，换端只读到成功保存的进度', { timeout: 30000 }, async t => {
+  const { electron, runHostFixture } = require('./fixtures/run-host.cjs');
+  const { openTaskHost, waitForSettledTasks } = require('./fixtures/task-host.cjs');
+  const { page, directory } = fixture(t);
+  const receipt = {};
+  const open = () => openTaskHost(batchProduct(page, receipt), directory);
+  const server = await open();
+  let progress, id;
+  try {
+    id = await server.call('tasks', 'run', { name: '更新进度' });
+    const records = await waitForSettledTasks(server.read, t.signal);
+    assert.deepEqual(records.map(row => [row.id, row.status]), [[id, 'completed']]);
+    assert.match(receipt.rejected, /业务唯一键冲突/);
+    const first = receipt.saved[0].record;
+    progress = { ...first, episode: 6 };
+    assert.deepEqual(receipt.saved, [
+      { status: 'created', record: { ...first, episode: 5 } },
+      { status: 'updated', record: progress },
+    ]);
+    assert.deepEqual(await server.read('catalog'), [progress]);
+  } finally { await server.close(); }
+  const desktop = await runHostFixture(electron, 'seasons.cjs', ['batch', directory, page]);
+  assert.deepEqual(desktop.before, [progress]);
+  const latest = { ...progress, episode: 7 };
+  assert.deepEqual(desktop.saved, [
+    { status: 'updated', record: latest },
+    { status: 'skipped', record: latest },
+  ]);
+  assert.match(desktop.rejected, /业务唯一键冲突/);
+  assert.deepEqual(desktop.after, [latest]);
+  const next = await open();
+  try {
+    assert.deepEqual(await next.read('catalog'), [latest]);
+    t.diagnostic(JSON.stringify({ id, receipt, desktop }));
   } finally { await next.close(); }
 });
 

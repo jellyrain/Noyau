@@ -1,10 +1,13 @@
 import { defineModel, InvalidDraft, type ActionContext, type Saved, type UseModel } from '@rain-noyau/extension-contract';
-import type { ChannelAvailability, PushChannel, PushMessage } from './index';
+import type { ChannelAvailability, PushChannel, PushCredential, PushMessage, PushOptions } from './index';
 
-export type ChannelSettings = { channel: string; target: PushMessage['target']; enabled: boolean };
-export type ChannelStatus = { channel: string; target?: PushMessage['target']; enabled: boolean; availability: ChannelAvailability };
+export type ChannelSettings = { channel: string; target: PushMessage['target']; credentialRef?: string; enabled: boolean };
+export type ChannelStatus = Omit<ChannelSettings, 'target'> & {
+  target?: PushMessage['target'];
+  availability: ChannelAvailability;
+};
 
-export const Settings = defineModel('channel', { channel: '', target: '', enabled: false }, { unique: [['channel']] });
+export const Settings = defineModel('channel', { channel: '', target: '', credentialRef: '', enabled: false }, { unique: [['channel']] });
 
 export function encodeTarget(target: PushMessage['target']) {
   return JSON.stringify(target, (_, value) => {
@@ -17,19 +20,24 @@ export function hasText(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-export async function availabilityOf(channel: PushChannel, signal: AbortSignal, probe = false): Promise<ChannelAvailability> {
+export function publicDetail(text: string, credential?: PushCredential) {
+  return credential && text.includes(credential.value) ? '渠道返回的信息包含凭据，已隐藏' : text;
+}
+
+export async function availabilityOf(channel: PushChannel, signal: AbortSignal,
+  credential?: PushCredential, probe = false): Promise<ChannelAvailability> {
   try {
     const check = probe ? channel.testConnection : channel.availability;
     if (!check) return { available: false, reason: '渠道未提供连接测试' };
-    const result = await check.call(channel, signal);
+    const result = await check.call(channel, signal, credential);
     if (result?.available === true) return { available: true };
     if (result?.available === false && hasText(result.reason)) {
-      return { available: false, reason: result.reason };
+      return { available: false, reason: publicDetail(result.reason, credential) };
     }
     return { available: false, reason: '渠道未报告可用性' };
   } catch (error) {
     if (probe) return { available: false, reason: '连接测试失败' };
-    return { available: false, reason: error instanceof Error && error.message || '渠道可用性检查失败' };
+    return { available: false, reason: !credential && error instanceof Error && error.message || '渠道可用性检查失败' };
   }
 }
 
@@ -42,21 +50,50 @@ export function fields(input: unknown, keys: string[]) {
 export type StoredSettings = Saved<typeof Settings.defaults>;
 
 function settings(row: StoredSettings): ChannelSettings {
-  return { channel: row.channel, target: JSON.parse(row.target), enabled: row.enabled };
+  return {
+    channel: row.channel, target: JSON.parse(row.target), enabled: row.enabled,
+    ...row.credentialRef && { credentialRef: row.credentialRef },
+  };
 }
 
-export function channelManagement(registered: ReadonlyMap<string, PushChannel>,
+export function channelManagement(registered: ReadonlyMap<string, PushChannel>, credentials: PushOptions['credentials'],
   onChange?: (use: UseModel, row: StoredSettings) => void) {
+  async function prepare(channel: PushChannel, signal: AbortSignal, config?: { enabled: boolean; credentialRef?: string }):
+    Promise<{ availability: ChannelAvailability; credential?: PushCredential }> {
+    const unavailable = (reason: string) => ({ availability: { available: false as const, reason } });
+    if (config && !config.enabled) return unavailable('渠道已停用');
+    const ref = config?.credentialRef;
+    if (!ref && !channel.credentialRefs) return { availability: await availabilityOf(channel, signal) };
+    if (!ref || !channel.credentialRefs?.includes(ref)) return unavailable('请核对本端允许的渠道凭据引用');
+    if (!credentials) return unavailable('本端未配置凭据来源，请重新授权');
+    try {
+      const result = await credentials.resolve(ref);
+      if (!result.available) return unavailable(result.reason);
+      const credential = Object.freeze({ ref, value: result.value });
+      return { availability: await availabilityOf(channel, signal, credential), credential };
+    } catch {
+      return unavailable('凭据来源不可用，请重新授权');
+    }
+  }
+
   function configure(input: unknown, use: UseModel) {
-    const { channel, target } = fields(input, ['channel', 'target']);
-    if (!hasText(channel) || !registered.has(channel)) throw new InvalidDraft('请指定已注册的推送渠道');
+    const { channel, target, credentialRef } = fields(input, ['channel', 'target', 'credentialRef']);
+    if (!hasText(channel)) throw new InvalidDraft('请指定渠道');
+    const selected = registered.get(channel);
+    if (!selected) throw new InvalidDraft('请指定已注册的推送渠道');
+    const permitted = selected.credentialRefs
+      ? hasText(credentialRef) && selected.credentialRefs.includes(credentialRef)
+      : credentialRef === undefined;
+    if (!permitted) throw new InvalidDraft('请指定此渠道允许的凭据引用');
     if (!hasText(target) && !(target && typeof target === 'object' && !Array.isArray(target))) {
       throw new InvalidDraft('请指定接收目标');
     }
-    const reason = registered.get(channel)?.validateTarget?.(target as PushMessage['target']);
+    const reason = selected.validateTarget?.(target as PushMessage['target']);
     if (reason) throw new InvalidDraft(reason);
     const encoded = encodeTarget(target as PushMessage['target']);
-    const { record } = use(Settings).upsert(['channel'], { channel, target: encoded });
+    const { record } = use(Settings).upsert(['channel'], {
+      channel, target: encoded, credentialRef: hasText(credentialRef) ? credentialRef : '',
+    });
     onChange?.(use, record);
     return settings(record);
   }
@@ -80,7 +117,7 @@ export function channelManagement(registered: ReadonlyMap<string, PushChannel>,
       const selected = registered.get(channel);
       const reason = !config ? '请先配置渠道' : !config.enabled ? '渠道已停用' : '当前运行端未注册此渠道';
       const availability: ChannelAvailability = selected && config?.enabled
-        ? await availabilityOf(selected, signal)
+        ? (await prepare(selected, signal, config)).availability
         : { available: false, reason };
       return { channel, enabled: false, ...config, availability };
     }));
@@ -93,13 +130,13 @@ export function channelManagement(registered: ReadonlyMap<string, PushChannel>,
     if (!selected) return { available: false, reason: '当前运行端未注册此渠道' };
     const [config] = await transaction(use => use(Settings).get({ channel }));
     if (!config?.enabled) return { available: false, reason: config ? '渠道已停用' : '请先配置渠道' };
-    const availability = await availabilityOf(selected, signal);
+    const { availability, credential } = await prepare(selected, signal, config);
     if (!availability.available) return availability;
     if (!await transaction(use => use(Settings).count(config))) {
       return { available: false, reason: '渠道配置已变更，请重新核对' };
     }
-    return availabilityOf(selected, signal, true);
+    return availabilityOf(selected, signal, credential, true);
   }
 
-  return { configure, setEnabled, channels, testConnection };
+  return { configure, setEnabled, channels, testConnection, prepare };
 }

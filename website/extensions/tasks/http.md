@@ -38,7 +38,9 @@ console.log(await response.json())
 | `/api/modules/tasks/pausePlan` | `{"id":"…"}` | 暂停后的计划 |
 | `/api/modules/tasks/enablePlan` | `{"id":"…"}` | 启用后的计划 |
 | `/api/modules/tasks/deletePlan` | `{"id":"…"}` | `true` |
-| `/api/modules/tasks/run` | `{"name":"检查更新"}` | 任务标识 |
+| `/api/modules/tasks/run` | `{"name":"检查更新","input":"全量"}` | 任务标识，合并时返回等待任务的标识 |
+
+创建计划、修改计划和手动运行都支持可选的 JSON 字段 `input`。例如，在每日计划中传 `"input":"日常"`，手动检查时传 `"input":"全量"`。产品声明[合并规则](./api.md#merge)后，两者可以共用一个标识。计划仍沿用原输入，修改时省略 `input` 保留原值，传 `null` 清空。分组无效或合并改变分组时返回 HTTP 400。普通 `list` 只返回标识、名称和状态。
 
 创建和修改三种计划时都可以在正文中指定 `"catchUp":"latest"` 或 `"catchUp":"skip"`。前者只补最近一次，后者跳过错过的工作。创建时默认补最近一次，修改时默认沿用原设置。计划响应中的 `lastScheduledAt` 和 `lastRunId` 分别记录最近受理的计划时间和任务标识，均可能为 `null`。
 
