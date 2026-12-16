@@ -7,11 +7,15 @@
 需要访问外部服务，并在访问前后分别保存资料时，可以把方法注册到 `ProductModule.actions`。
 
 ```ts
-type ActionContext = Pick<ModuleRuntime, 'directory' | 'signal' | 'transaction'>
+type ActionContext = Pick<ModuleRuntime, 'directory' | 'signal' | 'transaction'> & {
+  canUpdateInPlace?(product: string, version: string): boolean
+}
 type ModuleAction = (input: unknown, context: ActionContext) => Json | void | Promise<Json | void>
 ```
 
 `actions` 是操作名到 `ModuleAction` 的映射，与同模块的 `operations` 共用名称空间。页面通过 POST 调用，后台任务通过 `call()` 调用。可订阅的读取方法应注册在 `operations` 中。
+
+`context.canUpdateInPlace?.(product, version)` 询问运行端能否通过原入口升级指定产品的当前版本。宿主未提供此方法时，按不支持处理。[独立 Server 的更新能力](../extensions/updates/api.md#模块操作)
 
 每次 `await context.transaction(use => …)` 单独提交一次，之后可在事务外等待外部回执。核心等本次操作发起的事务全部成功后才返回成功回执。如果后续步骤或事务失败，先前已提交的数据仍可查询。关闭资料目录时，核心中止 `signal` 并等待在途调用收尾。操作结束后，上下文失效。推送模块用这项能力先保存待确认记录，再将渠道的回执写回同一条记录。[推送渠道与调用方法](../extensions/push/api.md)
 

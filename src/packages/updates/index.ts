@@ -20,6 +20,7 @@ export type UpdateStatus = {
   received?: number;
   total?: number;
   manifest?: string;
+  canUpdateInPlace?: boolean;
   version?: string;
   reason?: string;
 };
@@ -103,7 +104,10 @@ export function createUpdatesModule(options: UpdatesOptions): UpdatesModule {
     operations: {},
     actions: {
       check(_, { signal }) { return check(signal); },
-      status() { return state; },
+      status(_, { canUpdateInPlace }) {
+        if (runtime !== 'server') return state;
+        return { ...state, canUpdateInPlace: canUpdateInPlace?.(product, version) ?? false };
+      },
       download(input, { signal, directory }) {
         if (input !== null || !selected) throw new InvalidDraft('请先检查更新，下载时无需指定文件');
         if (state.status === 'downloading' || state.status === 'ready') return state;

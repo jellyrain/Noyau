@@ -120,7 +120,9 @@ export interface ModuleRuntime {
   call(module: string, operation: string, input?: Json): Promise<Json | void>;
 }
 
-export type ActionContext = Pick<ModuleRuntime, 'directory' | 'signal' | 'transaction'>;
+export type ActionContext = Pick<ModuleRuntime, 'directory' | 'signal' | 'transaction'> & {
+  canUpdateInPlace?(product: string, version: string): boolean;
+};
 export type ModuleAction = (input: unknown, context: ActionContext) => Json | void | Promise<Json | void>;
 
 export interface ProductModule {

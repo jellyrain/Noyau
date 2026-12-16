@@ -74,12 +74,15 @@ session.handle(request: Request, entry?: 'local' | 'guest'): Promise<Response>
 session.startHost(host: {
   report(message: string): void | Promise<void>
   confirmUpgrade?(): void | Promise<void>
+  canUpdateInPlace?(product: string, version: string): boolean
   read(path: string, body: string): Promise<Json>
   active(): boolean
 }): Promise<void>
 ```
 
 内置运行端已调用此方法。自行接入[固定入口](./launcher.md#launch-product)的宿主将收到的 `upgradeId` 传入 `openProduct`，在主窗口加载或本机接口开始监听后调用一次 `startHost`。如果需要报告上次回档，`report` 接收恢复提示，显示或记入日志后返回。`read` 将给出的相对路径和 JSON 正文作为 POST 请求发给当前运行端，返回成功响应的 `data`，请求失败时抛出错误。`active` 返回当前窗口或监听是否仍然可用。
+
+可选的 `canUpdateInPlace(product, version)` 由宿主核对产品标识、当前产品版本与本次安装的升级入口，返回是否支持原地升级。分步提交操作通过 [ActionContext](./module-runtime.md#module-actions) 查询此能力。
 
 有 `upgradeId` 时，核心将读回结果交给产品声明的 `upgrade.confirm`。自行切换程序并使用 `upgrading: true` 时，通过 `confirmUpgrade` 完成读回和确认。成功启动后台工作后，Promise 兑现为 `undefined`。启动失败时 Promise 拒绝，宿主应调用 `session.close(error)` 并退出。
 

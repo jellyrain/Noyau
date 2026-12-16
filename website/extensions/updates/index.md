@@ -107,6 +107,10 @@ module.exports = {
 3. 按 `Ctrl+C` 停止 Server，运行 `pnpm exec electron desktop.cjs`。重复上述操作，新清单中的 `runtime` 为 `desktop`。两次下载都不会切换程序。
 4. 将 `feed.cjs` 中的 `response.end(content.subarray(3))` 改成 `response.destroy()`，重启更新源，再次检查并下载。页面显示 `failed` 和中断提示，仍可继续检查。
 
+## 安排 Server 停服时间
+
+`status` 操作返回的 `canUpdateInPlace` 表示当前安装是否支持原地升级。以上示例直接运行脚本，下载完成后仍为 `false`。要让部署者在原终端安装，请从首版开始[打包带更新命令的独立 Server](../../guide/server-package.md#online)。下载完成不会关闭监听、启动新版或改变资料。
+
 ## 使用 GitHub Releases
 
 将 `manifest.json` 和对应发布包一起上传到同一个公开的正式 Release。导入 `githubReleases` 后，把示例的 `source` 替换为 `githubReleases('组织名/仓库名')`，填写实际的仓库标识。扩展根据 [GitHub 的发布列表和附件](https://docs.github.com/en/rest/releases/releases#list-releases)查找配对的文件，跳过草稿和预发布版本。

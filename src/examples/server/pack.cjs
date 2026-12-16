@@ -1,9 +1,11 @@
 const { packServer } = require('@rain-noyau/server/pack');
 
-packServer({
+module.exports = output => packServer({
   project: __dirname,
   product: 'notes',
   entry: 'product.cjs',
   upgrade: { directory: '.noyau/notes' },
-  output: process.argv[2],
+  output,
 });
+
+if (require.main === module) module.exports(process.argv[2]);

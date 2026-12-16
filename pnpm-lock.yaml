@@ -74,6 +74,9 @@ importers:
       '@rain-noyau/server':
         specifier: workspace:0.1.0
         version: link:../../packages/server
+      '@rain-noyau/updates':
+        specifier: workspace:0.1.0
+        version: link:../../packages/updates
 
   src/packages/core:
     dependencies:
