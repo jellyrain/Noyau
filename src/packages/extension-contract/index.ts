@@ -7,10 +7,16 @@ export type ModelFields = Readonly<Record<string, string | number | boolean | re
 export interface Model<F extends ModelFields = ModelFields> {
   readonly name: string;
   readonly defaults: F;
+  readonly unique?: readonly (readonly string[])[];
 }
 
-export function defineModel<F extends ModelFields>(name: string, defaults: F): Model<F> {
-  return { name, defaults };
+export type KeyField<F extends ModelFields> = {
+  [K in keyof F]: F[K] extends string | number | boolean ? K : never
+}[keyof F] & string;
+
+export function defineModel<F extends ModelFields>(name: string, defaults: F,
+  options?: { unique?: readonly (readonly KeyField<F>[])[] }): Model<F> {
+  return options?.unique === undefined ? { name, defaults } : { name, defaults, unique: options.unique };
 }
 
 type FieldValue<T> = T extends readonly string[] ? string[] :

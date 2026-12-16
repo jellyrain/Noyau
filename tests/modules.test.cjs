@@ -9,6 +9,7 @@ const test = require('node:test');
 const { createCacheCleanup, DataDirectoryInUseError, openProduct } = require('../src/packages/core');
 const { defineModel, InvalidDraft } = require('../src/packages/extension-contract');
 const { limitDatabasePages } = require('./fixtures/limited-storage.cjs');
+const { catalog, Season } = require('./fixtures/seasons.cjs');
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'noyau-modules-'));
@@ -99,6 +100,94 @@ async function data(session, module, op, input) {
   assert.equal(response.status, 200);
   return (await response.json()).data;
 }
+
+test('业务唯一键允许同作品不同季共存，组合键与单字段键分别拒绝重复', async t => {
+  const session = fixture(t).open({ modules: [catalog, moduleFor('archive', Season)] });
+  const first = { work: 'A', season: 1, slug: 'a1', id: 42 };
+  const second = { ...first, season: 2, slug: 'a2' };
+  const a = await data(session, 'catalog', 'create', first);
+  const b = await data(session, 'catalog', 'create', second);
+  assert.notEqual(a.$ref, b.$ref);
+  for (const duplicate of [{ ...first, slug: 'a3' }, { ...second, work: 'B' }]) {
+    const rejected = await invoke(session, 'catalog', 'create', duplicate);
+    assert.equal(rejected.status, 400);
+    assert.match(await rejected.text(), /业务唯一键/);
+  }
+  assert.deepEqual(new Set(await data(session, 'catalog', 'get', { id: 42 })), new Set([a, b]));
+  const copy = await data(session, 'archive', 'create', first);
+  assert.notEqual(copy.$ref, a.$ref);
+});
+
+test('创建时必须显式给出每组业务唯一键，零值有效，更新其他字段时键可省略', async t => {
+  const session = fixture(t).open({ modules: [catalog] });
+  for (const fields of [{ work: 'A', slug: 'a1' }, { work: 'A', season: 0 }, { work: 'B', season: null, slug: 'b' }]) {
+    const response = await invoke(session, 'catalog', 'create', fields);
+    assert.equal(response.status, 400);
+  }
+  const saved = await data(session, 'catalog', 'create', { work: 'A', season: 0, slug: 'a1' });
+  await data(session, 'catalog', 'update', { where: { $ref: saved.$ref }, changes: { id: 2 } });
+  assert.deepEqual(await data(session, 'catalog', 'get', {}), [{ ...saved, id: 2 }]);
+});
+
+test('更新与业务唯一键冲突时保留整组原资料，改到可用的键仍沿用对象引用', async t => {
+  const f = fixture(t);
+  const options = { modules: [catalog] };
+  const session = f.open(options);
+  const first = await data(session, 'catalog', 'create', { work: 'A', season: 1, slug: 'a1' });
+  const second = await data(session, 'catalog', 'create', { work: 'A', season: 2, slug: 'a2' });
+  for (const changes of [{ slug: 'a1' }, { season: 3, tags: ['已修改'] }]) {
+    const rejected = await invoke(session, 'catalog', 'update', { where: { work: 'A' }, changes });
+    assert.equal(rejected.status, 400);
+    assert.match(await rejected.text(), /业务唯一键/);
+    assert.deepEqual(new Set(await data(session, 'catalog', 'get', {})), new Set([first, second]));
+  }
+  await data(session, 'catalog', 'update', { where: { $ref: second.$ref }, changes: { season: 3 } });
+  assert.deepEqual(await data(f.open(options), 'catalog', 'get', { work: 'A', season: 3 }), [{ ...second, season: 3 }]);
+});
+
+test('启动时拒绝空的、重复的或包含非标量字段的业务唯一键', t => {
+  const f = fixture(t);
+  for (const unique of [null, 'id', ['id'], [[]], [['id', 'id']], [['id', 'work'], ['work', 'id']],
+    [['tags']], [['$ref']], [['missing']]]) {
+    const model = defineModel('season', { id: 0, work: '', tags: [] }, { unique });
+    assert.throws(() => f.open({ modules: [moduleFor('catalog', model)] }), /业务唯一键/);
+  }
+});
+
+test('业务唯一键只约束当前模型显式声明的组合，普通 id 和已取消约束的字段允许重复', async t => {
+  const f = fixture(t);
+  const open = unique => f.open({ modules: [
+    moduleFor('catalog', defineModel('season', { id: 0, preview: false }, { unique })),
+  ] });
+  const fields = { id: 0, preview: false };
+  const constrained = open([['id', 'preview']]);
+  await data(constrained, 'catalog', 'create', fields);
+  assert.equal((await invoke(constrained, 'catalog', 'create', fields)).status, 400);
+  await data(constrained, 'catalog', 'create', { ...fields, preview: true });
+  const unrestricted = open(undefined);
+  await data(unrestricted, 'catalog', 'create', fields);
+  assert.equal((await data(unrestricted, 'catalog', 'get', fields)).length, 2);
+});
+
+test('Server 并发登记同一业务唯一键只成功一次，桌面 App 接管后按键读回原引用', { timeout: 30000 }, async t => {
+  const { serve } = require('../src/packages/server');
+  const { electron, runHostFixture } = require('./fixtures/run-host.cjs');
+  const { request } = require('./fixtures/task-host.cjs');
+  const { page, directory } = fixture(t);
+  const server = await serve({ page, modules: [catalog] }, directory, 0);
+  let saved;
+  try {
+    const results = await Promise.allSettled(['a1', 'alias'].map(slug =>
+      request(['catalog', 'create', { work: 'A', season: 1, slug }], server.url)));
+    assert.deepEqual(results.map(result => result.status).sort(), ['fulfilled', 'rejected']);
+    assert.match(results.find(result => result.status === 'rejected').reason.message, /业务唯一键/);
+    saved = results.find(result => result.status === 'fulfilled').value;
+    assert.ok(saved.$ref);
+  } finally { await server.close(); }
+  const { seasons } = await runHostFixture(electron, 'seasons.cjs', [directory, page]);
+  assert.deepEqual(seasons, [saved]);
+  t.diagnostic(JSON.stringify({ saved, seasons }));
+});
 
 test('清理可重建缓存只删除声明模型的记录，空声明与重复清理都保留其他资料', async t => {
   const Thumbnail = defineModel('thumbnail', { bytes: '' });

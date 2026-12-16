@@ -143,6 +143,64 @@ pnpm exec electron desktop.cjs
 如果连接中断，可能只是回执丢失。先保留编辑框里的文字，再用另一个页面读回已保存的内容，核对后决定是否重新提交。参阅[保存结果待确认](../api/client.md#operation-error)。
 :::
 
+## 用业务唯一键防止重复登记 {#unique-keys}
+
+如果要记录每部作品的各季进度，同一作品可以有多季，但同一季只能登记一次。你还可以为每季分配一个在这个模型中唯一的短名称。给 `defineModel()` 传入两组 `unique`，分别检查这两个条件。
+
+本节需要两端宿主和模型契约包都支持 `unique`。在项目根目录新建 `catalog.cjs`，将 `product.cjs` 中的 `modules` 改为 `[app, notes, require('./catalog.cjs')]`。
+
+```js [catalog.cjs]
+const { defineModel } = require('@rain-noyau/extension-contract')
+
+const Season = defineModel('season', { work: '', season: 0, slug: '', episode: 0 }, {
+  unique: [['work', 'season'], ['slug']],
+})
+
+module.exports = {
+  id: 'catalog',
+  models: [Season],
+  operations: {
+    create(fields, use) { return use(Season).create(fields) },
+    get(where, use) { return use(Season).get(where) },
+  },
+}
+```
+
+重启 Server，打开产品页面。在浏览器控制台运行下面的代码。
+
+```js
+async function catalog(operation, input) {
+  const response = await fetch('/api/modules/catalog/' + operation, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  if (!response.ok) throw new Error(await response.text())
+  return (await response.json()).data
+}
+
+const key = { work: 'A', season: 1 }
+const results = await Promise.allSettled([
+  catalog('create', { ...key, slug: 'a1' }),
+  catalog('create', { ...key, slug: 'alias' }),
+])
+console.log(results)
+console.log(await catalog('get', key))
+```
+
+首次运行时，两个请求只有一个成功。查询结果只有一条，`$ref` 与成功回执中的值相同。即使两次请求同时到达，模块也无需先查询再决定能否创建。
+
+接着登记第二季并试用已占用的短名称。
+
+```js
+await catalog('create', { work: 'A', season: 2, slug: 'a2' })
+await catalog('create', { work: 'B', season: 1, slug: 'a2' })
+```
+
+第一条请求成功，`episode` 采用默认值 `0`。第二条因 `slug` 重复而收到 HTTP 400。要换端核对，可以停止 Server，启动桌面 App，在开发者工具控制台定义同一个 `catalog()` 函数，再运行 `await catalog('get', { work: 'A', season: 2 })`。读回的第二季仍使用原来的 `$ref`。
+
+创建记录时，所有键字段都要显式传入。修改时可以只传变化的字段，改到其他记录已占用的键会使本次操作失败。为已有资料新增约束时，先在[迁移步骤](./migration.md)中处理历史重复值。详见 [defineModel()](../api/models.md#define-model)。
+
 ## 接下来
 
 - 要保存多条记录、筛选或分页，请查阅[模型与集合](../api/models.md)。

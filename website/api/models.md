@@ -10,15 +10,25 @@ type ModelFields = Readonly<Record<string, string | number | boolean | readonly 
 interface Model<F extends ModelFields = ModelFields> {
   readonly name: string
   readonly defaults: F
+  readonly unique?: readonly (readonly string[])[]
 }
 
-function defineModel<F extends ModelFields>(name: string, defaults: F): Model<F>
+type KeyField<F extends ModelFields> = {
+  [K in keyof F]: F[K] extends string | number | boolean ? K : never
+}[keyof F] & string
+
+function defineModel<F extends ModelFields>(
+  name: string,
+  defaults: F,
+  options?: { unique?: readonly (readonly KeyField<F>[])[] },
+): Model<F>
 ```
 
 | 参数 | 说明 |
 | --- | --- |
 | `name` | 模块内的模型名称，以字母开头，后续可用字母、数字和下划线。同一模块内的名称不能重复，比较时忽略大小写。 |
 | `defaults` | 字段名称及默认值。支持字符串、有限数值、布尔值和字符串数组。字段名称遵循与模型名称相同的命名规则。 |
+| `options.unique` | 可选。每个内层数组声明一组业务唯一键。组合中所有字段的值都相同时发生冲突。省略或传入 `[]` 时不约束业务字段。 |
 
 返回模型声明。将它加入模块的 `models` 后，操作才能通过 `use(model)` 访问其记录。名称和字段在产品启动、注册模型时检查。
 
@@ -28,7 +38,15 @@ const { defineModel } = require('@rain-noyau/extension-contract')
 const Note = defineModel('note', { title: '', archived: false, tags: [] })
 ```
 
-同名模型可以分别注册到不同模块，各模块的记录相互独立。
+同名模型可以分别注册到不同模块，各模块的记录和唯一约束相互独立。
+
+```js
+const Season = defineModel('season', { work: '', season: 0, slug: '' }, {
+  unique: [['work', 'season'], ['slug']],
+})
+```
+
+这里的 `work` 与 `season` 共同标识一季，`slug` 单独唯一。每组至少包含一个字段，只能使用模型中已声明的不可空字符串、有限数值或布尔字段。组内不能重复使用同一字段，交换顺序也不能重复声明同一组字段。声明无效或已有记录冲突时产品启动失败。参阅[用业务唯一键防止重复登记](../guide/save-data.md#unique-keys)。
 
 ## use(model) {#use-model}
 
@@ -62,7 +80,7 @@ type Saved<F extends ModelFields> = ObjectRef & Properties<F>
 create(fields: Partial<Properties<F>>): Saved<F>
 ```
 
-`fields` 是要保存的字段对象，省略的字段使用模型默认值。返回新记录及框架分配的 `$ref`。字段类型不符或包含未声明的字段时抛出 `InvalidDraft`。
+`fields` 是要保存的字段对象，所有业务唯一键字段必须显式提供，其他字段省略时使用模型默认值。返回新记录及框架分配的 `$ref`。缺少键字段、与已有键冲突、字段类型不符或包含未声明的字段时抛出 `InvalidDraft`。
 
 ```js
 const saved = use(Note).create({ title: '第一条笔记', tags: ['工作'] })
@@ -118,6 +136,8 @@ update(where: Where<F>, changes: Partial<Properties<F>>): number
 ```
 
 `where` 与 `get()` 使用相同的筛选规则。`changes` 只包含要修改的字段，未传字段保留原值。字符串数组会整体替换。返回匹配的记录数，没有匹配记录时返回 `0`。
+
+可以修改业务唯一键，记录的 `$ref` 保持不变。若修改后的键与另一条记录冲突，抛出 `InvalidDraft`，本次更新命中的所有记录都保留原值。
 
 ```js
 const changed = use(Note).update({ archived: false }, { tags: ['待整理'] })

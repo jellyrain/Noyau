@@ -58,6 +58,41 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
     }
   }
   db.exec(`CREATE TABLE IF NOT EXISTS ${main} (${columns.join(', ')})`);
+  function withUniqueKeys<T>(write: () => T) {
+    try {
+      return write();
+    } catch (error) {
+      if (error instanceof Error && 'errcode' in error && error.errcode === 2067) {
+        throw new InvalidDraft('业务唯一键冲突：' + model.name);
+      }
+      throw error;
+    }
+  }
+  const keyFields = new Set<string>();
+  const { unique = [] } = model;
+  if (!Array.isArray(unique)) throw new Error('业务唯一键须为字段组合列表');
+  const indexPrefix = prefix.toLowerCase() + ':unique-key:';
+  const keys = new Set<string>();
+  for (const key of unique) {
+    if (!Array.isArray(key) || !key.length || new Set(key).size !== key.length) {
+      throw new Error('每组业务唯一键须包含至少一个字段，且字段不能重复');
+    }
+    for (const field of key) {
+      if (!scalars.has(field)) throw new Error('业务唯一键须使用不可空的标量字段：' + String(field));
+      keyFields.add(field);
+    }
+    const signature = [...key].sort().join(':');
+    const name = indexPrefix + signature.toLowerCase();
+    if (keys.has(name)) throw new Error('重复的业务唯一键：' + signature);
+    keys.add(name);
+    const fields = key.map(field => `"${column(field)}"`).join(', ');
+    withUniqueKeys(() => db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS "${name}" ON ${main} (${fields})`));
+  }
+  for (const { name } of db.prepare('SELECT name FROM pragma_index_list(?)').all(prefix)) {
+    if (typeof name === 'string' && name.startsWith(indexPrefix) && !keys.has(name)) {
+      db.exec(`DROP INDEX "${name.replaceAll('"', '""')}"`);
+    }
+  }
   for (const [field, { values, links }] of lists) {
     db.exec(`
       CREATE TABLE IF NOT EXISTS ${values} (id INTEGER PRIMARY KEY, value TEXT NOT NULL UNIQUE);
@@ -105,6 +140,11 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
     if (!plainObject(input)) throw new InvalidDraft('字段须为对象');
     for (const name of Object.keys(input)) {
       if (!scalars.has(name) && !lists.has(name)) throw new InvalidDraft('未声明的模型字段：' + name);
+    }
+    if (creating) {
+      for (const field of keyFields) {
+        if (!Object.hasOwn(input, field)) throw new InvalidDraft('缺少业务唯一键字段：' + field);
+      }
     }
     const fields = [...scalars.keys()].filter(field => creating || Object.hasOwn(input, field));
     const params = fields.map(field => scalarValue(field, Object.hasOwn(input, field) ? input[field] : scalars.get(field), scalars.get(field)!));
@@ -198,7 +238,8 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
   function insert(id: string, input: Record<string, unknown>) {
     const { fields, params, changedLists } = parseFields(input, true);
     const columns = ['id', ...fields.map(column)].map(field => `"${field}"`);
-    db.prepare(`INSERT INTO ${main} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`).run(id, ...params);
+    const insertRow = db.prepare(`INSERT INTO ${main} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`);
+    withUniqueKeys(() => insertRow.run(id, ...params));
     writeLists([id], changedLists);
   }
 
@@ -235,16 +276,16 @@ export function createCollection(db: DatabaseSync, module: string, model: Model)
       const { sql, params } = filter(where);
       const { fields, params: values, changedLists } = parseFields(changes, false);
       const set = fields.map(field => `"${column(field)}" = ?`).join(', ');
-      if (!changedLists.size) {
-        if (set) return Number(db.prepare(`UPDATE ${main} SET ${set}${sql}`).run(...values, ...params).changes);
-        return Number(db.prepare(`SELECT count(*) AS n FROM ${main}${sql}`).get(...params)!.n);
-      }
       // 修改筛选字段或标签前，先固定本次更新命中的对象。
-      const ids = db.prepare(`SELECT id FROM ${main}${sql}`).all(...params).map(row => row.id as string);
+      const ids = changedLists.size
+        ? db.prepare(`SELECT id FROM ${main}${sql}`).all(...params).map(row => row.id as string)
+        : undefined;
       if (set) {
-        const change = db.prepare(`UPDATE ${main} SET ${set} WHERE id = ?`);
-        for (const id of ids) change.run(...values, id);
+        const change = db.prepare(`UPDATE ${main} SET ${set}${sql}`);
+        const result = withUniqueKeys(() => change.run(...values, ...params));
+        if (!ids) return Number(result.changes);
       }
+      if (!ids) return Number(db.prepare(`SELECT count(*) AS n FROM ${main}${sql}`).get(...params)!.n);
       writeLists(ids, changedLists);
       return ids.length;
     },
