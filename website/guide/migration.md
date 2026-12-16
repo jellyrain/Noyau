@@ -83,6 +83,83 @@ node migrate.cjs notes-success
 
 同时更换程序时，请通过[固定入口升级与回档](./upgrade.md)。即使资料版本不变，首次启动也须在原目录读到预期结果，确认成功后才放行写入和后台任务。
 
+## 给已有记录加上业务唯一键 {#unique-keys}
+
+假设同一作品的第一季被登记了两次。产品希望保留观看进度较高的那条记录，继续用原来的 `$ref` 引用它。可以在迁移步骤里用旧模型查询和删除记录，再由目标模型检查所有业务唯一键。
+
+在已接入 `@rain-noyau/core` 和 `@rain-noyau/extension-contract` 的项目中，新建 `migrate-keys.cjs`。脚本每次使用独立的临时目录。
+
+```js [migrate-keys.cjs]
+const { mkdtempSync, writeFileSync } = require('node:fs')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
+const { openProduct } = require('@rain-noyau/core')
+const { defineModel } = require('@rain-noyau/extension-contract')
+
+const page = mkdtempSync(join(tmpdir(), 'season-page-'))
+const directory = mkdtempSync(join(tmpdir(), 'season-data-'))
+writeFileSync(join(page, 'index.html'), '观看进度')
+const OldSeason = defineModel('season', { work: '', season: 0, episode: 0 })
+const Season = defineModel('season', OldSeason.defaults, { unique: [['work', 'season']] })
+
+function catalog(model) {
+  return {
+    id: 'catalog',
+    models: [model],
+    operations: {
+      save(episode, use) {
+        return use(model).create({ work: '星空', season: 1, episode })
+      },
+      list(_, use) { return use(model).get({}) },
+    },
+  }
+}
+
+async function call(session, operation, input = null) {
+  const response = await session.handle(new Request('http://localhost/api/modules/catalog/' + operation, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  }))
+  if (!response.ok) throw new Error(await response.text())
+  return (await response.json()).data
+}
+
+const migration = {
+  version: 2,
+  steps: {
+    1(_, use) {
+      const seasons = use('catalog', OldSeason)
+      const rows = seasons.get({ work: '星空', season: 1 }, { orderBy: { episode: 'desc' } })
+      if (process.argv.includes('--skip')) return
+      for (const row of rows.slice(1)) seasons.remove({ $ref: row.$ref })
+    },
+  },
+  validate() {},
+}
+
+async function main() {
+  const old = openProduct({ page, modules: [catalog(OldSeason)] }, directory)
+  let latest
+  try {
+    await call(old, 'save', 3)
+    latest = await call(old, 'save', 9)
+  } finally { await old.close() }
+
+  const next = openProduct({ page, modules: [catalog(Season)], migration }, directory)
+  try {
+    const rows = await call(next, 'list')
+    console.log(rows.length, rows[0].episode, rows[0].$ref === latest.$ref)
+  } finally { await next.close() }
+}
+
+main().catch(error => console.error(error.message))
+```
+
+运行 `node migrate-keys.cjs`，终端打印 `1 9 true`，表示只保留看到第 9 集的记录，引用未变。运行 `node migrate-keys.cjs --skip` 跳过去重，终端会提示“业务唯一键冲突”和“已恢复资料版本 v1”。跨版本迁移也会回到第一步之前。
+
+示例只处理一部作品的一季。实际产品需要按自己的规则处理每一组重复记录。若其他记录引用了准备删除的记录，请在同一步中把引用更新为保留记录的 `$ref`。导出时别忘了[选齐业务唯一键字段](../extensions/transfer/index.md#unique-keys)。
+
 ## 只升级 Noyau 后复验旧资料
 
 保留旧资料目录的副本和旧版导出包。分别在桌面和浏览器中读回已知的标题和正文，再核对附件。[运行历史资料兼容性测试](../examples/compatibility.md)

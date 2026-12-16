@@ -85,8 +85,44 @@ test('本端配置无效时给出原因，目标含糊时不发起请求', async
     assert.doesNotMatch(result.reason, /test-secret/);
   }
   const channel = createOneBotChannel({ baseUrl });
-  for (const target of ['好友', {}, { user_id: 0 }, { user_id: 1, group_id: 2 }]) {
+  for (const target of ['好友', {}, { user_id: 0 }, { user_id: 1, x: 2 }, { user_id: 1, group_id: 2 }]) {
     assert.equal((await channel.send({ target, message: '导出完成' }, signal)).status, 'failed');
   }
   assert.equal(requests, 0);
+});
+
+test('未启用渠道管理时 OneBot 可靠推送也按同一号码去重并拒绝多余目标字段', async t => {
+  const { join } = require('node:path');
+  const { mkdtemp, rm } = require('node:fs/promises');
+  const { tmpdir } = require('node:os');
+  const { createPushModule } = require('../src/packages/push');
+  const { openTaskHost } = require('./fixtures/task-host.cjs');
+  const { updates } = require('./fixtures/reliable-push-save.cjs');
+  const received = [];
+  const baseUrl = await listen(t, async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    received.push(JSON.parse(body));
+    res.end(JSON.stringify({ status: 'ok', retcode: 0, data: { message_id: 7 } }));
+  });
+  const root = await mkdtemp(join(tmpdir(), 'noyau-onebot-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const push = createPushModule([createOneBotChannel({ baseUrl })], { reliable: true });
+  const host = await openTaskHost({ page: join(__dirname, 'fixtures/management-page'), modules: [updates, push] }, root);
+  const save = (target, episode) => host.call('updates', 'save', {
+    episode, reminders: [{ channel: 'qq-onebot', target, dedupKey: '第6集', message: '新一集' }],
+  });
+  try {
+    const [first] = await save({ user_id: '123' }, 6);
+    await assert.rejects(save({ user_id: '123', x: 1 }, 7), /user_id/);
+    assert.deepEqual((await host.call('updates', 'read')).progress, [6]);
+    const [again] = await save({ user_id: 123 }, 6);
+    assert.equal(again.id, first.id);
+    const timeout = AbortSignal.timeout(5000);
+    while ((await host.read('push'))[0].result.status !== 'accepted') {
+      await require('node:timers/promises').setTimeout(15, undefined, { signal: timeout });
+    }
+    assert.deepEqual((await host.call('push', 'list', { target: { user_id: 123 } })).map(row => row.id), [first.id]);
+    assert.deepEqual(received, [{ user_id: '123', message: '新一集', auto_escape: true }]);
+  } finally { await host.close(); }
 });

@@ -22,6 +22,7 @@ export interface CandidateInfo {
 export interface ProductLauncher {
   installation: string;
   directory: string;
+  portable?: boolean;
   signal?: AbortSignal;
   command(program: string, directory: string, upgradeId?: string): readonly [string, ...string[]];
   updateOnExit?(request: unknown): ProductLauncher['update'];
@@ -39,13 +40,14 @@ async function baseline(product: InstalledProduct, directory: string, lock: Dire
   if (!fresh) requireDatabase(directory);
   if (!product.upgrade.version || (!fresh && (storedVersion ?? 1) !== dataVersion)) throw new Error('请核对升级前的程序和资料版本');
   const { module, operation, input } = product.upgrade.read;
-  const registry = registerModules(product.modules);
+  const registry = registerModules(product);
   const owner = registry.get(module);
   const read = owner?.operations.get(operation);
   if (!owner?.observation?.operations.has(operation) || !read || !('transaction' in read)) {
     throw new Error('请在 observable 中声明升级时读取的操作');
   }
-  const { data: db } = openMigratedData(product, directory, lock, {}, () => openDatabase(directory, [...registry.values()], lock));
+  const { data: db } = openMigratedData(product, directory, lock, {},
+    migrating => openDatabase(directory, [...registry.values()], lock, migrating));
   try {
     const value = await db.transaction(owner, (use, snapshot) => read.transaction(input ?? null, use, snapshot), 'read');
     return { directory, version: product.upgrade.version, dataVersion, expected: JSON.stringify(value ?? null) };
@@ -100,17 +102,21 @@ function reservedDirectory(path: string) {
   return path;
 }
 
-function bindDirectory(options: Partial<Pick<ProductLauncher, 'directory' | 'update'>>, installation: string, exclusive: DirectoryLock) {
+function bindDirectory(options: Partial<Pick<ProductLauncher, 'directory' | 'update' | 'portable'>>, installation: string, exclusive: DirectoryLock) {
   const binding = exclusive.journal;
   binding.exec('CREATE TABLE IF NOT EXISTS product (directory TEXT NOT NULL)');
   const bound = binding.prepare('SELECT directory FROM product').get();
+  const portablePath = '../data';
+  if (bound && (bound.directory === portablePath) !== !!options.portable) throw new Error('固定安装与便携目录不能互换');
   const requested = options.directory ?? bound?.directory;
   if (typeof requested !== 'string') throw new Error('请先用 serve 启动一次产品，确定原资料目录');
-  if (!bound && !options.update) mkdirSync(requested, { recursive: true });
+  if (!bound && !options.update && !options.portable) mkdirSync(requested, { recursive: true });
   const directory = realpathSync.native(requested);
   if (inside(installation, directory) || inside(directory, installation)) throw new Error('程序和资料目录须分别存放');
-  if (!bound) binding.prepare('INSERT INTO product VALUES (?)').run(directory);
-  else if (bound.directory !== directory) throw new Error('请打开原资料目录：' + bound.directory);
+  if (options.portable && directory !== join(installation, portablePath)) throw new Error('请打开配套的便携资料目录');
+  const expected = options.portable ? portablePath : directory;
+  if (!bound) binding.prepare('INSERT INTO product VALUES (?)').run(expected);
+  else if (bound.directory !== expected) throw new Error('请打开原资料目录：' + bound.directory);
   return directory;
 }
 
@@ -120,9 +126,9 @@ function lockInstallation(path: string) {
   return { installation, workspace, exclusive: lockDirectory(workspace, () => {}) };
 }
 
-export function bindProductDirectory(path: string, directory: string) {
+export function bindProductDirectory(path: string, directory: string, options?: { portable?: boolean }) {
   const { installation, exclusive } = lockInstallation(path);
-  try { return bindDirectory({ directory }, installation, exclusive); }
+  try { return bindDirectory({ directory, portable: options?.portable }, installation, exclusive); }
   finally { exclusive.close(); }
 }
 

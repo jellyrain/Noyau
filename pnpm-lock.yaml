@@ -74,8 +74,29 @@ importers:
       '@rain-noyau/server':
         specifier: workspace:0.1.0
         version: link:../../packages/server
+      '@rain-noyau/updates':
+        specifier: workspace:0.1.0
+        version: link:../../packages/updates
+
+  src/packages/attachments:
+    dependencies:
+      '@rain-noyau/extension-contract':
+        specifier: workspace:0.1.0
+        version: link:../extension-contract
+
+  src/packages/cache:
+    dependencies:
+      '@rain-noyau/extension-contract':
+        specifier: workspace:0.1.0
+        version: link:../extension-contract
 
   src/packages/core:
+    dependencies:
+      '@rain-noyau/extension-contract':
+        specifier: workspace:0.1.0
+        version: link:../extension-contract
+
+  src/packages/credentials:
     dependencies:
       '@rain-noyau/extension-contract':
         specifier: workspace:0.1.0
@@ -100,6 +121,18 @@ importers:
       '@rain-noyau/extension-contract':
         specifier: workspace:0.1.0
         version: link:../extension-contract
+
+  src/packages/push-desktop:
+    dependencies:
+      '@rain-noyau/push':
+        specifier: workspace:0.1.0
+        version: link:../push
+
+  src/packages/push-qq-bot:
+    dependencies:
+      '@rain-noyau/push':
+        specifier: workspace:0.1.0
+        version: link:../push
 
   src/packages/push-qq-onebot:
     dependencies:
@@ -132,6 +165,12 @@ importers:
         version: link:../extension-contract
 
   src/packages/transfer:
+    dependencies:
+      '@rain-noyau/extension-contract':
+        specifier: workspace:0.1.0
+        version: link:../extension-contract
+
+  src/packages/updates:
     dependencies:
       '@rain-noyau/extension-contract':
         specifier: workspace:0.1.0

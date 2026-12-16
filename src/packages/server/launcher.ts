@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { launchProduct, prepareProductUpdate, type CandidateInfo, type ProductLauncher } from '@rain-noyau/core/dist/launcher';
 import { platform, productVersion, readPackage, sha256 } from '@rain-noyau/core/dist/artifact';
 
@@ -40,7 +40,8 @@ function serverUpdate(manifest: string, args: string[]): NonNullable<ProductLaun
       const root = join(stage, target.product);
       const tar = windows ? join(process.env.SystemRoot!, 'System32/tar.exe') : '/usr/bin/tar';
       const compression = windows ? [] : ['--use-compress-program=/usr/bin/gzip'];
-      execFileSync(tar, [...compression, '-xf', join(cache, item.file), '-C', stage, target.product + '/current', target.product + '/' + node]);
+      execFileSync(tar, [...compression, '-xf', relative(stage, join(cache, item.file)),
+        target.product + '/current', target.product + '/' + node], { cwd: stage });
       const app = join(root, 'current/app');
       const pkg = readPackage(app);
       if (!pkg.entry || pkg.productName !== target.product || pkg.version !== item.version || pkg.platform !== platform ||

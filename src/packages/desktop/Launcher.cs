@@ -40,6 +40,19 @@ internal static class Launcher
         foreach (string dir in Directory.GetDirectories(source)) CopyProgram(dir, Path.Combine(target, Path.GetFileName(dir)));
     }
 
+    private static void RemoveWorker(string worker)
+    {
+        for (int attempt = 1; Directory.Exists(worker); attempt++)
+        {
+            try { Directory.Delete(worker, true); return; }
+            catch (Exception error)
+            {
+                if (attempt > 10 || !(error is IOException || error is UnauthorizedAccessException)) throw;
+                System.Threading.Thread.Sleep(50 * attempt);
+            }
+        }
+    }
+
     private static int Main(string[] args)
     {
         try
@@ -63,7 +76,7 @@ internal static class Launcher
                         CopyProgram(current, worker);
                         code = Run(worker, command.ToString() + " --noyau-worker");
                     }
-                    finally { if (Directory.Exists(worker)) Directory.Delete(worker, true); }
+                    finally { RemoveWorker(worker); }
                 }
                 return code;
             }

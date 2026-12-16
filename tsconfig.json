@@ -8,7 +8,22 @@
       "path": "src/packages/core"
     },
     {
+      "path": "src/packages/attachments"
+    },
+    {
+      "path": "src/packages/cache"
+    },
+    {
+      "path": "src/packages/credentials"
+    },
+    {
       "path": "src/packages/push"
+    },
+    {
+      "path": "src/packages/push-desktop"
+    },
+    {
+      "path": "src/packages/push-qq-bot"
     },
     {
       "path": "src/packages/push-qq-onebot"
@@ -21,6 +36,9 @@
     },
     {
       "path": "src/packages/transfer"
+    },
+    {
+      "path": "src/packages/updates"
     },
     {
       "path": "src/packages/desktop"

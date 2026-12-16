@@ -35,6 +35,43 @@ for (const target of [{ user_id: '123456789' }, { group_id: '987654321' }]) {
 }
 ```
 
+要让用户在页面上保存或修改群号、停用 OneBot、单独检查连接和发送测试消息，参阅[分别管理收件箱与 OneBot](../push/index.md#managed)。其中的产品入口只向本机页面授权，连接和测试消息共用后台指定的服务地址。
+
+## 改用凭据引用
+
+按[凭据指南](../credentials/index.md)准备 `credentials`，通过本机凭据库或外部来源提供引用 `bot` 对应的 OneBot token。把入口中的 `qq` 和产品声明换成以下内容。
+
+```js [product.cjs]
+const qq = createOneBotChannel({
+  baseUrl: process.env.ONEBOT_URL,
+  credentialRefs: ['bot'],
+})
+module.exports = {
+  page: join(__dirname, 'ui'),
+  modules: [credentials, createPushModule([qq], { managed: true, reliable: true, credentials })],
+  managementAccess: { push: {
+    configure: 'local', setEnabled: 'local', testConnection: 'local', testSend: 'local',
+  } },
+}
+```
+
+在本机产品页保存测试群，启用后确认连接正常再发送测试消息。请将示例编号换成自己的测试群号。
+
+```js
+import {
+  configurePushChannel, setPushChannelEnabled, testPushConnection, sendTestPush,
+} from '@rain-noyau/push/client'
+
+const channel = 'qq-onebot'
+await configurePushChannel({ channel, target: { group_id: '987654321' }, credentialRef: 'bot' })
+await setPushChannelEnabled({ channel, enabled: true })
+const check = await testPushConnection({ channel })
+if (check.available) console.log(await sendTestPush({ channel, message: '测试提醒' }))
+else console.log(check.reason)
+```
+
+连接正常时，核对群里的「测试提醒」及返回的消息编号。凭据缺失时，页面提示重新授权。使用 [registerPush()](../push/api.md#register-push) 登记的待发消息会保留到授权恢复。停用或换群后，旧提醒会被跳过。
+
 ## 用最小笔记核对四条消息 {#verify}
 
 先按[准备示例](../../examples/notes.md#准备示例)构建仓库。选择本机的一个测试资料目录、一位允许接收测试消息的好友和一个测试群。用本机文件保存配置，两个宿主读取同一份文件。

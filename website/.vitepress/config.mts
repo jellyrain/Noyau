@@ -24,6 +24,7 @@ export default defineConfig({
           { text: '快速上手', link: '/guide/quick-start' },
           { text: '从页面调用业务模块', link: '/guide/product-entry' },
           { text: '保存与读取资料', link: '/guide/save-data' },
+          { text: '筛选与分页', link: '/guide/filter-data' },
         ] },
         { text: '访问与分发', items: [
           { text: '配置局域网访问', link: '/guide/lan-access' },
@@ -60,10 +61,16 @@ export default defineConfig({
       '/extensions/': [
         { text: '扩展包', items: [{ text: '按功能选择', link: '/extensions/' }] },
         ...[
+          { name: 'attachments', text: '离线附件 · Attachments' },
+          { name: 'cache', text: '可重建缓存 · Cache' },
           { name: 'transfer', text: '导入与导出 · Transfer' },
           { name: 'tasks', text: '后台任务 · Tasks' },
           { name: 'theme', text: '主题选择 · Theme' },
+          { name: 'credentials', text: '凭据管理 · Credentials' },
+          { name: 'updates', text: '在线更新 · Updates' },
           { name: 'push', text: '推送渠道 · Push' },
+          { name: 'push-desktop', text: '桌面通知' },
+          { name: 'push-qq-bot', text: 'QQ 官方机器人' },
           { name: 'push-qq-onebot', text: 'QQ 提醒 · OneBot' },
         ].map(({ name, text }) => ({
           text,
@@ -82,6 +89,9 @@ export default defineConfig({
           { text: '运行示例与换端编辑', link: '/examples/notes' },
           { text: '从保存到定时导出', link: '/examples/note-export' },
           { text: '试用局域网和扩展包', link: '/examples/features' },
+        ] },
+        { text: '检查更新', items: [
+          { text: '定时检查更新并提醒', link: '/examples/update-reminders' },
         ] },
         { text: '验证发布包', items: [
           { text: '桌面 App', link: '/examples/desktop-package' },
