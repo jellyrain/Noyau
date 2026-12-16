@@ -43,6 +43,7 @@ interface ProductModule {
   observable?: readonly string[]
   background?(runtime: ModuleRuntime): Promise<void>
   snapshotModels?: readonly string[]
+  afterRestore?(use: UseModel): void | Promise<void>
 }
 ```
 
@@ -56,6 +57,7 @@ interface ProductModule {
 | `observable` | 可供页面[订阅](#声明可订阅的读取操作)的读取操作名。 |
 | `background` | 宿主就绪后启动的[后台运行函数](./module-runtime.md#module-background)。 |
 | `snapshotModels` | 需要通过[快照接口](./module-runtime.md#snapshot-models)访问的模型标识，用于跨模块导入导出等场景。 |
+| `afterRestore` | [备份恢复时整理本模块的记录](./module-runtime.md#after-restore)，例如跳过旧的提醒。 |
 
 首次编写业务模块时，通常只需 `id`、`models` 和 `operations`。操作名以字母或数字开头，后续可用字母、数字、点、下划线和连字符。
 

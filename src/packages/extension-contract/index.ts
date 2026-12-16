@@ -74,6 +74,7 @@ export interface ProductModule {
   requires?: readonly string[];
   models?: readonly Model[];
   snapshotModels?: readonly string[];
+  afterRestore?(use: UseModel): void | Promise<void>;
   operations: Readonly<Record<string, Operation>>;
   actions?: Readonly<Record<string, ModuleAction>>;
   observable?: readonly string[];

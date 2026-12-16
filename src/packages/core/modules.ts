@@ -10,6 +10,7 @@ export interface RegisteredModule {
   observation?: ModuleObservation;
   models: Set<Model>;
   snapshotModels: Set<string>;
+  afterRestore?: ProductModule['afterRestore'];
   id: string;
 }
 
@@ -45,6 +46,7 @@ export function registerModules(modules: readonly ProductModule[]) {
     }
     registry.set(module.id, {
       id: module.id, operations, models, snapshotModels: new Set(module.snapshotModels),
+      afterRestore: module.afterRestore,
       observation: observable.size ? new ModuleObservation(observable) : undefined,
     });
   }
