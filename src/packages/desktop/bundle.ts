@@ -8,6 +8,7 @@ import { fileName, platform, sha256, type Format } from './artifact';
 
 export interface DesktopPackageOptions extends PackageOptions {
   formats?: readonly Format[];
+  installDrives?: readonly string[];
   upgrade?: { directory: string; portable?: false } | { portable: true; directory?: never };
 }
 
@@ -103,13 +104,17 @@ function buildLauncher(installation: string, product: string, portable = false) 
 
 export function bundleDesktop(options: DesktopPackageOptions, runtime: ElectronRuntime) {
   const supported: readonly Format[] = target.formats;
-  const { product, upgrade } = options;
+  const { product, upgrade, installDrives } = options;
   const formats = options.formats ?? (windows && upgrade?.portable ? ['zip'] as const : supported);
   if (upgrade?.portable && (upgrade.directory !== undefined || formats.some(format => format === 'exe'))) {
     throw new Error('便携目录仅支持压缩包，不能同时指定固定资料目录');
   }
   if (!formats.length || formats.some(format => !supported.includes(format)) || formats.length !== new Set(formats).size) {
     throw new Error('请选择当前平台支持的桌面包格式，每种格式只能选择一次');
+  }
+  if (formats.some(format => format === 'exe') && installDrives !== undefined &&
+      (!Array.isArray(installDrives) || !installDrives.length || installDrives.some(drive => typeof drive !== 'string' || !/^[a-zA-Z]$/.test(drive)))) {
+    throw new Error('请使用单个英文字母指定每个安装盘符');
   }
   return buildPackages(options, (content, artifacts, arch) => {
     const directory = dirname(content);
@@ -119,10 +124,15 @@ export function bundleDesktop(options: DesktopPackageOptions, runtime: ElectronR
     return formats.map(format => {
       const file = fileName({ product, format }, meta.version);
       const path = join(artifacts, file);
-      if (format === 'exe') compileWindows(directory, path, 'Installer.cs', [
-        '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll', '/resource:payload.zip,' + product,
-      ]);
-      else cpSync(payload, path);
+      if (format === 'exe') {
+        writeJson(join(directory, 'installer.json'), {
+          product, directory: upgrade?.directory, drives: installDrives?.map(drive => drive.toUpperCase() + ':'),
+        });
+        compileWindows(directory, path, 'Installer.cs', [
+          '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll',
+          '/reference:System.Web.Extensions.dll', '/resource:payload.zip', '/resource:installer.json',
+        ]);
+      } else cpSync(payload, path);
       return { ...meta, format, file, sha256: sha256(path) };
     });
   });
