@@ -42,7 +42,7 @@ export async function runDesktop(product: HostProduct, directory: string, option
     if (session.migrationFailure) await dialog.showMessageBox({ type: 'warning', message: session.migrationFailure });
     protocol.handle('noyau', request => {
       if (!request.url.startsWith(pageUrl)) return new Response(null, { status: 404 });
-      return session.handle(request);
+      return session.handle(request, 'local');
     });
     handling = true;
     app.once('will-quit', onQuit);

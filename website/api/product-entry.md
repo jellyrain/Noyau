@@ -11,6 +11,7 @@ interface ProductEntry {
   page: string
   verificationPage?: string
   modules: readonly ProductModule[]
+  managementAccess?: Readonly<Record<string, Readonly<Record<string, ManagementAccess>>>>
   maxDraftBytes?: number
   migration?: {
     version: number
@@ -26,6 +27,7 @@ interface ProductEntry {
 | `page` | 包含 `index.html` 的前端构建目录。两端都从这里加载页面。 |
 | `verificationPage` | 可选。独立 Server 在局域网访客通过验证前提供的独立前端构建目录，包含 `index.html` 和验证所用的静态资源。省略时，未验证访客访问产品返回 403。桌面 App 仅使用 `page`。 |
 | `modules` | 要注册的业务模块列表。`system` 是内置模块的保留标识。每个业务模块使用唯一的 `id`，页面用这个标识调用它的操作。 |
+| `managementAccess` | 按模块标识、操作名指定[管理操作的调用范围](#management-access)。未授权的管理操作仅供后台使用。 |
 | `maxDraftBytes` | 单次业务模块请求正文的字节数上限，须为正的安全整数。默认值为 1,048,576（1 MiB），超限请求返回 HTTP 413。 |
 | `migration` | [资料迁移声明](./session.md#migration)。省略时使用 v1。 |
 
@@ -40,6 +42,7 @@ interface ProductModule {
   models?: readonly Model[]
   operations: Readonly<Record<string, Operation>>
   actions?: Readonly<Record<string, ModuleAction>>
+  management?: readonly string[]
   observable?: readonly string[]
   background?(runtime: ModuleRuntime): Promise<void>
   snapshotModels?: readonly string[]
@@ -54,12 +57,33 @@ interface ProductModule {
 | `models` | 当前模块可读写的模型，省略时为空。参阅[模型与集合](./models.md)。 |
 | `operations` | 操作名到处理函数的映射。每次调用作为一个事务执行，没有普通操作时传 `{}`。 |
 | `actions` | 需要[分步提交](./module-runtime.md#module-actions)的操作。操作名不能与 `operations` 中的名称重复。 |
+| `management` | 列出 `operations` 或 `actions` 中需要逐项授权的管理操作名。未列入的操作沿用普通业务操作的访问规则。 |
 | `observable` | 可供页面[订阅](#声明可订阅的读取操作)的读取操作名。 |
 | `background` | 宿主就绪后启动的[后台运行函数](./module-runtime.md#module-background)。 |
 | `snapshotModels` | 需要通过[快照接口](./module-runtime.md#snapshot-models)访问的模型标识，用于跨模块导入导出等场景。 |
 | `afterRestore` | [备份恢复时整理本模块的记录](./module-runtime.md#after-restore)，例如跳过旧的提醒。 |
 
 首次编写业务模块时，通常只需 `id`、`models` 和 `operations`。操作名以字母或数字开头，后续可用字母、数字、点、下划线和连字符。
+
+## 管理操作的调用范围 {#management-access}
+
+从 `@rain-noyau/extension-contract` 导入 `ManagementAccess`。
+
+```ts
+type ManagementAccess = 'background' | 'local' | 'guest'
+```
+
+例如 `managementAccess: { app: { check: 'local', reset: 'background' } }` 分别授权 `app` 模块在 `management` 中列出的两个操作。范围按操作独立生效。
+
+| 范围 | [后台调用](./module-runtime.md#module-background) | 桌面 App 和 Server 本机入口 | 获准访问的局域网访客 |
+| --- | --- | --- | --- |
+| 省略或 `'background'` | 允许 | 拒绝 | 拒绝 |
+| `'local'` | 允许 | 允许 | 拒绝 |
+| `'guest'` | 允许 | 允许 | 允许 |
+
+模块标记了未注册的操作、产品授权了未标记的操作或范围值无效时，启动失败，错误消息包含模块标识和操作名。使用可选扩展时，请在注册扩展时一并提供它的授权。
+
+`'guest'` 沿用当前的[局域网访问设置](./system-access.md)，不会开启共享或跳过临时 key 校验。局域网访问管理仍限独立 Server 本机入口。普通业务操作和普通导出的权限不变。[手动检查示例](../guide/product-entry.md#management)
 
 ## Operation {#operation}
 

@@ -35,7 +35,7 @@ interface ProductModule {
 | --- | --- |
 | `signal` | 资料目录开始关闭时中止，通知后台函数收尾。 |
 | `transaction(run)` | 在本模块的模型上执行一次事务。回调接收 [use](./models.md#use-model)，Promise 在提交后兑现为回调结果。 |
-| `call(module, operation, input?)` | 调用已注册的模块操作，默认输入为 `null`，返回操作结果。请在事务外调用。 |
+| `call(module, operation, input?)` | 调用已注册的模块操作，默认输入为 `null`，返回操作结果。可调用[仅限后台的管理操作](./product-entry.md#management-access)。请在事务外调用。 |
 
 页面与后台共用同一个事务队列。`operations` 中的整个方法作为一次事务排队。`actions` 中的每次 `transaction` 单独排队，等待外部服务期间其他操作仍可读写。
 
