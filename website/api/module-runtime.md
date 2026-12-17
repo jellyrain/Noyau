@@ -47,18 +47,7 @@ interface ProductModule {
 | `transaction(run)` | 在本模块的模型上执行一次事务。回调接收 [use](./models.md#use-model)，Promise 在提交后兑现为回调结果。 |
 | `call(module, operation, input?)` | 调用已注册的模块操作，默认输入为 `null`，返回操作结果。可调用[仅限后台的管理操作](./product-entry.md#management-access)。请在事务外调用。 |
 
-例如，在后台将最新进度同步到本机状态栏时，可以在 `background` 函数内遍历变更。假设 `Progress` 是本模块注册的进度模型，下面的示例先将结果打印到控制台。
-
-```js
-async function background(runtime) {
-  for await (const _ of runtime.changes()) {
-    const progress = await runtime.transaction(use => use(Progress).get({}))
-    console.log(progress)
-  }
-}
-```
-
-启动后先看到当前进度，再次保存后可看到新进度。循环内部提交的写入也会触发下一次通知，仅在需要时写回。
+循环内部提交的写入也会触发下一次通知。[示例 · 在后台监听进度](../examples/runtime.md#watch)
 
 页面与后台共用同一个事务队列。`operations` 中的整个方法作为一次事务排队。`actions` 中的每次 `transaction` 单独排队，等待外部服务期间其他操作仍可读写。
 
@@ -78,48 +67,7 @@ function createCacheCleanup(models: readonly Model[]): Operation
 - 返回值是可注册到 `operations` 的操作。页面调用这个操作时无需传参，成功时 `data` 为删除的记录总数。列表为空或缓存已清空时返回 `0`。
 - 一次清理在同一个事务中完成。如果某个模型没有注册到本模块，操作失败，此次删除全部回滚。清理范围由产品入口固定，资料目录中的其他文件也会保留。
 
-::: details 示例 · 清理并重新生成笔记摘要
-笔记列表可以缓存正文的前 40 个字符。下面的模块在第一次读取摘要时生成缓存，清理后再次读取会从保存的正文生成相同的摘要。产品使用这项功能只需接入核心和模型契约。
-
-```js [notes.cjs]
-const { createCacheCleanup } = require('@rain-noyau/core')
-const { defineModel } = require('@rain-noyau/extension-contract')
-
-const Note = defineModel('note', { body: '' })
-const Preview = defineModel('preview', { note: '', text: '' })
-
-module.exports = {
-  id: 'notes',
-  models: [Note, Preview],
-  operations: {
-    create(body, use) {
-      return use(Note).create({ body }).$ref
-    },
-    preview(ref, use) {
-      const previews = use(Preview)
-      const [cached] = previews.get({ note: ref })
-      if (cached) return cached.text
-      const [note] = use(Note).get({ $ref: ref })
-      if (!note) return null
-      return previews.create({ note: ref, text: note.body.slice(0, 40) }).text
-    },
-    clearCache: createCacheCleanup([Preview]),
-  },
-}
-```
-
-将这个模块加入产品入口的 `modules`，在桌面或 Server 页面的前端代码中运行以下示例。
-
-```js
-import { callOperation } from '@rain-noyau/extension-contract/client'
-
-const { data: ref } = await callOperation('notes', 'create', '今天拍了一张照片。')
-console.log((await callOperation('notes', 'preview', ref)).data) // 今天拍了一张照片。
-console.log((await callOperation('notes', 'clearCache')).data)   // 新资料目录返回 1
-console.log((await callOperation('notes', 'preview', ref)).data) // 今天拍了一张照片。
-```
-
-:::
+[示例 · 清理并重新生成笔记摘要](../examples/runtime.md#清理并重新生成笔记摘要)
 
 ## 跨模块快照 · ModelSnapshot {#snapshot-models}
 
@@ -218,23 +166,4 @@ interface ProductModule {
 
 通过快照导入空目录或整份替换时，核心会等全部记录写入，再依次调用本次有记录导入的各模块的 `afterRestore`。参数 `use` 只能访问本模块的模型。全部回调和资料校验完成后，若导入了任务模块的记录，核心会在提交前同步调用 `tasks` 模块的 `scheduleRestoredPlans(use)`。它用本模块的集合和此时的时钟统一排定下次执行时间，返回 `undefined`。任一步抛出错误或异步回调返回被拒绝的 Promise 会撤销整次恢复。请只在这里整理资料，避免发起无法撤销的外部请求。
 
-例如，将下面的模块加入产品入口，将 `queue:work` 的 `status` 字段加入导出范围。
-
-```js
-import { defineModel } from '@rain-noyau/extension-contract'
-
-const Work = defineModel('work', { status: 'pending' })
-export const queue = {
-  id: 'queue',
-  models: [Work],
-  operations: {
-    add(_, use) { return use(Work).create({}) },
-    list(_, use) { return use(Work).get({}) },
-  },
-  afterRestore(use) {
-    use(Work).update({ status: 'pending' }, { status: 'skipped' })
-  },
-}
-```
-
-调用 `queue/add` 后导出。另一端接管原目录时，`queue/list` 仍能查到 `pending` 的记录。将导出包恢复到空目录后，同一条记录保留原引用，状态为 `skipped`。
+[示例 · 恢复时跳过旧任务](../examples/runtime.md#restore)

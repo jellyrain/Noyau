@@ -32,7 +32,7 @@ function runDesktop(product: DesktopProduct, directory: string, options?: {
 
 ## window {#window}
 
-从 `@rain-noyau/desktop` 导入 `DesktopWindow` 和 `DesktopWindowControls` 类型。[运行自定义标题栏示例](../guide/desktop-package.md#window)
+从 `@rain-noyau/desktop` 导入 `DesktopWindow` 和 `DesktopWindowControls` 类型。[运行自定义标题栏示例](../examples/pack-desktop.md#window)
 
 ```ts
 interface DesktopWindow {
@@ -75,7 +75,7 @@ interface DesktopWindowControls {
 
 ## tray {#tray}
 
-`DesktopProduct` 和 `DesktopTray` 类型均从 `@rain-noyau/desktop` 导入。省略 `tray` 时，关闭最后一个窗口会退出应用。[运行托盘示例](../guide/desktop-package.md#tray)
+`DesktopProduct` 和 `DesktopTray` 类型均从 `@rain-noyau/desktop` 导入。省略 `tray` 时，关闭最后一个窗口会退出应用。[运行托盘示例](../examples/pack-desktop.md#tray)
 
 ```ts
 interface DesktopTray {
@@ -128,8 +128,8 @@ function packDesktop(options: {
 - `entry` 是 Electron 主进程入口。`files` 列出附带的文件和目录，默认为空数组。两者都用相对项目目录的路径，目录会递归复制。请避开符号链接、资料目录和输出目录。资源目录的任何一层都不能包含 `node_modules`，请在 `dependencies` 里声明运行依赖。
 - `output` 是尚未创建的输出目录。它和 `project` 的相对路径均从调用脚本时的工作目录解析。
 - `formats` 默认选择本机的全部格式。Windows 可选 `zip`、`exe` 中的一种或两种。Linux 构建机生成面向 Ubuntu 24.04 的 `tar.gz`。清单中的 `platform` 表示交付目标，验收时请在对应架构的目标系统上运行最终文件。
-- `installDrives` 仅在生成 Windows 安装版时生效。省略时不限制盘符。提供时使用非空数组，每项是一个不区分大小写的英文字母，如 `['D', 'E']`。格式不符时打包抛错。默认位置和用户选择的位置都要符合此限制。
-- `upgrade` 可选。设置后，`entry` 指向下方的产品工厂。用相对用户主目录的路径指定 `directory`，例如 `.noyau/notes`。首次启动会绑定实际资料目录，新旧版必须使用相同的路径。省略 `upgrade` 时仍直接运行原来的 Electron 入口。
+- `installDrives` 仅在生成 Windows 安装版时生效。省略时不限制盘符。提供时使用非空数组，每项是一个不区分大小写的英文字母。格式不符时打包抛错。默认位置和用户选择的位置都要符合此限制。
+- `upgrade` 可选。设置后，`entry` 指向下方的产品工厂。用相对用户主目录的路径指定 `directory`。首次启动会绑定实际资料目录，新旧版必须使用相同的路径。省略 `upgrade` 时仍直接运行原来的 Electron 入口。
 - 使用 `upgrade: { portable: true }` 生成[便携目录](../guide/desktop-package.md#portable)。不再传入 `directory`。Windows 只生成 `zip`，Ubuntu 只生成 `tar.gz`，不支持 `exe`。更新包也要采用相同模式。桌面入口会忽略 `--data-dir`，始终打开随包移动的 `data`。
 
 打包时会找到工作区依赖的实际目录并复制。对于依赖目录内部的符号链接，Ubuntu 包会保留指向包内文件的相对链接，指向包外时会报错。Windows 包不支持依赖目录内部的链接，请先将这些依赖构建为普通文件。

@@ -1,88 +1,29 @@
-# 在两端离线查看原图
+# 附件与离线原件
 
-下载地址可能失效。如果用户希望离线查看图片，就把原图保存为附件，把返回的引用写进笔记。桌面 App 和独立 Server 接管同一份资料后，都能通过这个引用取得原件。
+将原件保存在资料目录里，业务记录只保存内容摘要。
 
-## 运行离线相册
+[createAttachmentsModule 参数与返回值](./api.md) · [HTTP 端点](./http.md)
 
-按[准备示例](../../examples/notes.md#准备示例)构建仓库后，在仓库根目录启动桌面 App。
-
-```sh
-pnpm --filter @noyau-example/desktop exec electron ../photos/run.cjs
-```
-
-1. 选择一张不超过 5 MiB 的 PNG，输入「上午」，点击「保存笔记」。
-2. 再次选择同一张图片，以「下午」为标题保存。页面出现两条笔记，原件只保存一份。
-3. 关闭桌面 App，等进程退出。断开外网，在仓库根目录启动独立 Server。
+## 安装 {#安装}
 
 ```sh
-node src/examples/photos/run.cjs
+pnpm add --save-exact @rain-noyau/attachments@0.7.1
 ```
 
-打开终端打印的本机地址，两条笔记都能显示原图。再保存一张 GIF，按 `Ctrl+C` 停服后重开桌面 App，三条笔记的图片都应可见。两端共用 `dist/photos`，无需保留上传时的文件路径。
+## 注册模块 {#接入自己的产品}
 
-## 接入已有产品
+从 `@rain-noyau/attachments` 导入 `createAttachmentsModule`。将返回的模块加入[产品入口](../../guide/product-entry.md)的 `modules`。
 
-在产品项目根目录安装与宿主版本一致的扩展包。
+`createAttachmentsModule(fields)` 按 `模块标识:模型名称` 列出引用附件的字段。单个引用使用字符串，多个引用使用字符串数组，两者都可声明为可空。每个非空引用须指向已保存的原件。
 
-```sh
-pnpm add --save-exact @rain-noyau/attachments
-```
+| 需求 | 接口 | 结果 |
+| --- | --- | --- |
+| 保存原件 | `attachments.save` | 输入标准 Base64 内容，返回 64 位小写十六进制 SHA-256 摘要 |
+| 读取内容 | `attachments.read` | 返回 Base64 字符串，原件不存在时为 `null` |
+| 页面展示或下载 | `attachmentUrl(ref)` | 返回同源[资源地址](./http.md#访问资源地址)，支持 GET 和 HEAD |
 
-在共享产品入口中注册附件扩展。以下示例为新模型声明 `photo` 字段。已有资料需要先[安排迁移](../../api/session.md#migration)，为历史记录填入有效引用，或使用可空字段并显式写入 `null`。
+## 引用校验
 
-```js
-const { defineModel } = require('@rain-noyau/extension-contract')
-const { createAttachmentsModule, attachmentUrl } = require('@rain-noyau/attachments')
+附件摘要标识文件内容，[$ref](../../api/models.md#object-ref) 标识业务记录。无效附件引用会使写入回滚。迁移或恢复时会校验必需的原件。要备份原件，请给[引用字段添加导出标记](../transfer/index.md#attachments)。
 
-const Note = defineModel('note', { title: '', photo: '', source: '' })
-const notes = {
-  id: 'notes',
-  models: [Note],
-  operations: {
-    save(input, use) {
-      return use(Note).create(input)
-    },
-    list(_, use) {
-      return use(Note).get({}).map(note => ({
-        ...note, url: attachmentUrl(note.photo)
-      }))
-    }
-  }
-}
-
-const attachments = createAttachmentsModule({ 'notes:note': ['photo'] })
-module.exports = {
-  page: require('node:path').join(__dirname, 'ui'),
-  maxDraftBytes: 8 * 1024 * 1024,
-  modules: [notes, attachments]
-}
-```
-
-在页面中先保存原图，再保存笔记。以下函数接收用户选择的 `File` 和标题，返回可以放进页面的图片元素。
-
-```js
-import { callOperation } from '@rain-noyau/extension-contract/client'
-
-async function savePhoto(file, title) {
-  const content = new Uint8Array(await file.arrayBuffer()).toBase64()
-  const { data: photo } = await callOperation('attachments', 'save', { content })
-  const { data: note } = await callOperation('notes', 'save', { title, photo })
-  const { data: notes } = await callOperation('notes', 'list')
-  const image = new Image()
-  image.alt = title
-  image.src = notes.find(item => item.$ref === note.$ref).url
-  return image
-}
-```
-
-原图和笔记分别提交。如果第二步失败，可以用原引用重新保存笔记。重复上传相同内容也能取回相同的引用。`source` 可记录原始下载地址，显示图片时只访问 `url`。
-
-要把选中的笔记带到新目录，请参阅[随笔记导出原图](../transfer/index.md#attachments)。
-
-## 保留原件
-
-原图保存在资料库中，会进入迁移保护点。缩略图可以从原图重新生成，可单独作为[可重建缓存](../cache/index.md)管理。清理缩略图或删除笔记都不会清理原件。请为 Base64 编码后的请求、保存的原件和迁移保护点预留空间。
-
-在仓库根目录用 `node --test tests/attachments.test.cjs` 复验。测试中，桌面保存的 PNG 在 Server 中按字节读回，Server 保存的 GIF 也在桌面成功显示。模拟第二步迁移报错或必需引用失效后，两端均从 v1 读回原笔记和原图。局域网访客验证前得到 403，验证后可以打开允许访问的原图。
-
-[方法与模块操作](./api.md) · [HTTP 端点](./http.md)
+[示例 · 离线相册与原图](../../examples/extensions/attachments.md)

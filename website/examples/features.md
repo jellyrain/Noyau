@@ -47,4 +47,4 @@ pnpm --filter @noyau-example/desktop exec electron . --data-dir="$PWD/notes-targ
 
 ## 导出完成后提醒 QQ 好友和群
 
-如果你已有 OneBot v11 HTTP 服务，可用 `--onebot-config` 启用示例的 QQ 导出提醒。两端各导出一次，可以拿到四个消息编号，在好友和群会话中按运行端与时间逐条核对。[配置服务并核对提醒](../extensions/push-qq-onebot/index.md#verify)
+如果你已有 OneBot v11 HTTP 服务，可用 `--onebot-config` 启用示例的 QQ 导出提醒。两端各导出一次，可以拿到四个消息编号，在好友和群会话中按运行端与时间逐条核对。[配置服务并核对提醒](./extensions/push-qq-onebot.md#verify)

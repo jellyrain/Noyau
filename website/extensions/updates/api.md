@@ -25,7 +25,7 @@ interface UpdatesModule extends ProductModule {
 
 返回标识为 `updates` 的模块，加入产品入口的 `modules`。每个运行实例创建自己的模块。管理操作默认仅后台可用，请按操作配置 [managementAccess](../../api/product-entry.md#management-access)。
 
-- `product` 是打包用的产品标识，`version` 是当前产品版本，例如 `1.2.0`。按主、次、修订版本号依次比较，忽略构建信息。只推荐高于当前版本的最高稳定版。同号正式版高于预发布版。
+- `product` 是打包用的产品标识，`version` 是当前产品版本。按主、次、修订版本号依次比较，忽略构建信息。只推荐高于当前版本的最高稳定版。同号正式版高于预发布版。
 - `source` 由产品入口指定，提供版本、SHA-256 和包地址。仅接受 HTTPS，本机调试允许 HTTP 回环地址。
 - `directory` 为下载目录，建议使用独立的绝对路径。扩展会新建子目录，按真实路径拒绝落入程序或资料目录的下载。自行启动产品脚本时，用 `programDirectory` 补充保护脚本所在目录。请确保下载目录不对网页公开，仅受信任的用户能写入。
 - `format` 在 Windows 上默认为 `zip`，Ubuntu 上默认为 `tar.gz`。Windows 桌面安装版指定 `exe`。扩展根据当前进程识别运行端、系统和架构，检查清单与打包文件名是否一致。
@@ -88,9 +88,7 @@ type UpdateStatus = {
 
 ### 在桌面 App 安装
 
-```ts
-callOperation('updates', 'install', { when: 'onExit' })
-```
+`callOperation("updates", "install", input)` 的 `input` 类型为 `{ when: "now" | "onExit" }`。
 
 `when` 必填。传入 `'now'` 会发起正常退出，传入 `'onExit'` 则等到用户退出。只在桌面端注册，需要单独授权。只有从可升级包启动、传入 `install` 且状态为 `ready` 时才能安装。文件由模块选定，页面不能附带路径、清单或摘要。
 

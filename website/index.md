@@ -1,32 +1,45 @@
 ---
 layout: home
 title: Noyau 文档
+search: false
 hero:
   name: Noyau
-  text: 用一套代码交付<br>桌面 App 和独立 Server
-  tagline: 用 Node.js 和 TypeScript 编写业务模块。桌面窗口和浏览器共用页面与业务逻辑，可以轮流打开同一份资料。需要更多功能时，再接入扩展包。
+  tagline: 用一套代码开发桌面和 Web 应用，按需扩展功能。
   image:
     src: /noyau.png
-    alt: 两片叶子间，金色的果核正在翻书
+    alt: ""
   actions:
     - theme: brand
-      text: 快速上手
-      link: /guide/quick-start
+      text: 使用指南 →
+      link: /guide/introduction
     - theme: alt
-      text: 运行笔记示例
-      link: /examples/notes
-
+      text: API 参考
+      link: /api/framework
 features:
-  - title: 接入已有页面
-    details: 把前端构建目录交给 Noyau，从页面调用第一个业务操作。
-    link: /guide/product-entry
-    linkText: 编写业务模块
-  - title: 保存第一条笔记
-    details: 在浏览器里保存一段文字，关掉 Server，再从桌面窗口读回来。
+  - title: 安装与启动
+    details: 查看桌面和 Web 应用的依赖与启动命令。
+    link: /guide/quick-start
+    icon: |
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="2" y="4" width="20" height="16" rx="3"/>
+        <path d="m6 9 3 3-3 3m6 0h5"/>
+      </svg>
+  - title: 数据读写
+    details: 查找模型字段和增删改查方法。
     link: /guide/save-data
-    linkText: 保存与读取资料
-  - title: 为产品添加功能
-    details: 按需要选择扩展包，查看安装步骤、用法和对应的 API。
+    icon: |
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <ellipse cx="12" cy="5.5" rx="8" ry="3.5"/>
+        <path d="M4 5.5v13a8 3.5 0 0 0 16 0v-13M4 12a8 3.5 0 0 0 16 0"/>
+      </svg>
+  - title: 扩展包
+    details: 按功能查找扩展包、配置项和接口。
     link: /extensions/
-    linkText: 浏览扩展包
+    icon: |
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+        <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+        <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+        <path d="M14 6.5h7M17.5 3v7"/>
+      </svg>
 ---

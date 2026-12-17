@@ -1,199 +1,39 @@
-# 定时执行后台任务 {#用后台任务保存资料}
+# 后台任务与执行计划 {#用后台任务保存资料}
 
-在共享产品入口声明一个任务，每隔十秒保存一条「运行记录」。桌面 App 和独立 Server 复用这份声明，谁持有资料目录就由谁调度。
+定时运行任务、手动触发或查询执行记录。任务和计划保存在资料目录里。
 
-如果你希望用户自己设置每日、每周或固定间隔的执行计划，可以直接试用[检查更新示例](#daily)。
+[createTasksModule 参数与返回值](./api.md) · [HTTP 端点](./http.md)
 
-## 安装与接入
-
-沿用快速上手中的页面和两个启动脚本。在产品根目录安装与宿主版本一致的扩展包和模型契约。[快速上手](../../guide/quick-start.md)
+## 安装 {#安装}
 
 ```sh
-pnpm add --save-exact @rain-noyau/tasks@0.6.0 @rain-noyau/extension-contract@0.6.0
+pnpm add --save-exact @rain-noyau/tasks@0.7.1
 ```
 
-将 `product.cjs` 改为以下内容。`journal` 模块负责保存和读取记录。任务调用同一个保存操作，把本次触发的标识写入记录。
+## 注册模块 {#接入自己的产品}
 
-```js [product.cjs]
-const { join } = require('node:path')
-const { defineModel } = require('@rain-noyau/extension-contract')
-const { createTasksModule, every } = require('@rain-noyau/tasks')
+从 `@rain-noyau/tasks` 导入 `createTasksModule`。将返回的模块加入[产品入口](../../guide/product-entry.md)的 `modules`。
 
-const Entry = defineModel('entry', { text: '', trigger: '' })
-const journal = {
-  id: 'journal',
-  models: [Entry],
-  operations: {
-    save(draft, use) { use(Entry).create(draft) },
-    list(_, use) { return use(Entry).get({}) },
-  },
-}
-const tasks = createTasksModule([{
-  name: 'record-uptime',
-  trigger: every(10_000),
-  async run({ id, call }) {
-    await call('journal', 'save', { text: '运行记录', trigger: id })
-  },
-}])
+`createTasksModule(tasks, options?)` 接收任务列表。每项用唯一的 `name` 标识任务，在 `run(context)` 中处理请求。两端使用相同的名称才能接管待执行记录。
 
-module.exports = { page: join(__dirname, 'ui'), modules: [journal, tasks] }
-```
+| 触发方式 | 配置或操作 | 返回结果 |
+| --- | --- | --- |
+| 固定间隔 | `trigger` 使用 [every(milliseconds)](./api.md#every) | 运行端就绪后按间隔触发 |
+| 每日或每周 | [执行计划](./api.md#plans) | 计划标识、下次时间和最近受理记录 |
+| 手动运行 | `tasks.run` | 受理的任务标识，完成状态查 [tasks.list](./api.md#tasks-list) |
 
-## 查询运行记录
+## 执行计划与权限 {#daily}
 
-运行 `node server.cjs`，打开终端显示的本机地址。等十秒后，在产品页控制台执行以下代码。两张表里应能找到同一个任务标识。第一张表中 `text` 为「运行记录」，第二张表中对应的 `status` 为 `completed`。
+用 `listPlans` 查询，`createPlan`、`updatePlan` 编辑，`pausePlan`、`enablePlan` 切换，`deletePlan` 删除。计划管理和手动运行需在 [managementAccess.tasks](../../guide/management.md) 逐项授权。
 
-```js
-async function list(module) {
-  const response = await fetch('/api/modules/' + module + '/list', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: 'null',
-  })
-  if (!response.ok) throw new Error(await response.text())
-  return (await response.json()).data
-}
-console.table(await list('journal'))
-console.table(await list('tasks'))
-```
+`time` 使用 `HH:mm`，`timeZone` 指定时区。每周计划的 `weekdays` 从周一 `1` 到周日 `7`。错过触发时，`catchUp` 默认 `latest`，只补最近一次，`skip` 全部跳过。
 
-## 从另一端核对结果
+## 合并和重试 {#merge}
 
-记下一条记录的 `trigger`。按 `Ctrl+C` 停服，等终端返回后，用 `pnpm exec electron desktop.cjs` 打开同一资料目录。在桌面窗口的开发者工具再执行上面的查询，应能读到刚才的记录和标识。
+同名同组的等待请求可以通过 [merge](./api.md#merge) 合并。已开始的任务不再合并。只有确保按同一任务标识重复执行也能得到正确结果时才开启 `safeToRetry`，默认关闭。
 
-如果只安装了独立 Server，可以在停服后重新运行 `node server.cjs`。打开终端打印的地址，在页面控制台执行同样的查询，核对刚才记下的标识。
+## 换端与恢复 {#restore}
 
-已记为 `pending` 的触发会在接管后用原标识执行。两端都关闭期间错过的 `every()` 触发会跳过。桌面端就绪十秒后会产生一次新触发，它有自己的标识。
+接管原目录会延续待执行的工作。通过 [Transfer](../transfer/index.md) 恢复历史时，旧任务不会重新执行，启用的计划从下一个未来时刻开始。
 
-## 让用户设置执行计划 {#daily}
-
-先按[准备示例](../../examples/notes.md#准备示例)构建仓库。在仓库根目录启动桌面 App。这个示例用 `src/examples/plans/release.json` 模拟更新源，两端共用 `dist/plans` 保存计划和检查记录。
-
-```sh
-pnpm --filter @noyau-example/desktop exec electron ../plans/index.cjs
-```
-
-1. 保留默认的 `09:00` 和 `Asia/Shanghai`，点击「新建计划」。页面会显示已启用的计划和下一次上海时间上午 9 点的日期。
-2. 改成 `18:00`，再点一次「新建计划」。两条计划分别安排早上和傍晚的检查。试着修改第二条计划、暂停、启用或删除它，第一条计划的安排应保持不变。
-3. 点击「立即运行」，记下页面返回的任务标识。检查记录里会出现同一标识和「发现新版本 2」。手动运行后，计划的下次执行时间保持不变。
-4. 为方便复验，把第一条计划改为上海时间两分钟后，关闭桌面窗口。等终端返回，在到点前运行下面的命令。可以先不打开浏览器。
-
-```sh
-node src/examples/plans/index.cjs
-```
-
-等到计划时间后再打开终端打印的本机地址。你应该能看到新增的检查记录和次日的执行时间。按 `Ctrl+C` 停服，重开桌面 App，核对任务标识和检查结果。
-
-### 选择每周的执行日期 {#weekly}
-
-在同一示例页将「计划类型」改成「每周」，选择周一和周三，把时刻设为 `06:00`，时区保留 `Asia/Shanghai`，点击「新建计划」。页面会按上海时间显示下一次检查，日期应是周一或周三，时刻应是早上 6 点。点击「修改」可以重新选择日期。
-
-例如，上海时间周一早上 5 点 50 分设置计划，随后交给使用 UTC 时钟的独立 Server。第一次检查应在 UTC 时间周日 22 点进行。在下一次检查前切回桌面 App，仍会在上海时间周三早上 6 点检查，之后轮到下周一。
-
-选用有夏令时的时区时，每日和每周计划都跟随当地时钟。假设时钟从 01:59 跳到 03:00，当天的 02:45 会顺延到 03:00。遇到时钟回拨，第一次到达指定时刻时就会触发。在两次之间重开资料目录，也不会再执行第二遍。
-
-### 从指定起点按固定间隔检查 {#interval}
-
-把「计划类型」改成「固定间隔」，在「起点（UTC）」中填入下一分钟的整分时间，把「间隔（秒）」设为 `600`。点击「新建计划」，核对下次执行时间与起点相同。等第一条检查记录出现后，点击「立即运行」。新的手动检查记录有自己的任务标识，计划的下次执行时间仍是起点后 10 分钟。
-
-固定间隔按实际经过的时间计算。例如，从周一早上 6 点开始，每隔 `172800` 秒检查一次，在上海时区接下来会依次在周三、周五和周日早上 6 点检查。如果要在每次启动后重新计时，可以使用 [`every()`](./api.md#every)。
-
-### 停机后补最近一次或跳过 {#catch-up}
-
-在检查更新示例里建两条固定间隔计划，给它们设置相同的起点和 `60` 秒间隔。在「错过执行时间时」中，第一条选择「补最近一次」，第二条选择「跳过」。记下下次时间，在到点前关闭两端。
-
-等过了两个计划时刻，在下一次到点之前启动独立 Server。即使没有打开页面，第一条也会补一次最近的检查，第二条直接排到下一次。打开页面，检查记录中应只多出一条。两条计划的下次时间都沿用原来的起点。再次重启不会重复补跑。
-
-每日和每周计划也可这样设置。比如在上海时间每天 9 点检查，停机三天后在上午 11 点由使用 UTC 的独立 Server 接管。默认只补当天上午 9 点的检查，下一次仍在上海时间次日上午 9 点。设备从休眠中唤醒也遵循相同规则。可以通过 [`lastScheduledAt` 和 `lastRunId`](./api.md#plans) 核对补的是哪一次。
-
-### 合并等待中的日常检查与全量检查 {#merge}
-
-沿用本页开头的 `journal` 模块，在 `product.cjs` 中替换 `const tasks` 的声明，保留原来的导出。下面的「同步」和「检查更新」共用一组。「同步」执行时提交两次检查，这样两次请求都能在检查开始前受理。
-
-```js
-const tasks = createTasksModule([
-  {
-    name: '同步',
-    group: '版本',
-    trigger(submit) { void submit().catch(console.error) },
-    async run({ call }) {
-      const name = '检查更新'
-      const daily = await call('tasks', 'run', { name, input: '日常' })
-      const full = await call('tasks', 'run', { name, input: '全量' })
-      console.log(daily, full)
-    },
-  },
-  {
-    name: '检查更新',
-    group: '版本',
-    merge(waiting, incoming) {
-      return waiting === '全量' || incoming === '全量' ? '全量' : '日常'
-    },
-    async run({ id, input, call }) {
-      await call('journal', 'save', { trigger: id, text: input + '检查' })
-    },
-  },
-])
-```
-
-运行 `node server.cjs`。终端应打印两个相同的任务标识。用[前面的查询](#查询运行记录)查看 `journal`，本次启动只新增一条「全量检查」，`trigger` 就是这个标识。删除 `merge` 方法再试，两次请求会各有一个标识，依次保存「日常检查」和「全量检查」。
-
-执行计划也能设置 `input`。如果两条计划已经到期，手动检查又在同组任务等待期间提交，两条计划的 `lastRunId` 和手动运行返回的标识会相同。任务开始后到达的新请求另行排队。修改、暂停或删除计划不会取消已经受理的检查。
-
-在构建后的仓库根目录运行以下用例，可用真实资料目录复验两端交接。
-
-```sh
-node --test tests/task-merge.test.cjs
-```
-
-查看「换端接管」输出。两条计划的 `A`、`B` 与手动请求 `C` 共用 `id`，运行中到达的 `D` 取得 `later`。声明安全重试时，接管端用 `id` 完成 `A、B、C`，次日计划与 `D` 合并到 `later`。未声明安全重试的用例先暂停一条计划并删除另一条，接管后 `id` 显示为 `unconfirmed`，只执行 `later` 对应的 `D`。
-
-### 从备份恢复计划和历史 {#restore}
-
-检查更新示例的启动脚本已注册 [Transfer](../transfer/index.md)。用 `taskHistoryFields()` 标记任务和计划，用 `pushHistoryFields()` 标记提醒历史，再标记产品自己的检查记录、进度和更新事件。[核对可靠提醒与备份恢复](../../examples/update-reminders.md#restore)
-
-先调用 `transfer.export`。接管原资料目录时，等待中的任务会继续，已开始的任务按产品的重试声明处理。换到空资料目录调用 `transfer.import`，用 `tasks.list` 核对旧标识。等待中的任务显示为 `skipped`，运行中的任务显示为 `unconfirmed`。历史检查结果仍能读到。已启用的计划从恢复后的下一个时刻开始，暂停的计划保持暂停。例如，恢复每日 9 点的计划时，从 8 点 59 分 59 秒整理到 9 点 00 分 05 秒，下次时间是次日 9 点，当天不补跑。
-
-也可以直接在构建后的仓库根目录运行以下对照用例。它使用临时资料目录，在同一条时间线上分别验证原目录接管和整份恢复。
-
-```sh
-node --test tests/plan-restore.test.cjs
-```
-
-输出中的 `original` 应有四条已完成任务，包括接管后完成的工作和一次补跑。`restored` 应只有备份中的三条历史，分别为 `completed`、`skipped` 和 `unconfirmed`。恢复后再次重启仍没有新检查，到了次日上海时间 9 点才会出现一个新任务标识。
-
-### 在自己的产品中接入
-
-在共享产品入口调用 `createTasksModule()`，声明一次「检查更新」。这个任务只用执行计划和手动运行，无需提供 `trigger`。产品按操作名向本机入口开放计划管理和手动运行，保存检查结果的 `checks.save` 仅供后台调用。
-
-::: details 展开示例的产品入口
-<<< ../../../src/examples/plans/product.cjs{js}
-:::
-
-复制到自己的项目时，把 `../../packages/` 下的 `extension-contract`、`tasks`、`push` 和 `transfer` 换成对应的 `@rain-noyau` 包名，按产品需要替换更新检查逻辑。页面可通过[模块操作](./api.md#plans)或 [HTTP 端点](./http.md#plans)管理计划。
-
-## 让中断的任务安全重试
-
-如果记录已保存，而进程在任务完成状态写入前退出，接管端会将该标识列为 `unconfirmed`。要让接管端自动重试，先把上例中 `journal.operations.save` 改为按标识保存一次，再为任务声明 `safeToRetry: true`。
-
-```js
-journal.operations.save = (draft, use) => {
-  const entries = use(Entry)
-  if (entries.get({ trigger: draft.trigger }).length === 0) entries.create(draft)
-}
-
-const recoverableTasks = createTasksModule([{
-  name: 'record-uptime',
-  safeToRetry: true,
-  trigger: every(10_000),
-  async run({ id, call }) {
-    await call('journal', 'save', { text: '运行记录', trigger: id })
-  },
-}])
-
-module.exports = { page: join(__dirname, 'ui'), modules: [journal, recoverableTasks] }
-```
-
-查询标识与写入记录在同一次模块操作中提交。即使接管端再次调用 `run`，同一标识也只有一条运行记录。用前面的两张表核对，业务记录的 `trigger` 对应任务的 `id`。任务表出现 `completed` 后，下一端会跳过这次触发。
-
-如果任务还会发送消息，请先确认重试时能避免重复发送。按任务标识只保存一次运行记录，仍可能在重试时再次调用推送渠道。遇到回执丢失时，先[核对发送记录](../push/index.md#push-result)。
-
-[任务方法与状态](./api.md) · [HTTP 端点](./http.md)
+[示例 · 定时检查、合并请求和换端接管](../../examples/extensions/tasks.md)

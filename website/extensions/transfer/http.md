@@ -6,21 +6,13 @@
 
 将匹配导出标记的资料写入包文件。正文可传 `null` 采用默认标记，传字符串数组选择标记，或传 `{ tags?: string[], passphrase?: string }`。选中的标记要求加密时，须传非空口令。标记或口令无效返回 400。命中记录缺少任一业务唯一键字段时也返回 400，正文列出[遗漏的字段](./index.md#unique-keys)，旧包保持不变。
 
-```json
-{ "tags": ["设置"] }
-```
-
 成功响应为 `{ data: number, version: string }`，其中 `data` 是写入的对象数。产品可通过 `requireEncryption` 为自己的标记指定加密要求。
 
 接入附件模块后，`export` 和 `exportCredentials` 都会[随所选字段导出原件](./index.md#attachments)，返回的对象数包含去重后的原件。必需原件缺失或校验失败返回 400，旧包保持不变。
 
 ## POST /api/modules/transfer/exportCredentials {#export-credentials}
 
-启用 `credentials: true` 后，调用 [凭据状态列表](../credentials/http.md) 供用户选择，再将所选引用和口令传给本端点。示例口令仅供测试。
-
-```json
-{ "tags": ["设置"], "credentials": ["bot"], "passphrase": "仅供本机演示" }
-```
+启用 `credentials: true` 后，调用 [凭据状态列表](../credentials/http.md) 供用户选择，再将所选引用和口令传给本端点。正文类型为 `{ tags?: string[], credentials: string[], passphrase: string }`。
 
 成功响应为 `{ data: number, version: string }`，`data` 只统计资料记录数。口令缺失或只有空白、凭据不可迁移、引用列表为空或重复时返回 400。所选记录沿用 `export` 对业务唯一键的检查。普通 `export` 传入 `credentials` 也返回 400。
 
@@ -44,4 +36,4 @@
 
 有附件时，`data` 包含读回的原件数。包内缺少必需原件、原件内容校验失败或含未引用的原件时返回 400。即使传入 `replace: true`，原资料和原件也都保留。
 
-[查看导入确认示例](./api.md#import)
+[查看导入确认参数](./api.md#import)
