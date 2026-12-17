@@ -28,7 +28,7 @@ pnpm --filter @noyau-example/desktop exec electron ../photos/run.cjs --transfer
 在产品目录安装与运行端同版本的扩展包。
 
 ```sh
-pnpm add --save-exact @rain-noyau/cache@0.7.0
+pnpm add --save-exact @rain-noyau/cache@0.7.1
 ```
 
 假设用户要下载一份压缩的笔记正文。产品保留原文，只缓存能从原文再次生成的 gzip 文件。下面的产品入口用正文的摘要作为标识，正文变化后会使用新的缓存。

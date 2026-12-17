@@ -7,7 +7,7 @@
 在产品根目录安装 Transfer 和用于声明模型的 `extension-contract`。各包应与宿主使用同一版本。
 
 ```sh
-pnpm add --save-exact @rain-noyau/transfer@0.7.0 @rain-noyau/extension-contract@0.7.0
+pnpm add --save-exact @rain-noyau/transfer@0.7.1 @rain-noyau/extension-contract@0.7.1
 ```
 
 ## 接入产品入口

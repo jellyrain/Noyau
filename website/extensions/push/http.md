@@ -34,7 +34,7 @@
 
 ```json
 {
-  "version": "0.7.0",
+  "version": "0.7.1",
   "data": {
     "id": "push:delivery/44d89cb3-e57f-43a7-87a6-0d1b1cc18a32",
     "channel": "inbox",

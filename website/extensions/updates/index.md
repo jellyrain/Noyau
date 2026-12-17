@@ -7,7 +7,7 @@
 沿用[快速上手](../../guide/quick-start.md)中的 `server.cjs` 和 `desktop.cjs`。在项目根目录安装与宿主版本一致的扩展包。
 
 ```sh
-pnpm add --save-exact @rain-noyau/updates@0.7.0
+pnpm add --save-exact @rain-noyau/updates@0.7.1
 ```
 
 在项目根目录创建 `feed.cjs`。示例用一段文字模拟两个运行端的更新包，只用来验证匹配和下载，请勿安装。
@@ -23,7 +23,7 @@ const sha256 = createHash('sha256').update(content).digest('hex')
 const items = ['server', 'desktop'].map(runtime => ({
   product: 'hello', version: '1.1.0', runtime, platform, arch, format, sha256,
   file: ['hello', '1.1.0', runtime, platform, arch].join('-') + '.' + format,
-  noyauVersion: '0.7.0',
+  noyauVersion: '0.7.1',
   ...(runtime === 'desktop' ? { electronVersion: '45.5.0' } : { nodeVersion: process.versions.node }),
 }))
 

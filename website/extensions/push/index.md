@@ -7,7 +7,7 @@
 沿用快速上手的 `desktop.cjs` 和 `server.cjs`。在产品根目录安装与宿主版本一致的推送规范包，并创建示例收件箱。[快速上手](../../guide/quick-start.md)
 
 ```sh
-pnpm add --save-exact @rain-noyau/push@0.7.0
+pnpm add --save-exact @rain-noyau/push@0.7.1
 pnpm add -D vite
 mkdir inbox
 ```
@@ -114,7 +114,7 @@ node server.cjs
 沿用前面的 `inbox.cjs`。在产品根目录安装 OneBot 实现包，准备一个允许测试的群和对应的 [OneBot 服务](../push-qq-onebot/index.md)。没有服务时也能运行页面、配置渠道和测试本地收件箱。
 
 ```sh
-pnpm add --save-exact @rain-noyau/push-qq-onebot@0.7.0
+pnpm add --save-exact @rain-noyau/push-qq-onebot@0.7.1
 ```
 
 把产品入口换成下面的代码。服务地址和鉴权信息由产品提供。两端都使用 `managed: true`，每个渠道只向当前启用的目标发送。这个示例允许桌面 App 和 Server 本机页面管理渠道，局域网访客不能更改目标或发起测试。普通即时发送 `send` 仍只供后台调用。
@@ -175,7 +175,7 @@ node server.cjs
 沿用最初的 `inbox.cjs` 和「通知值班组」页面。在示例项目根目录安装与宿主版本一致的模型契约包。
 
 ```sh
-pnpm add --save-exact @rain-noyau/extension-contract@0.7.0
+pnpm add --save-exact @rain-noyau/extension-contract@0.7.1
 ```
 
 将产品入口换成下面的代码。这个例子把作品第 6 集的更新写入进度和事件，按作品和集数生成稳定的推送去重键。
@@ -249,7 +249,7 @@ console.log(await post('push/list'))
 以群 A 和群 B 为例，用[凭据示例](../credentials/index.md#准备示例)的本机接收服务模拟两个群，不需要真实账号。按示例准备密钥，启动 `receiver.cjs`。在产品根目录安装凭据包。
 
 ```sh
-pnpm add --save-exact @rain-noyau/credentials@0.7.0
+pnpm add --save-exact @rain-noyau/credentials@0.7.1
 ```
 
 使用空的示例资料目录。将以下代码写入 `product.cjs`。每条提醒有自己的编号，示例把这个编号同时用作推送去重键。接收服务只接受 `demo1` 和 `demo2` 两个测试值。
@@ -373,7 +373,7 @@ node -e "const { DatabaseSync } = require('node:sqlite'); console.log(new Databa
 在示例项目根目录安装与宿主版本一致的导入导出包。
 
 ```sh
-pnpm add --save-exact @rain-noyau/transfer@0.7.0
+pnpm add --save-exact @rain-noyau/transfer@0.7.1
 ```
 
 把下面的代码加到可靠推送示例的 `product.cjs` 末尾。示例只导出推送历史。要一并备份业务进度和事件，请在 `fields` 中为它们[指定导出标记](../transfer/api.md#create-transfer-module)。

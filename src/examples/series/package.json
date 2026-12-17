@@ -4,8 +4,8 @@
   "private": true,
   "main": "index.cjs",
   "dependencies": {
-    "@rain-noyau/desktop": "workspace:0.7.0",
-    "@rain-noyau/extension-contract": "workspace:0.7.0",
-    "@rain-noyau/server": "workspace:0.7.0"
+    "@rain-noyau/desktop": "workspace:0.7.1",
+    "@rain-noyau/extension-contract": "workspace:0.7.1",
+    "@rain-noyau/server": "workspace:0.7.1"
   }
 }

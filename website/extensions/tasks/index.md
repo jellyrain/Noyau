@@ -9,7 +9,7 @@
 沿用快速上手中的页面和两个启动脚本。在产品根目录安装与宿主版本一致的扩展包和模型契约。[快速上手](../../guide/quick-start.md)
 
 ```sh
-pnpm add --save-exact @rain-noyau/tasks@0.7.0 @rain-noyau/extension-contract@0.7.0
+pnpm add --save-exact @rain-noyau/tasks@0.7.1 @rain-noyau/extension-contract@0.7.1
 ```
 
 将 `product.cjs` 改为以下内容。`journal` 模块负责保存和读取记录。任务调用同一个保存操作，把本次触发的标识写入记录。
