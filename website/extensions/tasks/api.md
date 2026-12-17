@@ -52,7 +52,7 @@ interface TaskContext {
 - 已经开始的任务不参与合并，即使它在接管端等待安全重试。重试沿用原标识和开始时的内容。
 - 不声明 `merge` 时，每次触发都有独立的标识。`every()` 和自定义触发器的 `submit()` 使用 `null` 作为请求内容。
 
-[试用两条计划和一次手动检查的合并示例](./index.md#merge)
+[试用两条计划和一次手动检查的合并示例](../../examples/extensions/tasks.md#merge)
 
 ## 执行计划 {#plans}
 
@@ -75,7 +75,7 @@ type Plan = Schedule & {
 }
 ```
 
-- `time` 使用 24 小时制的 `HH:mm`，`timeZone` 是所选时区，例如 `Asia/Shanghai`。两端按此时区计算每日和每周计划。时钟跳过指定时刻时，顺延到首个有效时刻。指定时刻重复时，只在第一次触发。
+- `time` 使用 24 小时制的 `HH:mm`，`timeZone` 是所选时区。两端按此时区计算每日和每周计划。时钟跳过指定时刻时，顺延到首个有效时刻。指定时刻重复时，只在第一次触发。
 - `weekdays` 指定每周的执行日期。使用从 `1`（周一）到 `7`（周日）的整数，至少选择一天，不能重复。
 - `startAt` 是固定间隔的起点，使用 Unix 毫秒时间戳。`intervalMs` 是正整数毫秒数，须为安全整数。起点、起点加一次间隔和下次执行时间都须在 JavaScript `Date` 的有效范围内。起点在未来时，首次触发就是起点。起点已到或已过时，按起点加整数倍间隔安排下一次。
 - `id` 标识这条计划，`name` 是已注册的任务名称。同名任务可以有多条计划。
@@ -83,7 +83,7 @@ type Plan = Schedule & {
 - `catchUp` 决定如何处理启动、接管或唤醒时已过期且尚未受理的触发。`latest` 补最近一次，`skip` 全部跳过。新建时省略取 `latest`，修改时省略保留原值。
 - `nextAt` 是下一次触发的 Unix 毫秒时间戳。暂停后为 `null`。
 - `lastRunId` 是这条计划最近一次已受理的任务标识，从未触发时为 `null`。用它查询 [tasks.list](#tasks-list) 核对执行结果。
-- `lastScheduledAt` 是 `lastRunId` 对应的计划时间，使用 Unix 毫秒时间戳，从未触发时为 `null`。例如，停机三天后在上海时间 11 点补跑当天 9 点的检查，此字段对应当天的 9 点。跳过和手动运行都不改动这两个字段。
+- `lastScheduledAt` 是 `lastRunId` 对应的计划时间，使用 Unix 毫秒时间戳，从未触发时为 `null`。跳过和手动运行都不改动这两个字段。
 
 | 操作 | 输入 | 成功时返回的 `data` |
 | --- | --- | --- |
@@ -94,16 +94,6 @@ type Plan = Schedule & {
 | `tasks.enablePlan` | `{ id: string }` | 已启用的 `Plan` |
 | `tasks.deletePlan` | `{ id: string }` | `true` |
 | `tasks.run` | `{ name: string, input?: Json }` | 返回任务标识 `string`，合并时返回等待任务的原标识 |
-
-```js
-import { callOperation } from '@rain-noyau/extension-contract/client'
-
-const { data: plan } = await callOperation('tasks', 'createPlan', {
-  name: '检查更新', kind: 'daily', time: '09:00', timeZone: 'Asia/Shanghai',
-})
-const { data: runId } = await callOperation('tasks', 'run', { name: plan.name })
-console.log(plan.id, plan.nextAt, runId)
-```
 
 调用 `updatePlan` 时，传入新类型需要的全部排期字段。新建、修改和重新启用都从未来的时刻开始。对已启用的计划再次调用 `enablePlan` 会保留原定时刻。手动运行不推进任何计划。多条计划并入同一任务时，各计划的 `lastRunId` 相同，分别保存自己的 `lastScheduledAt`。修改、暂停或删除计划后，已经受理的工作继续使用原任务标识。
 
@@ -156,4 +146,4 @@ callOperation('tasks', 'list', null)
 
 回执丢失时，先将该次保存视为「保存结果待确认」，恢复后调用产品的读取操作核对已提交的值。任务函数成功返回且 `tasks.list` 能读到 `completed` 时，才确认整次任务已完成。
 
-[从两个运行端核对结果](./index.md) · [HTTP 端点](./http.md)
+[从两个运行端核对结果](../../examples/extensions/tasks.md) · [HTTP 端点](./http.md)

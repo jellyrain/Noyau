@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>我的记事页</title>
+  <style>
+    body { max-width: 36rem; margin: 10vh auto; padding: 0 1rem; font: 1rem/1.6 system-ui }
+    textarea { display: block; box-sizing: border-box; width: 100%; margin: 1rem 0; padding: 1rem; font: inherit }
+    button { padding: .4rem 1.5rem; margin-right: .8rem; font: inherit }
+  </style>
+</head>
+<body>
+  <h1>我的记事页</h1>
+  <textarea rows="6" aria-label="正文" placeholder="写点什么…" disabled></textarea>
+  <button id="save" disabled>保存</button>
+  <output id="status">正在读取…</output>
+  <script type="module">
+    const editor = document.querySelector('textarea')
+    const button = document.querySelector('#save')
+    const status = document.querySelector('#status')
+
+    async function call(operation, input = null) {
+      const response = await fetch('/api/modules/notes/' + operation, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      })
+      if (!response.ok) throw new Error(await response.text())
+      return (await response.json()).data
+    }
+
+    try {
+      editor.value = await call('read')
+      editor.disabled = button.disabled = false
+      status.textContent = '可以编辑'
+    } catch {
+      status.textContent = '读取失败，请检查服务后刷新页面'
+    }
+
+    editor.oninput = () => { status.textContent = '尚未保存' }
+    button.onclick = async () => {
+      editor.disabled = button.disabled = true
+      status.textContent = '正在保存…'
+      try {
+        await call('save', { body: editor.value })
+        status.textContent = '已保存'
+      } catch {
+        status.textContent = '请保留原文，另开一页核对保存结果'
+      } finally {
+        editor.disabled = button.disabled = false
+      }
+    }
+  </script>
+</body>
+</html>

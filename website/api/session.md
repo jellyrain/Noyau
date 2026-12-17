@@ -26,7 +26,7 @@ type MigrationStep = (
 
 从 `@rain-noyau/extension-contract` 导入这两个类型。每个步骤的第二个参数 `use(moduleId, model)` 接收模块标识和该步开始时的模型声明，返回仅在这一步可用的[模型集合](./models.md)。同一步内访问同一模型请复用同一个声明。只处理文件时可以省略第二个参数。
 
-`get`、`count`、`update`、`remove` 同步操作迁移副本。已有的业务唯一键在迁移步骤中仍然有效。所有步骤和校验完成后，核心按目标模型声明启用新约束。残留重复记录会触发 `MigrationRecoveryError`，恢复到第一步前的资料版本。[按观看进度处理历史重复记录](../guide/migration.md#unique-keys)
+`get`、`count`、`update`、`remove` 同步操作迁移副本。已有的业务唯一键在迁移步骤中仍然有效。所有步骤和校验完成后，核心按目标模型声明启用新约束。残留重复记录会触发 `MigrationRecoveryError`，恢复到第一步前的资料版本。[按观看进度处理历史重复记录](../examples/migration.md#unique-keys)
 
 ## openProduct() {#open-product}
 
@@ -77,7 +77,7 @@ interface PortableOptions {
 
 迁移失败或中断后，任一端接管时会先恢复起始版本。兼容起始版本的程序可以打开目录，通过 `session.migrationFailure` 读取提示。
 
-需要较新版本的程序会收到 `@rain-noyau/core` 导出的 `MigrationRecoveryError`。其中 `message` 包含失败原因，`restoredVersion` 是恢复后的版本号。[用 v1 笔记验证迁移和恢复](../guide/migration.md)
+需要较新版本的程序会收到 `@rain-noyau/core` 导出的 `MigrationRecoveryError`。其中 `message` 包含失败原因，`restoredVersion` 是恢复后的版本号。[用 v1 笔记验证迁移和恢复](../examples/migration.md)
 
 ### 等待升级确认时
 

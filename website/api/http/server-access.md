@@ -4,19 +4,11 @@
 
 ## GET /api/server/access {#get-access}
 
-从本机入口读取设置，无需请求正文。成功时返回两个布尔值，局域网访客调用返回 403。首次启动的响应如下。
-
-```json
-{ "lan": false, "requireKey": true }
-```
+从本机入口读取设置，无需请求正文。成功时返回两个布尔值，局域网访客调用返回 403。返回 `{ lan: boolean, requireKey: boolean }`，每次启动分别默认为 `false` 和 `true`。
 
 ## POST /api/server/access {#set-access}
 
 从本机入口更新设置。请求正文必须包含布尔值 `lan`，可选的 `requireKey` 也是布尔值，省略时沿用现值。响应正文包含已生效的两个开关。字段无效返回 400，局域网访客调用返回 403。
-
-```json
-{ "lan": true, "requireKey": true }
-```
 
 ## GET /api/server/urls {#urls}
 

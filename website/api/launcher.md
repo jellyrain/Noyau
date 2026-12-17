@@ -38,7 +38,7 @@ function bindProductDirectory(installation: string, directory: string, options?:
 
 ## launchProduct() {#launch-product}
 
-从 `@rain-noyau/core` 导入。在产品的固定入口调用，每次运行一个桌面 App 或独立 Server。[升级与回档示例](../guide/upgrade.md)
+从 `@rain-noyau/core` 导入。在产品的固定入口调用，每次运行一个桌面 App 或独立 Server。[升级与回档示例](../examples/upgrade.md)
 
 ```ts
 interface CandidateInfo {

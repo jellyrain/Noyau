@@ -63,7 +63,7 @@ function sendTestPush(input: { channel: string; message: string }): Promise<Push
 
 ## registerPush() {#register-push}
 
-业务模块从 `@rain-noyau/push` 导入。完整示例见[让提醒随业务保存一起生效](./index.md#reliable)。
+业务模块从 `@rain-noyau/push` 导入。完整示例见[让提醒随业务保存一起生效](../../examples/extensions/push.md#reliable)。
 
 ```ts
 type ReliablePushRequest = PushRequest & { dedupKey: string }
@@ -90,7 +90,7 @@ function pushHistoryFields(
 
 传入导出标记列表，返回可展开到 `fields` 的字段声明。命中标记时，同时收录即时发送记录和可靠推送历史，包括目标、结果、尝试次数和去重依据。可靠推送只导出正文摘要，已清理的记录恢复后仍不显示。
 
-导入时，`pending` 转为 `skipped`，其他结果保持原状。所有导入的提醒都停止自动投递，包括支持去重的渠道上仍待确认的记录。接管同一个资料目录时，运行端继续处理待发消息。[恢复示例](./index.md#restore-history)
+导入时，`pending` 转为 `skipped`，其他结果保持原状。所有导入的提醒都停止自动投递，包括支持去重的渠道上仍待确认的记录。接管同一个资料目录时，运行端继续处理待发消息。[恢复示例](../../examples/extensions/push.md#restore-history)
 
 ## PushChannel
 
@@ -135,11 +135,11 @@ interface PushChannel {
 - `validateTarget()` 在保存配置或登记可靠推送前同步检查目标格式。使用凭据引用的渠道还会收到 `credentialRef`，并在每次取用凭据前重新校验，方便核对[应用和凭据引用的组合](../push-qq-bot/api.md)。返回 `undefined` 表示通过，返回错误说明时拒绝保存。实现应只接受产品允许的目标，服务地址和鉴权信息由宿主提供。
 - `testConnection()` 在启用状态和本端可用性检查通过后，单独检查连接并返回结果。没有提供此方法时，测试会提示渠道不支持连接检查。检查和发送返回的原因及回执会展示给用户，请勿包含凭据。
 - `availability()` 在当前运行端检查所需配置和能力。返回 `available: false` 时提供原因。即时发送记录为 `unavailable`，可靠推送保留原目标的 `pending` 记录。检查抛错也按本端不可用处理。
-- `send()` 接收产品指定的目标和消息。目标可以是名称，也可以是渠道认识的 JSON 对象，例如 `{ group: "编辑组" }`。网络渠道可以把 `signal` 与自己的超时信号传给请求，以响应宿主退出。可靠推送的第三个参数 `reminderId` 是该条推送记录的 `id`，所有尝试都使用同一个编号。即时发送时它为 `undefined`。
+- `send()` 接收产品指定的目标和消息。目标可以是名称，也可以是渠道认识的 JSON 对象。网络渠道可以把 `signal` 与自己的超时信号传给请求，以响应宿主退出。可靠推送的第三个参数 `reminderId` 是该条推送记录的 `id`，所有尝试都使用同一个编号。即时发送时它为 `undefined`。
 
 | 渠道观察到的结果 | 应返回的结果 |
 | --- | --- |
-| 服务按渠道约定明确接受 | 将实际收到的确认凭证放入 `receipt`。例如消息服务可返回 `{ status: 'accepted', receipt: '42' }`。若 webhook 明确约定 HTTP 204 即表示接受，可记录 `{ status: 'accepted', receipt: 'HTTP 204' }`。 |
+| 服务按渠道约定明确接受 | 将实际收到的确认凭证放入 `receipt`。仅当服务明确约定某个 HTTP 状态码即表示接受时，才可将该状态码作为回执。 |
 | 服务明确拒绝 | `{ status: 'failed', reason: '目标不存在' }` |
 | 服务明确未受理，稍后可恢复 | `{ status: 'failed', reason: '渠道繁忙', retryable: true }` |
 | 请求发出后断线、超时或只获得异步受理通知 | `{ status: 'unconfirmed', reason: '尚无最终回执' }` |

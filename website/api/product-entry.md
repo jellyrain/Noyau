@@ -61,7 +61,7 @@ interface ProductModule {
 
 | 字段 | 说明 |
 | --- | --- |
-| `id` | 产品内唯一的模块标识，例如 `notes` 或 `@example/notes`。使用小写字母、数字、点、下划线和连字符，各名称部分以字母或数字开头。`system` 保留给内置模块。 |
+| `id` | 产品内唯一的模块标识，可用 `name` 或 `@scope/name` 格式。使用小写字母、数字、点、下划线和连字符，各名称部分以字母或数字开头。`system` 保留给内置模块。 |
 | `requires` | 当前模块依赖的模块标识。启动时检查这些模块是否已注册。 |
 | `models` | 当前模块可读写的模型，省略时为空。参阅[模型与集合](./models.md)。 |
 | `operations` | 操作名到处理函数的映射。每次调用作为一个事务执行，没有普通操作时传 `{}`。 |
@@ -77,7 +77,7 @@ interface ProductModule {
 | `prepareCredentials` | 接收同一格式的 `entries` 和凭据模块的集合入口 `use`，校验目标密钥并登记引用，异步返回待提交的加密条目及目标文件。 |
 | `exportCredentials` | 根据所选引用 `refs` 和本模块的 `use` 核对导出范围，异步返回对应的明文凭据条目，仅用于[加密迁移](./module-runtime.md#credential-transfer)。 |
 | `previewRestore` | 按本模块的[恢复规则](./module-runtime.md#after-restore)说明一条快照记录的影响，无需访问资料目录。 |
-| `afterRestore` | [备份恢复时整理本模块的记录](./module-runtime.md#after-restore)，例如跳过旧的提醒。 |
+| `afterRestore` | [备份恢复时整理本模块的记录](./module-runtime.md#after-restore)。 |
 | `scheduleRestoredPlans` | 仅供 `tasks` 模块在[整理结束后](./module-runtime.md#after-restore)同步排定下次执行时间。 |
 | `registerPush` | 由 `push` 模块接收待发消息的登记参数，通过自己的 `use` 写入并返回记录。业务模块调用 [registerPush(use, input)](../extensions/push/api.md#register-push)，无需实现该方法。 |
 
@@ -91,7 +91,7 @@ interface ProductModule {
 type ManagementAccess = 'background' | 'local' | 'guest'
 ```
 
-例如 `managementAccess: { app: { check: 'local', reset: 'background' } }` 分别授权 `app` 模块在 `management` 中列出的两个操作。范围按操作独立生效。
+用 `managementAccess[模块标识][操作名]` 为 `management` 中列出的操作逐项授权。
 
 | 范围 | [后台调用](./module-runtime.md#module-background) | 桌面 App 和 Server 本机入口 | 获准访问的局域网访客 |
 | --- | --- | --- | --- |
@@ -101,7 +101,7 @@ type ManagementAccess = 'background' | 'local' | 'guest'
 
 模块标记了未注册的操作、产品授权了未标记的操作或范围值无效时，启动失败，错误消息包含模块标识和操作名。使用可选扩展时，请在注册扩展时一并提供它的授权。
 
-`'guest'` 沿用当前的[局域网访问设置](./system-access.md)，不会开启共享或跳过临时 key 校验。局域网访问管理仍限独立 Server 本机入口。普通业务操作和普通导出的权限不变。[手动检查示例](../guide/product-entry.md#management)
+`'guest'` 沿用当前的[局域网访问设置](./system-access.md)，不会开启共享或跳过临时 key 校验。局域网访问管理仍限独立 Server 本机入口。普通业务操作和普通导出的权限不变。[手动检查示例](../examples/management.md)
 
 ## Operation {#operation}
 
