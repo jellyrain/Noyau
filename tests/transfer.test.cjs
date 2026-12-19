@@ -40,7 +40,7 @@ function fixture(t, addressTags = ['设置'], options = {}) {
 }
 
 function readingFixture(t) {
-  const { file, open } = fixture(t);
+  const { file, open, closeLast } = fixture(t);
   const reading = 'library:reading';
   const favorites = 'library:favorite';
   const required = { [reading]: ['title', 'chapter'] };
@@ -77,7 +77,7 @@ function readingFixture(t) {
     ], undefined, { transfer: { preview: 'guest', cancelImport: 'local', import: 'local' } });
   }
   const source = library('source', 1);
-  return { file, source, library, step };
+  return { file, source, library, step, closeLast };
 }
 
 test('只导出 v1 已读记录，预览转换后的进度和将移除的收藏，取消后原资料不变', async t => {
@@ -104,6 +104,66 @@ test('只导出 v1 已读记录，预览转换后的进度和将移除的收藏�
   await assert.rejects(target('transfer', 'import', approval), { status: 409 });
   assert.deepEqual(await target('library', 'list'), { reading: [], favorites: [favorite] });
   assert.deepEqual(readFileSync(file), original);
+});
+
+test('跨版本恢复须单独授权确认，重开后只保留旧包转换的已读进度', async t => {
+  const { source, library, closeLast } = readingFixture(t);
+  const book = await source('library', 'read', { title: '星空', chapter: 6 });
+  await source('transfer', 'export');
+  const target = library('target', 2);
+  const favorite = await target('library', 'star', { title: '月亮' });
+  await assert.rejects(target('transfer', 'import', { replace: true }), { status: 409 });
+  const { token } = await target('transfer', 'preview', null, 'guest');
+  await assert.rejects(target('transfer', 'import', { token }, 'guest'), { status: 403 });
+  assert.deepEqual((await target('library', 'list')).favorites, [favorite]);
+  assert.equal(await target('transfer', 'import', { token }), 1);
+  await assert.rejects(target('transfer', 'import', { token }), { status: 409 });
+  await closeLast();
+  const restored = await library('target', 2)('library', 'list');
+  assert.deepEqual(restored, { reading: [{ $ref: book.$ref, title: '星空', progress: 7 }], favorites: [] });
+  t.diagnostic(JSON.stringify(restored));
+});
+
+test('确认时转换结果变化，即使只改了未展示的字段也须重新预览', async t => {
+  const { source, library, step } = readingFixture(t);
+  await source('library', 'read', { title: '星空', chapter: 6 });
+  await source('library', 'star', { title: '明月' });
+  await source('transfer', 'export', ['已读', '收藏']);
+  let memo = '原备注';
+  const target = library('target', 2, { 1: {
+    ...step,
+    convert(rows) {
+      const converted = step.convert(rows);
+      converted.find(row => row.model === 'library:favorite').fields.memo = memo;
+      return converted;
+    },
+  } });
+  const old = await target('library', 'star', { title: '保留' });
+  const preview = await target('transfer', 'preview');
+  assert.doesNotMatch(JSON.stringify(preview), /原备注/);
+  memo = '新备注';
+  await assert.rejects(target('transfer', 'import', { token: preview.token }), { status: 409, message: /转换.*重新预览/ });
+  assert.deepEqual(await target('library', 'list'), { reading: [], favorites: [old] });
+  const { token } = await target('transfer', 'preview');
+  assert.equal(await target('transfer', 'import', { token }), 2);
+  assert.equal((await target('library', 'list')).favorites[0].memo, memo);
+});
+
+test('确认返回转换后实际恢复的对象数，不能通过未启用预览的产品直接导入旧包', async t => {
+  const { file, source, library, step } = readingFixture(t);
+  await source('library', 'read', { title: '星空', chapter: 6 });
+  await source('library', 'star', { title: '月亮' });
+  assert.equal(await source('transfer', 'export', ['已读', '收藏']), 2);
+  const direct = fixture(t, undefined, { file, product: 'books', dataVersion: 2 }).open('direct');
+  await assert.rejects(direct('transfer', 'import', { replace: true }), /先预览/);
+  const target = library('target', 2, { 1: {
+    ...step,
+    convert: rows => step.convert(rows.filter(row => row.model === 'library:reading')),
+  } });
+  const { token, incoming } = await target('transfer', 'preview');
+  assert.equal(incoming.records, 1);
+  assert.equal(await target('transfer', 'import', { token }), 1);
+  assert.deepEqual((await target('library', 'list')).favorites, []);
 });
 
 test('每一步检查导出内容是否齐全，缺少已读记录或必需字段时不能用目标值和默认值补齐', async t => {
@@ -164,21 +224,21 @@ test('分别核对产品、导出格式、资料版本、完整性和转换步�
   assert.deepEqual(await target('library', 'list'), { reading: [], favorites: [] });
 });
 
-test('旧包转换后预览跳过的任务和消息、重新安排的计划，失败或取消后仍按原计划执行', { timeout: 10000 }, async t => {
-  const { file, open, startLast } = fixture(t);
+async function historyFixture(t, planTime) {
+  const { file, open, startLast, closeLast } = fixture(t);
   const { createTasksModule, taskHistoryFields } = require('../src/packages/tasks');
   const { createPushModule, pushHistoryFields, registerPush } = require('../src/packages/push');
   const clock = require('./fixtures/plan-clock.cjs').planClock('2026-06-01T00:30Z');
   const tags = ['历史'];
   const name = '检查';
   const due = Promise.withResolvers();
+  const sent = Promise.withResolvers();
   const received = [];
-  let invalid = true;
   const step = {
     required: { 'tasks:plan': ['time'] },
     convert(rows) {
       for (const row of rows) {
-        if (row.model === 'tasks:plan') row.fields.time = invalid ? '25:00' : '10:00';
+        if (row.model === 'tasks:plan') row.fields.time = planTime();
       }
       return rows;
     },
@@ -188,7 +248,7 @@ test('旧包转换后预览跳过的任务和消息、重新安排的计划，�
       createTasksModule([{ name, run({ id }) { due.resolve(id); } }], { clock }),
       createPushModule([{
         id: 'test', availability: () => ({ available: true }),
-        send(input) { received.push(input); return { status: 'accepted' }; },
+        send(input) { received.push(input); sent.resolve(); return { status: 'accepted' }; },
       }], { reliable: true }),
       { id: 'checks', operations: { notify(_, use) {
         return registerPush(use, { channel: 'test', target: '测试群', message: '旧提醒', dedupKey: 'old' });
@@ -200,7 +260,7 @@ test('旧包转换后预览跳过的任务和消息、重新安排的计划，�
       }),
     ], undefined, {
       tasks: { run: 'local', createPlan: 'local', listPlans: 'local' },
-      transfer: { preview: 'local', cancelImport: 'local' },
+      transfer: { preview: 'local', cancelImport: 'local', import: 'local' },
     });
   }
   const plan = { name, kind: 'daily', time: '09:00', timeZone: 'Asia/Shanghai' };
@@ -210,17 +270,27 @@ test('旧包转换后预览跳过的任务和消息、重新安排的计划，�
   const enabled = await source('tasks', 'createPlan', plan);
   await source('tasks', 'createPlan', { ...plan, enabled: false });
   await source('transfer', 'export');
+  await closeLast();
+  return { clock, due, sent, received, id, message, enabled, plan, session, startLast, closeLast };
+}
+
+test('旧包转换后预览跳过的任务和消息、重新安排的计划，失败或取消后仍按原计划执行', { timeout: 10000 }, async t => {
+  let time = '25:00';
+  const { session, startLast, clock, due, received, id, message, enabled, plan } = await historyFixture(t, () => time);
   const target = session('target', 2);
   startLast();
   const original = await target('tasks', 'createPlan', plan);
   await assert.rejects(target('transfer', 'preview'), /计划.*时刻/);
-  invalid = false;
+  time = '10:00';
   const preview = await target('transfer', 'preview');
   assert.deepEqual(preview.skipped, { tasks: [id], messages: [message.id] });
   assert.deepEqual(preview.rescheduledPlans, [enabled.id]);
   assert.deepEqual(preview.conversion.incoming.map(row => row.fields.time), ['10:00', '10:00']);
   assert.doesNotMatch(JSON.stringify(preview), /旧提醒|测试群/);
   await target('transfer', 'cancelImport', { token: preview.token });
+  const { token } = await target('transfer', 'preview');
+  time = '25:00';
+  await assert.rejects(target('transfer', 'import', { token }), /重新预览/);
   assert.deepEqual(await target('tasks', 'listPlans'), [original]);
   assert.deepEqual(await target('tasks', 'list'), []);
   assert.deepEqual(await target('push', 'list'), []);
@@ -228,6 +298,39 @@ test('旧包转换后预览跳过的任务和消息、重新安排的计划，�
   const current = await due.promise;
   assert.equal((await target('tasks', 'listPlans'))[0].lastRunId, current);
   assert.deepEqual(received, []);
+});
+
+test('跨版本恢复略过旧任务和旧提醒，计划从恢复后的下次开始，直接接管原目录仍补跑和续发', { timeout: 10000 }, async t => {
+  const { waitForSettledTasks } = require('./fixtures/task-host.cjs');
+  const { clock, due, sent, received, id, message, enabled, session, startLast, closeLast } = await historyFixture(t, () => '10:00');
+  const target = session('target', 2);
+  startLast();
+  const { token } = await target('transfer', 'preview');
+  clock.set('2026-06-02T02:00Z');
+  await target('transfer', 'import', { token });
+  const plans = await target('tasks', 'listPlans');
+  assert.equal(plans.find(row => row.id === enabled.id).nextAt, Date.parse('2026-06-03T02:00Z'));
+  assert.equal(plans.find(row => !row.enabled).nextAt, null);
+  assert.deepEqual(await target('tasks', 'list'), [{ id, name: '检查', status: 'skipped' }]);
+  const [skipped] = await target('push', 'list');
+  assert.equal(skipped.id, message.id);
+  assert.equal(skipped.result.status, 'skipped');
+  clock.set('2026-06-03T02:00Z');
+  const next = await due.promise;
+  assert.notEqual(next, id);
+  assert.equal((await target('tasks', 'listPlans')).find(row => row.enabled).lastRunId, next);
+  await closeLast();
+  assert.deepEqual(received, []);
+
+  const takeover = session('source', 1);
+  startLast();
+  await sent.promise;
+  const original = await waitForSettledTasks(module => takeover(module, 'list'), t.signal);
+  const resumed = (await takeover('tasks', 'listPlans')).find(row => row.enabled);
+  assert.equal(resumed.lastScheduledAt, Date.parse('2026-06-03T01:00Z'));
+  assert.deepEqual(original.filter(row => row.status === 'completed').map(row => row.id).sort(), [id, resumed.lastRunId].sort());
+  assert.deepEqual(received.map(input => input.message), ['旧提醒']);
+  t.diagnostic(JSON.stringify({ plans, skipped: skipped.result.status, original, received }));
 });
 
 test('按记录筛选标记时列出各组业务唯一键遗漏的字段，补齐后只恢复所选内容和原引用', async t => {

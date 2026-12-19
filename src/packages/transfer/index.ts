@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { open, rename, rm, stat } from 'node:fs/promises';
+import { statSync } from 'node:fs';
+import { open, rename, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { InvalidDraft, NonEmptyDirectory, type CredentialEntry, type Json, type ModelSnapshot, type ProductModule, type SnapshotRecord } from '@rain-noyau/extension-contract';
 import { packageLines, writePackage } from './envelope';
@@ -145,6 +146,13 @@ function identity(info: import('node:fs').BigIntStats) {
   return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':') + ':';
 }
 
+function checkFile(file: string, version: string) {
+  let latest;
+  try { latest = statSync(file, { bigint: true }); }
+  catch { throw changedPackage(); }
+  if (!version.startsWith(identity(latest))) throw changedPackage();
+}
+
 async function importFile(file: string, options: TransferOptions, snapshot: ModelSnapshot, replace: boolean,
   passphrase?: string, preview?: (record: SnapshotRecord) => void, expected?: string) {
   const handle = await open(file, 'r').catch(error => {
@@ -178,7 +186,7 @@ async function importFile(file: string, options: TransferOptions, snapshot: Mode
       }
       if (from > to) throw new InvalidDraft(`导出包资料版本 v${from} 高于当前资料版本 v${to}`);
       if (legacy && preview) throw new InvalidDraft('请先将旧格式包导入空资料目录并重新导出');
-      if (from < to && !preview) throw new InvalidDraft('跨资料版本恢复须先预览并确认整份替换');
+      if (from < to && !preview && !expected) throw new InvalidDraft('跨资料版本恢复须先预览并确认整份替换');
       const pending: SnapshotRecord[] | undefined = from < to ? [] : undefined;
       const hash = createHash('sha256').update(first.value + '\n');
       if (withCredentials && !replace) snapshot.restoreIntoEmpty();
@@ -189,21 +197,25 @@ async function importFile(file: string, options: TransferOptions, snapshot: Mode
         if (Object.hasOwn(row, 'count')) {
           if (row.count !== count || !(await iterator.next()).done) throw new InvalidDraft('导出包记录数不符');
           if (legacy ? Object.hasOwn(row, 'sha256') : row.sha256 !== hash.digest('hex')) throw new InvalidDraft('导出包完整性校验失败');
-          const version = stamp + fingerprint.digest('hex');
-          if (preview || expected) {
-            const latest = await stat(file, { bigint: true }).catch(() => undefined);
-            if (!latest || identity(latest) !== stamp || (expected && expected !== version)) throw changedPackage();
-          }
+          let version = stamp + fingerprint.digest('hex');
+          if (preview || expected) checkFile(file, version);
+          if (expected && !expected.startsWith(version)) throw changedPackage();
           const included = preview && withCredentials ? snapshot.previewCredentials!(header.credentials) : [];
-          if (!preview && withCredentials) await snapshot.restoreCredentials!(header.credentials);
           const converted = pending && convertRecords(pending, from, to, options.conversion?.steps ?? {})
             .map(record => recordFrom(record, options, snapshot));
           if (converted) {
-            if (!snapshot.validateReplacement) throw new InvalidDraft('请通过支持转换校验的运行端预览');
-            snapshot.validateReplacement(converted);
+            if (preview) {
+              if (!snapshot.validateReplacement) throw new InvalidDraft('请通过支持转换校验的运行端预览');
+              snapshot.validateReplacement(converted);
+            }
+            const digest = createHash('sha256');
+            for (const record of converted) digest.update(JSON.stringify(record) + '\n');
+            version += ':' + digest.digest('hex');
+            if (expected && expected !== version) throw new NonEmptyDirectory('转换结果已变化，请重新预览并确认');
             for (const record of converted) insert(record);
           }
-          return { count, version, encrypted, included, from, to, converted };
+          if (!preview && withCredentials) await snapshot.restoreCredentials!(header.credentials);
+          return { count: converted?.length ?? count, version, encrypted, included, from, to, converted };
         }
         hash.update(line + '\n');
         const record = parseRecord(row);
@@ -357,7 +369,7 @@ export function createTransferModule(options: TransferOptions): ProductModule {
         if (!snapshot) throw new Error('请在产品会话中导入');
         if (options.confirmImport) {
           if (!snapshot.confirmReplacement) throw new InvalidDraft('请通过授权操作恢复');
-          const selected = snapshot.confirmReplacement(confirmation(input));
+          const selected = snapshot.confirmReplacement(confirmation(input), checkFile);
           return (await importFile(selected.file, options, snapshot, true, readPassphrase(input), undefined, selected.version)).count;
         }
         return (await importFile(file, options, snapshot, object(input) && input.replace === true, readPassphrase(input))).count;

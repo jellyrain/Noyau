@@ -56,19 +56,27 @@ async function setup(t) {
   return { open, source, save, next, file, directory, root };
 }
 
+const convertNotes = {
+  dataVersion: 2,
+  conversion: {
+    steps: { 1: {
+      required: { 'notes:note': ['title', 'photo'] },
+      convert: records => records.filter(row => row.model === 'notes:note'),
+    } },
+    previewFields: { 'notes:note': ['title'] },
+  },
+};
+
+function testRestore(title, run) {
+  for (const [kind, transfer] of [['同版本', {}], ['跨版本', convertNotes]]) {
+    test(kind + '恢复' + title, { timeout: 10000 }, t => run(t, transfer));
+  }
+}
+
 test('跨版本转换只处理业务记录，预览校验原件且不能用目标附件补齐导出包', async t => {
   const { createHash } = require('node:crypto');
   const { open, file, next, save } = await setup(t);
-  const call = open('target', [], {}, undefined, {
-    dataVersion: 2,
-    conversion: {
-      steps: { 1: {
-        required: { 'notes:note': ['title', 'photo'] },
-        convert: records => records.filter(row => row.model === 'notes:note'),
-      } },
-      previewFields: { 'notes:note': ['title'] },
-    },
-  });
+  const call = open('target', [], {}, undefined, convertNotes);
   assert.equal(await save(call, '本机笔记', 'bmV3'), next);
   await assert.rejects(call('transfer/preview', null, 'guest'), { status: 403 });
   const preview = await call('transfer/preview');
@@ -128,9 +136,9 @@ test('目标未导出的模型或其他文件变化时须重新预览，确认�
   assert.equal(await readFile(other, 'utf8'), '新文件');
 });
 
-test('确认时重新核对所选文件，替换成另一份有效包后不能用原预览继续', async t => {
+testRestore('确认时重新核对所选文件，替换成另一份有效包后不能用原预览继续', async (t, transfer) => {
   const { open, file, source, save } = await setup(t);
-  const call = open('target');
+  const call = open('target', [], {}, undefined, transfer);
   const old = await save(call, '保留', 'b2xk');
   const original = await readFile(file);
   const { token } = await call('transfer/preview', { file: 'ignored' });
@@ -145,7 +153,28 @@ test('确认时重新核对所选文件，替换成另一份有效包后不能�
   assert.equal((await call('notes/list'))[0].title, '保留');
 });
 
-test('确认先停止受理，等发送和在途写入提交后发现冲突，保留回执并恢复调度', { timeout: 10000 }, async t => {
+test('跨版本恢复整理记录期间同一路径换成另一份有效包，保留原笔记和原件并要求重新预览', async t => {
+  const { open, source, save } = await setup(t);
+  let changed = false;
+  const target = open('target', [], {}, async () => {
+    if (!changed) await source('transfer/export', ['草稿']);
+    changed = true;
+  }, convertNotes);
+  const old = await save(target, '保留', 'b2xk');
+  const { token } = await target('transfer/preview');
+  await assert.rejects(target('transfer/import', { token }), { status: 409, message: /导出包.*重新预览/ });
+  assert.deepEqual((await target('notes/list')).map(row => row.title), ['保留']);
+  assert.equal(await target('attachments/read', { ref: old }), 'b2xk');
+  const latest = await target('transfer/preview');
+  assert.equal(latest.conversion.incoming[0].fields.title, '草稿');
+  assert.equal(await target('transfer/import', { token: latest.token }), 2);
+  const [note] = await target('notes/list');
+  assert.equal(note.title, '草稿');
+  assert.equal(await target('attachments/read', { ref: note.photo }), 'ZHJhZnQ=');
+  assert.equal(await target('attachments/read', { ref: old }), null);
+});
+
+testRestore('确认先停止受理，等发送和在途写入提交后发现冲突，保留回执并恢复调度', async (t, transfer) => {
   const { open } = await setup(t);
   const { createPushModule, registerPush } = require('../src/packages/push');
   const entered = Promise.withResolvers();
@@ -185,7 +214,7 @@ test('确认先停止受理，等发送和在途写入提交后发现冲突，�
       return { status: 'accepted', receipt: signal.aborted ? '发送被中止' : '已收' };
     },
   }], { reliable: true });
-  const call = open('target', [writer, push]);
+  const call = open('target', [writer, push], {}, undefined, transfer);
   t.signal.addEventListener('abort', () => release.resolve(), { once: true });
   await call('work/post');
   await sent.promise;
@@ -213,7 +242,7 @@ test('桌面 App 取消原生文件选择保持原资料，确认使用用户选
   assert.deepEqual(report, { canceled: null, unchanged: '原笔记', imported: '公开笔记', dialogs: 2 });
 });
 
-test('取消和整理记录失败都保留原笔记、附件及执行计划，下一次仍自动触发', { timeout: 10000 }, async t => {
+testRestore('取消和整理记录失败都保留原笔记、附件及执行计划，下一次仍自动触发', async (t, transfer) => {
   const { createTasksModule } = require('../src/packages/tasks');
   const { InvalidDraft } = require('../src/packages/extension-contract');
   const { planClock } = require('./fixtures/plan-clock.cjs');
@@ -224,7 +253,7 @@ test('取消和整理记录失败都保留原笔记、附件及执行计划，�
   const tasks = createTasksModule([{ name, run({ id }) { due.resolve(id); } }], { clock });
   const call = open('target', [tasks], { tasks: { createPlan: 'local', listPlans: 'local' } }, () => {
     throw new InvalidDraft('记录整理失败');
-  });
+  }, transfer);
   const old = await save(call, '原笔记', 'b2xk');
   const plan = await call('tasks/createPlan', { name, kind: 'daily', time: '09:00', timeZone: 'Asia/Shanghai' });
   const canceled = await call('transfer/preview');

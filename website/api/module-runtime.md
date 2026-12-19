@@ -94,7 +94,9 @@ interface ModelSnapshot {
     token: string, models: Record<string, number>, files: string[]
   }
   cancelReplacement?(token: string): void
-  confirmReplacement?(token: string): { file: string, version: string }
+  confirmReplacement?(token: string, recheck?: (file: string, version: string) => void): {
+    file: string, version: string
+  }
   withAttachments?(records: Iterable<SnapshotRecord>): Iterable<SnapshotRecord>
   previewCredentials?(entries: unknown): string[]
   restoreCredentials?(entries: unknown): Promise<void>
@@ -115,6 +117,8 @@ interface ModelSnapshot {
 核心为获准预览的 Transfer 操作提供 `validateReplacement(records)`。[跨资料版本转换](../extensions/transfer/api.md#conversion)后，传入待导入的全部记录和附件原件。该方法在独立内存数据库中按当前模型校验记录及附件，成功返回 `undefined`，资料错误抛出 `InvalidDraft`。预览不会执行恢复回调或影响当前集合。
 
 启用预览后，核心为 Transfer 的对应管理操作分别提供预览、取消和确认方法。桌面端的 `selectedFile` 是宿主选中的文件，取消时为 `null`。独立 Server 省略该字段。`previewReplacement` 关联选定的文件和版本，返回一次性标识、目标模型计数及将移除的其他文件和目录名。`cancelReplacement` 使标识失效。`confirmReplacement` 核对目标资料版本并取回文件和预览时的版本。页面通过 [Transfer 模块操作](../extensions/transfer/api.md#preview) 调用，不会得到宿主文件路径。
+
+`confirmReplacement(token, recheck?)` 的可选回调在恢复回调结束、提交替换之前同步执行，接收预览时的文件路径和版本。Transfer 用它检查整理记录期间文件是否被替换。回调抛错时，核心丢弃暂存资料。
 
 在用户确认整份替换后可以调用 `replaceAll()`。每次模块操作仅可调用一次。它返回逐条写入新资料的函数，先前取得的集合、已开始读取的快照迭代器和写入函数随即失效。需要继续读取或写入时，请重新取得集合或迭代器。
 

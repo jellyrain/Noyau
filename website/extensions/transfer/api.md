@@ -39,7 +39,7 @@ function createTransferModule(options: {
 | `credentials` | 设为 `true` 时须注册 [Credentials](../credentials/api.md)。此时 `exportCredentials` 与 `import` 都是[独立授权的管理操作](../../api/product-entry.md#management-access)，默认仅后台可用。省略时使用原有导入方式，只接受不含托管凭据的包。 |
 | `confirmImport` | 设为 `true` 时，`preview`、`cancelImport`、`import` 分别按管理操作授权。即使导入空目录也须先预览。默认沿用原导入方式。 |
 | `dataVersion` | 产品资料版本，须为正的安全整数，默认为 `1`。导入时与包中的资料版本核对。 |
-| `conversion` | 预览旧资料版本的包时使用的[转换步骤和展示字段](#conversion)。需要 `confirmImport: true`。 |
+| `conversion` | 预览和确认恢复旧资料版本的包时使用的[转换步骤和展示字段](#conversion)。需要 `confirmImport: true`。 |
 | `requireEncryption` | 接收本次选择的标记，返回 `true` 时必须提供非空口令。省略时由调用方选择是否加密。 |
 | `fields` | 按 `模块标识:模型名称` 列出字段及其导出标记。每个字段可使用固定标记，也可根据当前快照记录的 `model`、`ref`、`fields` 返回标记。 |
 
@@ -47,7 +47,7 @@ function createTransferModule(options: {
 
 ### conversion {#conversion}
 
-包内的 `dataVersion` 只表示资料版本。产品更新程序时，资料版本可以保持不变。包格式 2 和 3 都支持跨版本预览，格式 1 缺少完整性校验，须先在支持该资料版本的产品中导入空目录并重新导出。
+包内的 `dataVersion` 只表示资料版本。产品更新程序时，资料版本可以保持不变。包格式 2 和 3 都支持跨版本恢复，格式 1 缺少完整性校验，须先在支持该资料版本的产品中导入空目录并重新导出。
 
 | 参数 | 用途 |
 | --- | --- |
@@ -136,7 +136,9 @@ type Preview = {
 
 启用 `confirmImport` 后，授权页面传入 `{ token: string, passphrase?: string }`。加密包确认时须再次传入口令。成功时 `data` 为导入对象数，包含去重的原件。确认会等待后台工作收尾，请通过页面请求发起。后台函数内不能等待自己停止。
 
-预览后目标资料或包文件发生变化时，原确认失效。请重新预览，将变化展示给用户。`replace: true` 不能跳过检查。[运行示例](../../examples/extensions/transfer.md#导入已有资料的目录)
+跨版本恢复时，运行端先停止受理新工作，等在途写入和发送结束，重新核对资料目录和包文件，再执行同一组转换步骤。运行端核对完整的转换结果，包括 `previewFields` 未列出的字段。成功时返回转换后的对象数，包含去重的附件原件。例如包内原有两条记录，转换后只保留一条且没有附件，返回 `1`。
+
+预览后目标资料、包文件或转换结果发生变化时，原确认失效。包括在等待期间保存的业务记录、刚取得的渠道回执，以及整理记录期间被替换的文件。请重新预览，将变化展示给用户。`replace: true` 不能跳过检查。[运行跨版本恢复示例](../../examples/extensions/transfer.md#conversion)
 
 ### 未启用预览的产品
 

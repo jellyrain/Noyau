@@ -108,7 +108,7 @@ export interface ModelSnapshot {
   previewRestore?(record: SnapshotRecord): RestoreEffect | undefined;
   validateReplacement?(records: Iterable<SnapshotRecord>): void;
   previewReplacement?(file: string, version: string): { token: string; models: Record<string, number>; files: string[] };
-  confirmReplacement?(token: string): { file: string; version: string };
+  confirmReplacement?(token: string, recheck?: (file: string, version: string) => void): { file: string; version: string };
   cancelReplacement?(token: string): void;
   withAttachments?(records: Iterable<SnapshotRecord>): Iterable<SnapshotRecord>;
   previewCredentials?(entries: unknown): string[];
