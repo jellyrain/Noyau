@@ -20,6 +20,7 @@ import DocIndex from '../.vitepress/theme/DocIndex.vue'
 - [Operation](./product-entry.md#operation) 定义读写操作
 - [managementAccess](./product-entry.md#management-access) 设置管理权限
 - [callOperation()](./client.md#call-operation) 从页面调用操作
+- [watchOperation()](./client.md#watch-operation) 订阅查询结果
 - [OperationError](./client.md#operation-error) 处理请求失败
 
 </section>
@@ -130,6 +131,9 @@ import DocIndex from '../.vitepress/theme/DocIndex.vue'
 - [createAttachmentsModule()](../extensions/attachments/api.md#createattachmentsmodule) 附件与离线原件 · [HTTP](../extensions/attachments/http.md)
 - [createCacheModule()](../extensions/cache/api.md#createcachemodule) 缓存容量与清理 · [HTTP](../extensions/cache/http.md)
 - [createThemeModule()](../extensions/theme/api.md#createthememodule) 主题切换与同步 · [HTTP](../extensions/theme/http.md)
+- [createSettingsModule()](../extensions/settings/api.md#create-settings-module) 自定义设置 · [HTTP](../extensions/settings/http.md)
+- [createLogsModule()](../extensions/logs/api.md#create-logs-module) 本机日志 · [HTTP](../extensions/logs/http.md)
+- [createDiagnosticsModule()](../extensions/diagnostics/api.md#create-diagnostics-module) 诊断包 · [HTTP](../extensions/diagnostics/http.md)
 - [createCredentialsModule()](../extensions/credentials/api.md#createcredentialsmodule) 凭据存储与迁移 · [HTTP](../extensions/credentials/http.md)
 - [createUpdatesModule()](../extensions/updates/api.md#createupdatesmodule) 检查与下载更新 · [HTTP](../extensions/updates/http.md)
 - [createPushModule()](../extensions/push/api.md#createpushmodule) 即时发送与可靠推送 · [HTTP](../extensions/push/http.md)
@@ -144,6 +148,10 @@ import DocIndex from '../.vitepress/theme/DocIndex.vue'
 
 - [every()](../extensions/tasks/api.md#every) 按间隔触发任务
 - [tasks.list](../extensions/tasks/api.md#tasks-list) 查询执行结果
+- [TaskContext.report()](../extensions/tasks/api.md#report) 报告业务阶段和进度
+- [tasks.detail](../extensions/tasks/api.md#tasks-detail) 按任务标识查询每次执行的经过
+- [tasks.sourcePlans](../extensions/tasks/api.md#source-plans) 核对同一任务的来源计划
+- [tasks.cancel](../extensions/tasks/api.md#tasks-cancel) 请求正在运行的任务停止
 - [taskHistoryFields()](../extensions/tasks/api.md#task-history-fields) 备份任务记录
 - [transfer.export](../extensions/transfer/api.md#export) 导出备份
 - [transfer.preview](../extensions/transfer/api.md#preview) 预览导入影响
@@ -151,6 +159,7 @@ import DocIndex from '../.vitepress/theme/DocIndex.vue'
 - [transfer.cancelImport](../extensions/transfer/api.md#cancel-import) 取消导入
 - [transfer.import](../extensions/transfer/api.md#import) 导入资料
 - [registerPush()](../extensions/push/api.md#register-push) 登记可靠推送
+- [listTaskPushIds()、getPushSourceTask()](../extensions/push/api.md#source) 在任务与可靠推送之间双向查询
 - [pushHistoryFields()](../extensions/push/api.md#history-fields) 备份推送历史
 - [clearPushHistory()](../extensions/push/api.md#clear-history) 清理推送历史
 - [receiveVerifiedEvent()](../extensions/push-qq-bot/api.md#receive-event) 接收 QQ 事件
@@ -203,6 +212,9 @@ import DocIndex from '../.vitepress/theme/DocIndex.vue'
 - [attachments](../extensions/attachments/http.md#保存和读取) 保存和读取附件 · save、read
 - [cache](../extensions/cache/http.md) 读写缓存设置 · stats、setCapacity、clear
 - [theme](../extensions/theme/http.md) 读取和切换主题 · current、select
+- [settings](../extensions/settings/http.md) 读写和重置自定义设置 · get、set、resetData、resetLocal、resetDesktop、resetServer
+- [logs](../extensions/logs/http.md) 记录和筛选本机日志 · write、list
+- [diagnostics](../extensions/diagnostics/http.md) 导出脱敏诊断包 · export
 - [transfer](../extensions/transfer/http.md) 备份 · export、exportCredentials、preview、cancelImport、import
 
 </section>

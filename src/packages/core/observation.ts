@@ -4,7 +4,7 @@ export class ModuleObservation {
   revision = randomUUID();
   private waiters = new Set<() => void>();
 
-  constructor(readonly operations: ReadonlySet<string>) {}
+  constructor(readonly operations: ReadonlySet<string>, readonly inputs: ReadonlySet<string> = new Set()) {}
 
   changed() {
     this.revision = randomUUID();

@@ -104,6 +104,47 @@ node src/examples/plans/index.cjs
 
 每日和每周计划也可这样设置。比如在上海时间每天 9 点检查，停机三天后在上午 11 点由使用 UTC 的独立 Server 接管。默认只补当天上午 9 点的检查，下一次仍在上海时间次日上午 9 点。设备从休眠中唤醒也遵循相同规则。可以通过 [`lastScheduledAt` 和 `lastRunId`](../../extensions/tasks/api.md#plans) 核对补的是哪一次。
 
+### 按计划时间排查漏发 {#plan-history}
+
+假设上海时间 6 月 4 日上午 9 点没有收到提醒。先查看当时的安排，再用任务标识核对检查结果。在构建后的仓库根目录运行以下用例。它会用临时资料目录和可控时钟重现当天的情况。
+
+```sh
+node --test --test-name-pattern="上海每天九点停机三天" tests/plans.test.cjs
+```
+
+桌面 App 创建两条上海时间每天上午 9 点的计划。三天后，使用 UTC 时钟的独立 Server 在上海时间上午 11 点接管。查看输出中的 `caughtUp`。第一条计划的 `scheduledAt` 是 `1780534800000`（9 点），`acceptedAt` 是 `1780542000000`（11 点）。`status` 为 `catchUp`，用 `runId` 能在 `checks` 里找到同一条检查。第二条计划选择了跳过，没有对应任务。
+
+要查询你自己的记录，打开[检查更新示例](#daily)的本机页面，在控制台运行以下代码。表中会列出当前计划，复制要排查的计划标识。
+
+```js
+async function query(operation, input) {
+  const response = await fetch('/api/modules/tasks/' + operation, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  if (!response.ok) throw new Error(await response.text())
+  return (await response.json()).data
+}
+console.table(await query('listPlans', null))
+```
+
+在同一个控制台继续执行以下代码。按提示粘贴标识并输入带时区偏移的时间。
+
+```js
+const id = prompt('计划标识')
+const at = Date.parse(prompt('计划时刻', '2026-06-04T09:00:00+08:00'))
+const result = await query('planHistory', { id, at })
+console.log(result)
+if (result.runId) {
+  const task = await query('detail', { id: result.runId })
+  console.table(task.attempts)
+}
+```
+
+若当时按策略跳过，`status` 为 `skipped`、`reason` 为 `skip`，`runId` 为 `null`。如果计划是在示例时刻之后创建的，结果为 `unknown`，表示无法判断。换成计划创建后的实际到期时间再查。查询不会启动新的检查。
+
+示例分别给 `listPlans`、`planHistory` 和 `detail` 授予了 `'local'` 权限。遇到 HTTP 403 时，检查产品入口是否为当前访问方式授权了对应操作。[查看全部状态和原因](../../extensions/tasks/api.md#plan-history)
+
 ### 合并等待中的日常检查与全量检查 {#merge}
 
 沿用本页开头的 `journal` 模块，在 `product.cjs` 中替换 `const tasks` 的声明，保留原来的导出。下面的「同步」和「检查更新」共用一组。「同步」执行时提交两次检查，这样两次请求都能在检查开始前受理。
@@ -170,9 +211,117 @@ node --test tests/plan-restore.test.cjs
 
 复制到自己的项目时，把 `../../packages/` 下的 `extension-contract`、`tasks`、`push` 和 `transfer` 换成对应的 `@rain-noyau` 包名，按产品需要替换更新检查逻辑。页面可通过[模块操作](../../extensions/tasks/api.md#plans)或 [HTTP 端点](../../extensions/tasks/http.md#plans)管理计划。
 
+## 查看一次检查执行到了哪一步 {#progress}
+
+按[准备示例](../notes.md#准备示例)构建仓库后，在仓库根目录运行以下命令。
+
+```sh
+node src/examples/plans/index.cjs
+```
+
+打开终端打印的本机地址，用默认范围点击「立即运行」。复制页面返回的任务标识。等「检查记录」出现结果后，在页面控制台执行以下代码，在弹窗里粘贴标识。
+
+```js
+async function detail(id) {
+  const response = await fetch('/api/modules/tasks/detail', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id }),
+  })
+  if (!response.ok) throw new Error(await response.text())
+  return (await response.json()).data
+}
+const check = await detail(prompt('任务标识'))
+console.table(check.attempts)
+console.log(check.attempts.at(-1)?.progress)
+```
+
+首次正常完成时，表中只有一行，`attempt` 为 `1`，`status` 为 `completed`。用仓库自带的版本文件检查正式版，最后的进度为 `{ stage: '已保存检查结果', completed: 1, result: '发现新版本 2' }`。停服后重新启动，再用同一个标识查询，仍能读到这次检查。
+
+进度由[示例的产品入口](#在自己的产品中接入)报告。任务在读取版本前先调用 `await report({ stage: '读取版本', completed: 0 })`。检查完成时，先等待保存成功，再报告本次检查的版本数和结果。
+
+```js
+await call('checks', 'save', { runId: id, checkedAt: clock?.now() ?? Date.now(), result, releases })
+await report({ stage: '已保存检查结果', completed: releases.length, result })
+```
+
+页面可查询详情是因为示例在 `managementAccess.tasks` 中设置了 `detail: 'local'`。如果只允许查看列表，直接请求详情会返回 HTTP 403。遇到 `unconfirmed` 时，按任务标识核对「检查记录」。即使任务中途抛错，已经保存的检查结果仍然有效。
+
+## 取消检查并核对超时后的结果 {#cancel}
+
+沿用本页开头的 `journal` 模块，把 `product.cjs` 中从 `const tasks` 开始的内容替换为以下代码。每次检查先保存一条记录。普通检查可以在等待下一步时中止。传入「收尾」时，用两秒钟模拟一项已经开始、必须等它完成的工作。
+
+```js [product.cjs]
+const { setTimeout: delay } = require('node:timers/promises')
+const tasks = createTasksModule([{
+  name: '检查',
+  timeoutMs: 1500,
+  async run({ id, input, signal, call, report }) {
+    await call('journal', 'save', { text: '已检查第一项', trigger: id })
+    await report({ stage: '已保存', completed: 1 })
+    if (input === '收尾') await delay(2000)
+    else await delay(5000, undefined, { signal })
+  },
+}])
+
+module.exports = {
+  page: join(__dirname, 'ui'),
+  modules: [journal, tasks],
+  managementAccess: { tasks: { run: 'local', cancel: 'local', detail: 'local' } },
+}
+```
+
+重新运行 `node server.cjs`。在本机页面控制台执行下面的代码。第一次在进度保存后请求取消，第二次等待超时，第三次让任务在超时后完成收尾。
+
+```js
+async function task(operation, input) {
+  const response = await fetch('/api/modules/tasks/' + operation, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  if (!response.ok) throw new Error(await response.text())
+  return (await response.json()).data
+}
+
+async function checkStop(input) {
+  const id = await task('run', { name: '检查', input })
+  let requested = false
+  while (true) {
+    const { status, attempts } = await task('detail', { id })
+    const current = attempts.at(-1)
+    if (status !== 'pending' && status !== 'running') {
+      return { id, status, request: current?.stopRequest?.reason, timedOutAt: current?.timedOutAt, durationMs: current?.durationMs }
+    }
+    if (input === '取消' && current?.progress && !requested) {
+      requested = await task('cancel', { id })
+    }
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+}
+console.table([await checkStop('取消'), await checkStop('超时'), await checkStop('收尾')])
+```
+
+| 检查 | `request` | 最终 `status` |
+| --- | --- | --- |
+| 取消 | `cancel` | `stopped` |
+| 超时 | `timeout` | `stopped` |
+| 收尾 | `timeout` | `completed` |
+
+第三次检查在约 1.5 秒时收到停止请求，约 2 秒后才完成。用[前面的查询](#查询运行记录)查看 `journal`，三个标识都有一条「已检查第一项」记录。如果在停止请求保存后强退，接管端会保留最后进度和请求原因，把任务结果记为 `unconfirmed`，即使声明了 `safeToRetry` 也不会自动重跑。
+
+如果一段同步工作阻塞了事件循环，计时器可能来不及请求停止。要在本地复现，可以在上方 `run` 开头加上这段代码。它会阻塞整个运行端两秒，仅用于演示。
+
+```js
+if (input === '同步') {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000)
+  return
+}
+```
+
+重启后，在本机页面控制台运行 `await checkStop('同步')`。你会看到 `durationMs` 至少为 `2000`，`timedOutAt` 有值，`request` 为 `undefined`，最终状态为 `completed`。
+
 ## 让中断的任务安全重试
 
-如果记录已保存，而进程在任务完成状态写入前退出，接管端会将该标识列为 `unconfirmed`。要让接管端自动重试，先把上例中 `journal.operations.save` 改为按标识保存一次，再为任务声明 `safeToRetry: true`。
+如果记录已保存，而进程在任务完成状态写入前退出，接管端默认会将该标识列为 `unconfirmed`。要让接管端自动重试没有停止请求的任务，先把本页开头的 `journal.operations.save` 改为按标识保存一次，再为任务声明 `safeToRetry: true`。
 
 ```js
 journal.operations.save = (draft, use) => {
@@ -195,6 +344,75 @@ module.exports = { page: join(__dirname, 'ui'), modules: [journal, recoverableTa
 查询标识与写入记录在同一次模块操作中提交。即使接管端再次调用 `run`，同一标识也只有一条运行记录。用前面的两张表核对，业务记录的 `trigger` 对应任务的 `id`。任务表出现 `completed` 后，下一端会跳过这次触发。
 
 如果任务还会发送消息，请先确认重试时能避免重复发送。按任务标识只保存一次运行记录，仍可能在重试时再次调用推送渠道。遇到回执丢失时，先[核对发送记录](./push.md#push-result)。
+
+### 核对业务结果后手动重试 {#retry}
+
+沿用本页开头的 `Entry` 和 `journal`，将 `product.cjs` 中从 `const tasks =` 开始的部分替换为以下代码。这次模拟业务记录已经保存，任务在返回前抛错。
+
+```js [product.cjs]
+journal.operations.save = (draft, use) => {
+  const entries = use(Entry)
+  if (entries.count({ trigger: draft.trigger })) return false
+  entries.create(draft)
+  return true
+}
+
+const tasks = createTasksModule([{
+  name: '记录检查',
+  safeToRetry: true,
+  async run({ id, input, call, report }) {
+    const created = await call('journal', 'save', { text: input.text, trigger: id })
+    await report({ stage: created ? '已保存' : '已核对原记录' })
+    if (created && input.interrupt) throw new Error('保存后中断')
+  },
+}])
+
+module.exports = {
+  page: join(__dirname, 'ui'),
+  modules: [journal, tasks],
+  managementAccess: { tasks: { run: 'local', detail: 'local', retry: 'local' } },
+}
+```
+
+重新运行 `node server.cjs`，在本机产品页控制台发起第一次检查。等待任务停止，再分别读回执行经过和业务记录。
+
+```js
+async function post(module, operation, input = null) {
+  const response = await fetch('/api/modules/' + module + '/' + operation, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  if (!response.ok) throw new Error(await response.text())
+  return (await response.json()).data
+}
+
+async function result(id) {
+  while (true) {
+    const detail = await post('tasks', 'detail', { id })
+    if (!['pending', 'running'].includes(detail.status)) return detail
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+}
+
+const name = '记录检查'
+const id = await post('tasks', 'run', { name, input: { text: '甲', interrupt: true } })
+const first = await result(id)
+console.log(first.status, first.attempts[0].error)
+console.table((await post('journal', 'list')).filter(row => row.trigger === id))
+```
+
+终端和控制台中会出现「保存后中断」。任务状态是 `unconfirmed`，业务表中已有一条「甲」。确认可以重试后，继续执行下面的代码。
+
+```js
+const attempt = first.attempts.at(-1).attempt
+console.log(await post('tasks', 'retry', { id, attempt }))
+console.table((await result(id)).attempts)
+const nextId = await post('tasks', 'run', { name, input: { text: '乙' } })
+console.log(nextId !== id, (await result(nextId)).status)
+console.table((await post('journal', 'list')).filter(row => [id, nextId].includes(row.trigger)))
+```
+
+重试返回 `true`，原标识下有两次执行。第一次为 `unconfirmed`，第二次为 `completed`，进度为「已核对原记录」。新触发返回另一个标识，最终表中「甲」和「乙」各有一条。若重试返回 `false`，请重新查询详情，核对最近一次执行。[查看重试条件](../../extensions/tasks/api.md#tasks-retry)
 
 [任务方法与状态](../../extensions/tasks/api.md) · [HTTP 端点](../../extensions/tasks/http.md)
 

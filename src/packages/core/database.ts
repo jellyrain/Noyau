@@ -13,8 +13,8 @@ import { registerModules, type RegisteredModule, type RegisteredOperation } from
 import type { ModuleObservation } from './observation';
 import { directoryLockFiles, type DirectoryLock } from './directory-lock';
 
-function openStorage(directory: string, modules: readonly RegisteredModule[], migrating = false) {
-  const db = new DatabaseSync(join(directory, 'noyau.sqlite'), { enableForeignKeyConstraints: true });
+function openStorage(directory: string | null, modules: readonly RegisteredModule[], migrating = false) {
+  const db = new DatabaseSync(directory === null ? ':memory:' : join(directory, 'noyau.sqlite'), { enableForeignKeyConstraints: true });
   const collections = new Map<RegisteredModule, Map<Model, StoredModel>>();
   const sources = new Map<string, { collection: StoredModel; model: Model; owner: RegisteredModule }>();
   let attachments;
@@ -59,7 +59,7 @@ function openStorage(directory: string, modules: readonly RegisteredModule[], mi
   }
   function directoryHasData() {
     const internalFiles = new Set(['noyau.sqlite', 'noyau.sqlite-journal', ...directoryLockFiles]);
-    if (readdirSync(directory).some(file => !internalFiles.has(file))) return true;
+    if (directory !== null && readdirSync(directory).some(file => !internalFiles.has(file))) return true;
     return tables().some(name => db.prepare('SELECT 1 FROM "' + name.replaceAll('"', '""') + '" LIMIT 1').get());
   }
   return { db, collections, sources, attachments, directoryHasData, modelCounts };
@@ -122,11 +122,12 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
   }
   let live: ReturnType<typeof openStorage> | undefined = reopen(migrating);
   async function transaction<Result>(module: RegisteredModule, run: (use: UseModel, snapshot: ModelSnapshot) => Result | Promise<Result>,
-    mode: 'read' | 'write' = 'write', operation?: RegisteredOperation) {
+    mode: 'read' | 'write' = 'write', { operation, runId }: { operation?: RegisteredOperation; runId?: string } = {}) {
     const original = live ??= reopen();
     let current = original;
     let stage: string | undefined;
     let confirmed: string | undefined;
+    let recheckPackage: (() => void) | undefined;
     let modified = module === credentials && (operation === module.operations.get('set') || operation === module.operations.get('remove'));
     let active = true;
     const changed = new Set<ModuleObservation>();
@@ -291,9 +292,25 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
         checkActive();
         return inspect(entries);
       };
-      snapshot.previewRestore = record => {
+      snapshot.previewRestore = (record, converted) => {
         checkActive();
-        if (module.snapshotModels.has(record.model)) return source(record.model).owner.previewRestore?.(record);
+        if (module.snapshotModels.has(record.model)) return source(record.model).owner.previewRestore?.(record, converted);
+      };
+      snapshot.validateReplacement = records => {
+        checkActive();
+        const copy = openStorage(null, modules);
+        try {
+          copy.db.exec('BEGIN');
+          for (const { model, ref, fields } of records) {
+            if (!module.snapshotModels.has(model) && !(includeAttachments && model === 'attachments:original')) {
+              throw new InvalidDraft('模块未声明快照模型：' + model);
+            }
+            copy.sources.get(model)!.collection.restore(ref, fields);
+          }
+          copy.attachments?.checkAll(true);
+        } finally {
+          copy.db.close();
+        }
       };
       snapshot.previewReplacement = (file, version) => {
         checkActive();
@@ -307,11 +324,12 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
       checkActive();
       takePreview(token);
     };
-    if (authorized('import')) snapshot.confirmReplacement = token => {
+    if (authorized('import')) snapshot.confirmReplacement = (token, recheck) => {
       checkWritable();
       const selected = takePreview(token);
       confirmed = selected.target;
       checkTarget(confirmed);
+      if (recheck) recheckPackage = () => recheck(selected.file, selected.version);
       return { file: selected.file, version: selected.version };
     };
     if (authorized('exportCredentials') && credentials?.exportCredentials) {
@@ -347,7 +365,7 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
         const register = push.registerPush;
         use.registerPush = input => {
           checkWritable();
-          return requireSuccess(() => register(input, scopedUse(push)));
+          return requireSuccess(() => register(input, scopedUse(push), runId));
         };
       }
       const result = await run(use, snapshot);
@@ -357,11 +375,12 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
         checkWrites();
       }
       if (restored.size) current.attachments?.checkAll(includeAttachments);
-      if (confirmed) checkTarget(confirmed, stage);
       if (tasks?.scheduleRestoredPlans && restored.has(tasks)) {
         if (tasks.scheduleRestoredPlans(scopedUse(tasks)) !== undefined) throw new Error('恢复计划须同步完成');
         checkWrites();
       }
+      if (confirmed) checkTarget(confirmed, stage);
+      recheckPackage?.();
       if (current !== original) {
         current.db.exec('COMMIT');
         current.db.close();

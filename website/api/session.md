@@ -32,6 +32,7 @@ type MigrationStep = (
 
 ```ts
 function openProduct(product: HostProduct, directory: string, options?: MigrationOptions & {
+  host?: 'desktop' | 'server'
   selectImportFile?(): Promise<string | null>
 }): ProductSession
 
@@ -47,6 +48,7 @@ interface MigrationOptions {
 
 | 选项 | 何时传入 |
 | --- | --- |
+| `host` | 自行实现宿主时，传入 `'desktop'` 或 `'server'`，供模块通过 `context.host` 区分运行端。`runDesktop()` 和 `serve()` 自动传入。省略时只能访问[自定义设置](../extensions/settings/api.md)中的随资料设置和两端共用的本机设置，[诊断包](../extensions/diagnostics/api.md)中的 `environment.host` 为 `null`。 |
 | `portable` | 在便携目录首次打开时传入，记录实际路径。也可在这里提供[用户选择](#portable)回调。 |
 | `retryMigration` | 迁移失败并恢复后，用户明确选择重试时传入 `true`。 |
 | `upgradeId` | 由[固定入口](./launcher.md#launch-product)启动候选程序时，将收到的标识原样传入。 |

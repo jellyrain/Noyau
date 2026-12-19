@@ -25,6 +25,8 @@ pnpm add --save-exact @rain-noyau/push@0.7.1
 
 可靠推送按渠道、目标和 `dedupKey` 去重。相同内容返回原记录，正文冲突会撤销本次保存。登记成功后还要查投递状态。
 
+任务调用业务操作登记消息时，框架会在同一笔保存中记录首次登记的任务标识。通过 [getPushSourceTask()](./api.md#source) 查回任务，或用 [listTaskPushIds()](./api.md#source) 查看它登记的消息。[从计划追到回执，再从消息反查任务](../../examples/update-reminders.md#trace)
+
 ## 渠道管理 {#managed}
 
 开启 `managed` 后，可通过[渠道配置与测试](./api.md#managed)读取渠道、配置目标、切换启用状态或试发消息。两端需保持一致的管理选项。
@@ -35,7 +37,11 @@ pnpm add --save-exact @rain-noyau/push@0.7.1
 
 ## 回执与重试 {#push-result}
 
-`accepted` 表示渠道已接受，`unconfirmed` 表示结果待确认。渠道不支持按提醒编号去重时，请先在接收端核对。详见[重试条件](./api.md#retry)。
+先用 `listPushRecords()` 找到可靠推送的消息编号。要了解一次重试前发生了什么，在产品入口为本机页面声明 `managementAccess: { push: { detail: 'local' } }`，再调用 [getPushDetail({ id })](./api.md#detail) 核对每次投递的时间和回执。[查看排查示例](../../examples/extensions/push.md#detail)
+
+`accepted` 表示渠道已受理，无法据此判断收件人是否已读。`unconfirmed` 表示发送结果待确认，请先核对渠道的接收记录。详见[重试条件](./api.md#retry)。
+
+如果只有一条可靠推送明确失败，可以单独授权 `retry: 'local'`，让用户选中这条记录并调用 [retryPush({ id, attempts })](./api.md#manual-retry)。重试沿用原消息，不会重新执行业务检查或重发其他消息。[运行手动重试示例](../../examples/extensions/push.md#manual-retry)
 
 <span id="handoff"></span><span id="restore-history"></span>接管同一目录会继续处理待发消息。从备份恢复的提醒停止自动投递。
 

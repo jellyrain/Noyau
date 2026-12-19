@@ -149,9 +149,15 @@ for (const [from, to, content, direction] of [
   }
 }
 
-test('预览部分标记并确认整份替换中强退后桌面接管，笔记与原图一起保留或一起更换', async t => {
+for (const version of [1, 2]) {
+  test(`从 v1 恢复到 v${version}，整份替换中强退后桌面接管，笔记与原图一起保留或一起更换`,
+    t => interruptedRestore(t, version));
+}
+
+async function interruptedRestore(t, version) {
   const { root, file } = await fixture(t);
   const next = await runHostFixture(process.execPath, 'photo-host.cjs', [join(root, 'source'), gif, file]);
+  if (version === 2) next.notes.forEach(note => { note.title += '的照片'; });
   const source = await openTaskHost(createPhotoTransferProduct(file), join(root, 'source'));
   try {
     const photo = await source.call('attachments', 'save', { content: png });
@@ -168,7 +174,7 @@ test('预览部分标记并确认整份替换中强退后桌面接管，笔记�
       previous.notes.push({ title: '旧笔记', photo, source: '', content: png, original: png });
     } finally { await old.close(); }
     await writeFile(join(directory, 'old.txt'), '原资料');
-    assert.deepEqual(await runHostFixture(process.execPath, 'interrupt-photo-restore.cjs', [directory, file, phase], true), { phase });
+    assert.deepEqual(await runHostFixture(process.execPath, 'interrupt-photo-restore.cjs', [directory, file, phase, String(version)], true), { phase });
     const restored = await runHostFixture(electron, 'photo-host.cjs', [directory]);
     const [expected, removed] = phase === '整理记录' ? [previous, next] : [next, previous];
     assert.deepEqual(restored.notes, expected.notes);
@@ -178,4 +184,4 @@ test('预览部分标记并确认整份替换中强退后桌面接管，笔记�
       assert.equal(await reopened.call('attachments', 'read', { ref: removed.notes[0].photo }), null);
     } finally { await reopened.close(); }
   }
-});
+}
