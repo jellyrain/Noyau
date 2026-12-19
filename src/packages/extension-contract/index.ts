@@ -131,6 +131,8 @@ export interface ModuleRuntime {
 }
 
 export type ActionContext = Pick<ModuleRuntime, 'directory' | 'signal' | 'transaction'> & {
+  readonly page?: string;
+  readonly verificationPage?: string;
   canUpdateInPlace?(product: string, version: string): boolean;
 };
 export type ModuleAction = (input: unknown, context: ActionContext) => Json | void | Promise<Json | void>;

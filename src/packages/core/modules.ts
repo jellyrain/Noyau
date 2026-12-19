@@ -1,7 +1,7 @@
 import type { ManagementAccess, Model, ModuleAction, Operation, ProductEntry, ProductModule } from '@rain-noyau/extension-contract';
 import { ModuleObservation } from './observation';
 
-const moduleId = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
+export const moduleId = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 
 export type RegisteredOperation = { transaction: Operation } | { action: ModuleAction };
 

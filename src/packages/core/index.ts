@@ -200,7 +200,7 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
     let settled: Promise<void> | undefined;
     let failure: { error: unknown } | undefined;
     const context: ActionContext = {
-      directory, canUpdateInPlace,
+      directory, page: product.page, verificationPage: product.verificationPage, canUpdateInPlace,
       signal: shutdown.signal,
       transaction(run) {
         if (!active) return Promise.reject(new Error('模块操作已经结束'));

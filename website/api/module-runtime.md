@@ -8,12 +8,16 @@
 
 ```ts
 type ActionContext = Pick<ModuleRuntime, 'directory' | 'signal' | 'transaction'> & {
+  readonly page?: string
+  readonly verificationPage?: string
   canUpdateInPlace?(product: string, version: string): boolean
 }
 type ModuleAction = (input: unknown, context: ActionContext) => Json | void | Promise<Json | void>
 ```
 
 `actions` 是操作名到 `ModuleAction` 的映射，与同模块的 `operations` 共用名称空间。页面通过 POST 调用，后台任务通过 `call()` 调用。可订阅的读取方法应注册在 `operations` 中。
+
+`context.page` 和 `context.verificationPage` 分别对应产品入口声明的产品页面和验证前端目录。写入[本机日志](../extensions/logs/index.md)等私有文件时，应避开这些目录。
 
 `context.canUpdateInPlace?.(product, version)` 询问运行端能否通过原入口升级指定产品的当前版本。宿主未提供此方法时，按不支持处理。[独立 Server 的更新能力](../extensions/updates/api.md#模块操作)
 
