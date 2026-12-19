@@ -218,6 +218,112 @@ if (preview) {
 [查看预览和口令参数](../../extensions/transfer/api.md#preview) · [在最小笔记中导出并读回附件](../features.md#transfer)
 
 
+## 预览已读进度和将移除的收藏 {#conversion}
+
+旧版从 0 开始记录章节序号，新版从 1 开始显示已读章数。试着只导出「已读」，然后在已有收藏的新版产品中预览这个包。
+
+在装好 Transfer 的[记事页项目](../notepad.md)中，新建以下文件，保留原有 `ui` 目录。脚本启动两个只供本机访问的独立 Server，用临时目录隔开两份示例资料，结束时清理临时目录。
+
+```js [preview.cjs]
+const { mkdtemp, rm } = require('node:fs/promises')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
+const { serve } = require('@rain-noyau/server')
+const { defineModel, InvalidDraft } = require('@rain-noyau/extension-contract')
+const { createTransferModule } = require('@rain-noyau/transfer')
+
+const conversion = {
+  steps: {
+    1: {
+      required: { 'library:reading': ['title', 'chapter'] },
+      convert(records) {
+        return records.map(row => {
+          if (row.model !== 'library:reading') return row
+          const { title, chapter } = row.fields
+          if (!Number.isSafeInteger(chapter) || chapter < 0) {
+            throw new InvalidDraft('章节序号应为非负整数')
+          }
+          return { ...row, fields: { title, progress: chapter + 1 } }
+        })
+      },
+    },
+  },
+  previewFields: {
+    'library:reading': ['title', 'progress'],
+    'library:favorite': ['title'],
+  },
+}
+
+function product(file, dataVersion) {
+  const old = dataVersion === 1
+  const Reading = defineModel('reading', old ? { title: '', chapter: 0 } : { title: '', progress: 0 })
+  const Favorite = defineModel('favorite', { title: '' })
+  const library = {
+    id: 'library',
+    models: [Reading, Favorite],
+    operations: {
+      read(input, use) { return use(Reading).create(input) },
+      star(input, use) { return use(Favorite).create(input) },
+      favorites(_, use) { return use(Favorite).get({}).map(row => row.title) },
+    },
+  }
+  const transfer = createTransferModule({
+    product: 'books', file, dataVersion, defaultTags: ['已读'],
+    confirmImport: true, conversion: old ? undefined : conversion,
+    fields: {
+      'library:reading': { title: ['已读', '目录'], [old ? 'chapter' : 'progress']: ['已读'] },
+      'library:favorite': { title: ['收藏'] },
+    },
+  })
+  return {
+    page: join(__dirname, 'ui'), modules: [library, transfer],
+    managementAccess: { transfer: { preview: 'local', cancelImport: 'local' } },
+  }
+}
+
+async function call(server, path, input = null) {
+  const response = await fetch(server.url + '/api/modules/' + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  })
+  if (!response.ok) throw new Error(await response.text())
+  return (await response.json()).data
+}
+
+async function main() {
+  const root = await mkdtemp(join(tmpdir(), 'books-'))
+  const file = join(root, 'books.jsonl')
+  let source, target
+  try {
+    source = await serve(product(file, 1), join(root, 'old'), 0)
+    target = await serve(product(file, 2), join(root, 'new'), 0)
+    await call(source, 'library/read', { title: '星空', chapter: 6 })
+    await call(source, 'transfer/export', ['已读'])
+    await call(target, 'library/star', { title: '月亮' })
+    const { token, conversion } = await call(target, 'transfer/preview')
+    console.log(conversion.incoming[0].fields)
+    console.log(conversion.removed[0].fields)
+    await call(target, 'transfer/cancelImport', { token })
+    console.log(await call(target, 'library/favorites'))
+  } finally {
+    await source?.close()
+    await target?.close()
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
+main().catch(console.error)
+```
+
+运行 `node preview.cjs`。控制台依次打印转换后的进度、将移除的收藏，以及取消后仍能读到的收藏。
+
+```text
+{ title: '星空', progress: 7 }
+{ title: '月亮' }
+[ '月亮' ]
+```
+
+把导出时的 `['已读']` 改为 `['目录']` 再运行。旧包里只有书名，预览会提示「资料版本 v1 缺少必需字段：library:reading.chapter」。产品只能用包中实际导出的字段转换。若需要直接升级整份原资料目录，请参阅[资料迁移](../../guide/migration.md)。
+
 ## 按条件导出和确认替换
 
 下面的 TypeScript 片段可以分别接入产品入口和前端项目。字段标记由运行端决定，选择哪些标记和凭据则由用户决定。
@@ -286,6 +392,12 @@ type Contents = {
   attachments: number
 }
 type Preview = {
+  conversion?: {
+    from: number
+    to: number
+    incoming: import('@rain-noyau/extension-contract').SnapshotRecord[]
+    removed: import('@rain-noyau/extension-contract').SnapshotRecord[]
+  }
   token: string
   encrypted: boolean
   credentials: { included: string[], referencesOnly: string[] }

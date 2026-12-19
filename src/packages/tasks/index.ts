@@ -1,6 +1,6 @@
 import type { Json, ModuleRuntime, ProductModule } from '@rain-noyau/extension-contract';
 import { acceptRun, claimRuns, Requests, Runs, RunStatus } from './runs';
-import { Plans, planOperations, restorePlans, watchPlans, systemClock, type TaskClock } from './plans';
+import { Plans, planOperations, restoredPlanTime, restorePlans, watchPlans, systemClock, type TaskClock } from './plans';
 
 export type { TaskClock } from './plans';
 
@@ -138,7 +138,10 @@ export function createTasksModule(tasks: readonly TaskDefinition[], { clock = sy
     id: 'tasks',
     models: [Runs, Requests, Plans],
     previewRestore({ model, fields }) {
-      if (model === 'tasks:plan' && (fields.enabled ?? Plans.defaults.enabled)) return 'reschedulePlan';
+      if (model === 'tasks:plan') {
+        restoredPlanTime(fields, clock.now());
+        if (fields.enabled ?? Plans.defaults.enabled) return 'reschedulePlan';
+      }
       const status = fields.status ?? Runs.defaults.status;
       if (model === 'tasks:run' && typeof status === 'string' && restoredStatus.has(status)) return 'skipTask';
     },

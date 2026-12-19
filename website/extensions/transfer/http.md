@@ -20,6 +20,8 @@
 
 启用 `confirmImport: true` 后可用。正文传 `null` 或 `{ passphrase: string }`。桌面 App 显示文件选择器，独立 Server 读取产品指定文件。成功响应的 `data` 是[预览结果](./api.md#preview)，取消选择为 `null`。口令错误、包格式或完整性无效返回 400。
 
+跨资料版本预览另返回 `data.conversion`，包含版本号 `from`、`to` 和按产品声明筛选的 `incoming`、`removed` 记录数组。产品不符、来源资料版本过新、必需字段或转换步骤缺失、结果校验失败时返回 400，正文说明原因。预览和取消分别授权，未获授权返回 403。
+
 ## POST /api/modules/transfer/cancelImport {#cancel-import}
 
 正文传 `{ token: string }`。成功响应的 `data` 为 `null`，预览标识失效。标识不匹配返回 409。
