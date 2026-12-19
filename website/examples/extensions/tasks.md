@@ -334,6 +334,75 @@ module.exports = { page: join(__dirname, 'ui'), modules: [journal, recoverableTa
 
 如果任务还会发送消息，请先确认重试时能避免重复发送。按任务标识只保存一次运行记录，仍可能在重试时再次调用推送渠道。遇到回执丢失时，先[核对发送记录](./push.md#push-result)。
 
+### 核对业务结果后手动重试 {#retry}
+
+沿用本页开头的 `Entry` 和 `journal`，将 `product.cjs` 中从 `const tasks =` 开始的部分替换为以下代码。这次模拟业务记录已经保存，任务在返回前抛错。
+
+```js [product.cjs]
+journal.operations.save = (draft, use) => {
+  const entries = use(Entry)
+  if (entries.count({ trigger: draft.trigger })) return false
+  entries.create(draft)
+  return true
+}
+
+const tasks = createTasksModule([{
+  name: '记录检查',
+  safeToRetry: true,
+  async run({ id, input, call, report }) {
+    const created = await call('journal', 'save', { text: input.text, trigger: id })
+    await report({ stage: created ? '已保存' : '已核对原记录' })
+    if (created && input.interrupt) throw new Error('保存后中断')
+  },
+}])
+
+module.exports = {
+  page: join(__dirname, 'ui'),
+  modules: [journal, tasks],
+  managementAccess: { tasks: { run: 'local', detail: 'local', retry: 'local' } },
+}
+```
+
+重新运行 `node server.cjs`，在本机产品页控制台发起第一次检查。等待任务停止，再分别读回执行经过和业务记录。
+
+```js
+async function post(module, operation, input = null) {
+  const response = await fetch('/api/modules/' + module + '/' + operation, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  if (!response.ok) throw new Error(await response.text())
+  return (await response.json()).data
+}
+
+async function result(id) {
+  while (true) {
+    const detail = await post('tasks', 'detail', { id })
+    if (!['pending', 'running'].includes(detail.status)) return detail
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+}
+
+const name = '记录检查'
+const id = await post('tasks', 'run', { name, input: { text: '甲', interrupt: true } })
+const first = await result(id)
+console.log(first.status, first.attempts[0].error)
+console.table((await post('journal', 'list')).filter(row => row.trigger === id))
+```
+
+终端和控制台中会出现「保存后中断」。任务状态是 `unconfirmed`，业务表中已有一条「甲」。确认可以重试后，继续执行下面的代码。
+
+```js
+const attempt = first.attempts.at(-1).attempt
+console.log(await post('tasks', 'retry', { id, attempt }))
+console.table((await result(id)).attempts)
+const nextId = await post('tasks', 'run', { name, input: { text: '乙' } })
+console.log(nextId !== id, (await result(nextId)).status)
+console.table((await post('journal', 'list')).filter(row => [id, nextId].includes(row.trigger)))
+```
+
+重试返回 `true`，原标识下有两次执行。第一次为 `unconfirmed`，第二次为 `completed`，进度为「已核对原记录」。新触发返回另一个标识，最终表中「甲」和「乙」各有一条。若重试返回 `false`，请重新查询详情，核对最近一次执行。[查看重试条件](../../extensions/tasks/api.md#tasks-retry)
+
 [任务方法与状态](../../extensions/tasks/api.md) · [HTTP 端点](../../extensions/tasks/http.md)
 
 

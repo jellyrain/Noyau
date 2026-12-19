@@ -26,6 +26,12 @@
 
 成功时返回 HTTP 200 和 `{ data, version }`。`data` 为 `true` 表示已记录本次取消请求，为 `false` 表示任务未在运行或已有停止请求。通过 [tasks.detail](./api.md#tasks-detail) 核对实际结束时间和最终状态。
 
+## POST /api/modules/tasks/retry
+
+使用 `Content-Type: application/json` 提交 `{ "id": "tasks:run/…", "attempt": 1 }`。把 `id` 换成任务标识，`attempt` 换成已核对的最近一次执行序号。只接受这两个字段。须单独授予 `managementAccess.tasks.retry` 权限，未获授权返回 HTTP 403。任务不存在、标识无效、序号缺失或不是正的安全整数、传入其他字段时返回 HTTP 400。
+
+成功时返回 HTTP 200 和 `{ data, version }`。`data` 为 `true` 表示已受理重试，完成状态请用 [tasks.detail](./api.md#tasks-detail) 查询。`false` 表示本次没有排队，包括执行序号过期、重复请求和不符合[安全重试条件](./api.md#tasks-retry)的情况。
+
 ## POST /api/modules/tasks/planHistory
 
 用 `Content-Type: application/json` 提交 `{ "id": "tasks:plan/…", "at": 1780534800000 }`。请将示意标识换成实际的计划标识。`at` 是要查询的计划时间，示例对应上海时间 2026 年 6 月 4 日上午 9 点。

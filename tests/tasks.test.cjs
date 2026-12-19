@@ -8,7 +8,7 @@ const test = require('node:test');
 const { DataDirectoryInUseError, openProduct } = require('../src/packages/core');
 const { defineModel } = require('../src/packages/extension-contract');
 const { createTasksModule, every, taskHistoryFields } = require('../src/packages/tasks');
-const { createPushModule } = require('../src/packages/push');
+const { createPushModule, registerPush } = require('../src/packages/push');
 const { updates, reminder } = require('./fixtures/reliable-push-save.cjs');
 const { createTransferModule } = require('../src/packages/transfer');
 const { limitDatabasePages } = require('./fixtures/limited-storage.cjs');
@@ -291,6 +291,190 @@ test('业务保存后任务抛错，重开仍能核对已保存的内容、最�
   } finally { await session.close(); }
 });
 
+test('核对任务后单独授权重试，沿用原任务标识和开始时的合并内容', { timeout: 5000 }, async t => {
+  const { directory, page } = fixture(t);
+  const name = '检查更新';
+  const started = [];
+  const tasks = createTasksModule([{
+    name, safeToRetry: true,
+    merge: (left, right) => [...left, ...right],
+    async run({ id, input, report }) {
+      started.push({ id, input });
+      await report({ stage: '检查', completed: started.length });
+      if (started.length === 1) throw new Error('服务暂时不可用');
+    },
+  }]);
+  const session = openProduct({
+    page, modules: [tasks],
+    managementAccess: { tasks: { run: 'guest', detail: 'guest', retry: 'local' } },
+  }, directory);
+  try {
+    const id = await read(session, 'tasks', 'run', { name, input: ['甲'] });
+    assert.equal(await read(session, 'tasks', 'run', { name, input: ['乙'] }), id);
+    session.startBackground();
+    const settled = () => waitForSettledTasks(module => read(session, module, 'list'), t.signal);
+    assert.deepEqual(await settled(), [{ id, name, status: 'unconfirmed' }]);
+    const detail = () => read(session, 'tasks', 'detail', { id });
+    const [first] = (await detail()).attempts;
+    assert.equal(first.error, '服务暂时不可用');
+    const request = { id, attempt: first.attempt };
+    assert.equal((await post(session, 'tasks', 'retry', request, 'guest')).status, 403);
+    for (const invalid of [null, { id }, { id, attempt: 0 }, { ...request, input: ['丙'] }]) {
+      assert.equal((await post(session, 'tasks', 'retry', invalid, 'local')).status, 400);
+    }
+    assert.deepEqual(started, [{ id, input: ['甲', '乙'] }]);
+    assert.equal(await read(session, 'tasks', 'retry', request, 'local'), true);
+    assert.deepEqual(await settled(), [{ id, name, status: 'completed' }]);
+    assert.deepEqual(started, [{ id, input: ['甲', '乙'] }, { id, input: ['甲', '乙'] }]);
+    const { attempts } = await detail();
+    assert.equal(attempts.length, 2);
+    assert.deepEqual(attempts[0], first);
+    assert.deepEqual(attempts[1].progress, { stage: '检查', completed: 2 });
+    assert.equal(attempts[1].status, 'completed');
+  } finally { await session.close(); }
+});
+
+test('业务保存后异常，重开核对并重试原任务只计入一次奖励、发送一次提醒', { timeout: 5000 }, async t => {
+  const { directory, page } = fixture(t);
+  const Award = defineModel('award', { task: '', points: 0 }, { unique: [['task']] });
+  const awards = { id: 'awards', models: [Award], operations: {
+    grant(task, use) {
+      use(Award).insertIgnore(['task'], { task, points: 10 });
+      return registerPush(use, { channel: 'inbox', target: '甲', message: '获得 10 积分', dedupKey: task });
+    },
+    list(_, use) { return use(Award).get({}).map(({ task, points }) => ({ task, points })); },
+  } };
+  const received = [];
+  const push = createPushModule([{
+    id: 'inbox',
+    availability() { return { available: true }; },
+    send(message) { received.push(message); return { status: 'accepted', receipt: '42' }; },
+  }], { reliable: true });
+  const name = '发放奖励';
+  const tasks = createTasksModule([{
+    name, safeToRetry: true,
+    async run({ id, call, report }) {
+      const message = await call('awards', 'grant', id);
+      await report({ stage: '已保存', message: message.id });
+      if (message.result.status === 'pending') throw new Error('保存后意外中断');
+    },
+  }]);
+  const product = { page, modules: [awards, tasks, push] };
+  const access = { run: 'local', detail: 'local' };
+  let session = openProduct({ ...product, managementAccess: { tasks: access } }, directory);
+  const settled = () => waitForSettledTasks(module => read(session, module, 'list'), t.signal);
+  try {
+    session.startBackground();
+    const id = await read(session, 'tasks', 'run', { name }, 'local');
+    assert.deepEqual(await settled(), [{ id, name, status: 'unconfirmed' }]);
+    const request = { id, attempt: 1 };
+    assert.equal((await post(session, 'tasks', 'retry', request, 'local')).status, 403);
+    while ((await read(session, 'push', 'list'))[0].result.status !== 'accepted') {
+      await delay(5, undefined, { signal: t.signal });
+    }
+    const [message] = await read(session, 'push', 'list');
+    await session.close();
+    session = openProduct({ ...product, managementAccess: { tasks: { ...access, retry: 'local' } } }, directory);
+    session.startBackground();
+    const before = await read(session, 'awards', 'list');
+    assert.deepEqual(before, [{ task: id, points: 10 }]);
+    assert.equal(await read(session, 'tasks', 'retry', request, 'local'), true);
+    assert.deepEqual(await settled(), [{ id, name, status: 'completed' }]);
+    const { attempts } = await read(session, 'tasks', 'detail', { id }, 'local');
+    assert.deepEqual(attempts.map(item => item.progress.message), [message.id, message.id]);
+    assert.deepEqual(await read(session, 'awards', 'list'), before);
+    assert.deepEqual(await read(session, 'push', 'list'), [message]);
+    assert.deepEqual(received, [{ target: '甲', message: '获得 10 积分' }]);
+    t.diagnostic(JSON.stringify({ before, attempts, message, received }));
+  } finally { await session.close(); }
+});
+
+test('重复重试已停止的任务只受理一次，迟到请求不能触发下一次重试', { timeout: 5000 }, async t => {
+  const { directory, page } = fixture(t);
+  const name = '同步';
+  const started = [];
+  const second = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const tasks = createTasksModule([{
+    name, safeToRetry: true,
+    async run({ id, signal, call }) {
+      started.push(id);
+      if (started.length === 2) {
+        second.resolve();
+        await finish.promise;
+      }
+      if (started.length <= 2) {
+        await call('tasks', 'cancel', { id });
+        signal.throwIfAborted();
+      }
+    },
+  }]);
+  const session = openProduct({
+    page, modules: [tasks], managementAccess: { tasks: { run: 'local', retry: 'guest', detail: 'local' } },
+  }, directory);
+  try {
+    const id = await read(session, 'tasks', 'run', { name }, 'local');
+    const retry = attempt => read(session, 'tasks', 'retry', { id, attempt }, 'guest');
+    const settled = () => waitForSettledTasks(module => read(session, module, 'list'), t.signal);
+    assert.equal(await retry(1), false);
+    session.startBackground();
+    assert.deepEqual(await settled(), [{ id, name, status: 'stopped' }]);
+    assert.deepEqual((await Promise.all([retry(1), retry(1)])).sort(), [false, true]);
+    await second.promise;
+    assert.equal(await retry(2), false);
+    finish.resolve();
+    assert.deepEqual(await settled(), [{ id, name, status: 'stopped' }]);
+    assert.equal(await retry(1), false);
+    assert.equal(await retry(2), true);
+    assert.deepEqual(await settled(), [{ id, name, status: 'completed' }]);
+    assert.equal(await retry(3), false);
+    assert.deepEqual(started, [id, id, id]);
+    const { attempts } = await read(session, 'tasks', 'detail', { id }, 'local');
+    assert.deepEqual(attempts.map(a => [a.attempt, a.status, a.stopRequest?.reason]), [
+      [1, 'stopped', 'cancel'], [2, 'stopped', 'cancel'], [3, 'completed', undefined],
+    ]);
+  } finally { finish.resolve(); await session.close(); }
+});
+
+test('重试还在排队时换端，新端未声明可安全重试则保留任务结果待确认', { timeout: 5000 }, async t => {
+  const { directory, page } = fixture(t);
+  const name = '检查';
+  const started = [];
+  const task = {
+    name, run({ id }) {
+      started.push(id);
+      throw new Error('服务离线');
+    },
+  };
+  function open(definition) {
+    return openProduct({
+      page, modules: [createTasksModule([definition])],
+      managementAccess: { tasks: { run: 'local', detail: 'local', retry: 'local' } },
+    }, directory);
+  }
+  const safe = { ...task, safeToRetry: true };
+  let session = open(safe);
+  const settled = () => waitForSettledTasks(module => read(session, module, 'list'), t.signal);
+  try {
+    const id = await read(session, 'tasks', 'run', { name }, 'local');
+    session.startBackground();
+    await settled();
+    const original = await read(session, 'tasks', 'detail', { id }, 'local');
+    assert.equal(original.status, 'unconfirmed');
+    await session.close();
+    session = open(safe);
+    assert.equal(await read(session, 'tasks', 'retry', { id, attempt: 1 }, 'local'), true);
+    assert.deepEqual(await read(session, 'tasks', 'list'), [{ id, name, status: 'pending' }]);
+    await session.close();
+    session = open(task);
+    session.startBackground();
+    await settled();
+    assert.deepEqual(started, [id]);
+    assert.deepEqual(await read(session, 'tasks', 'detail', { id }, 'local'), original);
+    assert.equal(await read(session, 'tasks', 'retry', { id, attempt: 1 }, 'local'), false);
+  } finally { await session.close(); }
+});
+
 test('恢复执行中的历史只保留已知进度，缺少执行经过时不推测时间和原因', { timeout: 5000 }, async t => {
   const { directory, page } = fixture(t);
   const clock = planClock('2026-06-01T09:00:00Z');
@@ -311,7 +495,7 @@ test('恢复执行中的历史只保留已知进度，缺少执行经过时不�
     product: 'tasks', file: directory + '.jsonl',
     fields: { ...taskHistoryFields(['完整历史']), 'tasks:run': { name: tags, status: tags } },
   });
-  const product = { page, modules: [tasks, transfer], managementAccess: { tasks: { run: 'local', detail: 'local' } } };
+  const product = { page, modules: [tasks, transfer], managementAccess: { tasks: { run: 'local', detail: 'local', retry: 'local' } } };
   const source = openProduct(product, directory);
   try {
     source.startBackground();
@@ -323,6 +507,7 @@ test('恢复执行中的历史只保留已知进度，缺少执行经过时不�
       const target = openProduct(product, directory + tag);
       try {
         await read(target, 'transfer', 'import');
+        assert.equal(await read(target, 'tasks', 'retry', { id, attempt: 1 }, 'local'), false);
         assert.deepEqual(await read(target, 'tasks', 'detail', { id }, 'local'), {
           id, name, status: 'unconfirmed',
           attempts: tag === '任务列表' ? [] : [{
@@ -530,6 +715,7 @@ test('库存加 10 后强退，接管端按安全重试声明处理原标识，�
       const [id] = first.calls;
       assert.deepEqual(first.records, [{ id, name: 'add-stock', status: 'running' }]);
       const recovered = await open(next, 'recover');
+      assert.equal(recovered.retried, false);
       const status = retry === 'safe' ? 'completed' : 'unconfirmed';
       const inspected = await open(owner, 'inspect');
       const [interrupted] = first.detail.attempts;
@@ -589,6 +775,32 @@ test('停止请求已保存时强退，另一端接管后不自动重跑，仍�
       assert.deepEqual(after.received, [{ target: reminder.target, message: reminder.message }]);
       t.diagnostic(JSON.stringify({ retry, ...after }));
     }
+  }
+});
+
+test('第 60 项保存并请求停止后强退，另一端核对后手动重试从第 61 项继续', { timeout: 90000 }, async t => {
+  for (const [owner, next] of [[process.execPath, electron], [electron, process.execPath]]) {
+    const { directory, page } = fixture(t);
+    const before = await runHostFixture(owner, 'task-progress.cjs', [directory, page, 'interrupt'], true);
+    const [id] = before.calls;
+    const [attempt] = before.detail.attempts;
+    assert.deepEqual(before.items, Array.from({ length: 60 }, (_, i) => i + 1));
+    assert.equal(attempt.stopRequest.reason, 'cancel');
+    assert.deepEqual(attempt.progress, { stage: '处理', completed: 60, total: 80 });
+    const after = await runHostFixture(next, 'task-progress.cjs', [directory, page, 'retry']);
+    assert.deepEqual(after.beforeRetry, {
+      id, name: 'process-items', status: 'unconfirmed', attempts: [{ ...attempt, status: 'unconfirmed' }],
+    });
+    assert.deepEqual(after.records, [{ id, name: 'process-items', status: 'completed' }]);
+    assert.deepEqual(after.calls, [id]);
+    assert.deepEqual(after.inputs, [{ total: 80 }]);
+    assert.deepEqual(after.items, Array.from({ length: 20 }, (_, i) => i + 61));
+    const [first, second] = after.detail.attempts;
+    assert.deepEqual(first, after.beforeRetry.attempts[0]);
+    assert.equal(second.attempt, 2);
+    assert.equal(second.status, 'completed');
+    assert.deepEqual(second.progress, { stage: '处理', completed: 80, total: 80 });
+    t.diagnostic(JSON.stringify({ resumed: after.items, detail: after.detail }));
   }
 });
 

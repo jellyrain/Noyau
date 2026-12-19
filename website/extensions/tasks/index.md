@@ -54,6 +54,12 @@ pnpm add --save-exact @rain-noyau/tasks@0.7.1
 
 在详情的最后一次执行中查找 `stopRequest`。有停止请求且状态仍为 `running` 时，可以显示「正在停止」。确认中止后显示 `stopped`。如果超时后任务仍成功完成，状态为 `completed`，详情里保留超时记录。[试用取消和超时示例](../../examples/extensions/tasks.md#cancel)
 
+## 重试已中断的任务 {#retry}
+
+先按任务标识核对业务结果和最后一次执行。若任务为 `unconfirmed` 或 `stopped`，并且声明了 `safeToRetry: true`，可以把任务标识和这次执行的 `attempt` 交给 [tasks.retry](./api.md#tasks-retry)。允许本机页面操作时，请设置 `managementAccess.tasks.retry` 为 `'local'`。
+
+重试沿用原标识和输入。要从第 61 项继续，产品应把前 60 项的处理结果和业务进度一起保存，在 `run` 中按标识读回进度。要发起另一项独立检查，请使用 `tasks.run`。[试用新触发和原任务重试](../../examples/extensions/tasks.md#retry)
+
 ## 换端与恢复 {#restore}
 
 接管原目录会延续待执行的工作。通过 [Transfer](../transfer/index.md) 恢复历史时，旧任务不会重新执行，启用的计划从下一个未来时刻开始。

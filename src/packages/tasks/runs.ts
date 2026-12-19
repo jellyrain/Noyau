@@ -13,7 +13,7 @@ export enum RunStatus {
 export const Runs = defineModel('run', { name: '', status: RunStatus.Pending });
 export const Attempts = defineModel('attempt', {
   runId: '', attempt: 0, startedAt: 0, endedAt: nullable(0), status: RunStatus.Running,
-  progress: nullable(json({})), error: nullable(''),
+  progress: nullable(json({})), error: nullable(''), restored: false,
 }, { unique: [['runId', 'attempt']] });
 export const StopRequests = defineModel('stopRequest', {
   attemptId: '', reason: '', requestedAt: 0,
@@ -46,6 +46,28 @@ export function cancelRun(input: unknown, use: UseModel, requestedAt: number) {
   if (requestStop(use, attempt.$ref, 'cancel', requestedAt)) return attempt.$ref;
 }
 
+export function latestAttempt(use: UseModel, runId: string) {
+  return use(Attempts).get({ runId }, { orderBy: { attempt: 'desc' }, limit: 1 }).at(0);
+}
+
+export function retryRun(input: unknown, use: UseModel, definitions: ReadonlyMap<string, TaskDefinition>) {
+  const run = findRun(input, use);
+  if (!input || typeof input !== 'object' || !('attempt' in input) || typeof input.attempt !== 'number' ||
+      !Number.isSafeInteger(input.attempt) || input.attempt < 1) {
+    throw new InvalidDraft('需要核对过的执行序号');
+  }
+  if (Object.keys(input).some(key => key !== 'id' && key !== 'attempt')) {
+    throw new InvalidDraft('重试只接受任务标识和执行序号');
+  }
+  if (run.status !== RunStatus.Unconfirmed && run.status !== RunStatus.Stopped) return false;
+  if (definitions.get(run.name)?.safeToRetry !== true) return false;
+  const last = latestAttempt(use, run.$ref);
+  if (last?.attempt !== input.attempt || last.restored) return false;
+  if (!use(Requests).count({ runId: run.$ref, started: true })) return false;
+  use(Runs).update({ $ref: run.$ref }, { status: RunStatus.Pending });
+  return true;
+}
+
 export function requestStop(use: UseModel, attemptId: string, reason: 'cancel' | 'timeout', requestedAt: number) {
   const result = use(StopRequests).insertIgnore(['attemptId'], { attemptId, reason, requestedAt });
   return result.status === 'created';
@@ -54,10 +76,11 @@ export function requestStop(use: UseModel, attemptId: string, reason: 'cancel' |
 export function runDetail(input: unknown, use: UseModel) {
   const run = findRun(input, use);
   const attempts = use(Attempts).get({ runId: run.$ref }, { orderBy: { attempt: 'asc' } })
-    .map(({ $ref, runId, startedAt, endedAt, ...record }) => {
+    .map(({ $ref, attempt, status, progress, error, startedAt, endedAt }) => {
       const [stop] = use(StopRequests).get({ attemptId: $ref });
       return {
-        ...record, startedAt, endedAt, durationMs: endedAt === null || endedAt < startedAt ? null : endedAt - startedAt,
+        attempt, status, progress, error, startedAt, endedAt,
+        durationMs: endedAt === null || endedAt < startedAt ? null : endedAt - startedAt,
         ...stop && { stopRequest: { reason: stop.reason, requestedAt: stop.requestedAt } },
       };
     });
@@ -67,18 +90,21 @@ export function runDetail(input: unknown, use: UseModel) {
 export function claimRun(use: UseModel, definitions: ReadonlyMap<string, TaskDefinition>, startedAt: number) {
   const runs = use(Runs);
   const requests = use(Requests);
-  const attempts = use(Attempts);
   const busy = new Set(runs.get({ status: RunStatus.Running })
     .map(run => requests.get({ runId: run.$ref })[0]?.group ?? ''));
   for (const record of pendingRuns(use)) {
     const task = definitions.get(record.name);
     const group = record.request?.group ?? '';
     if (!task || busy.has(group)) continue;
-    if (record.request) requests.update({ runId: record.$ref }, { started: true });
-    runs.update({ $ref: record.$ref }, { status: RunStatus.Running });
     const runId = record.$ref;
-    const [last] = attempts.get({ runId }, { orderBy: { attempt: 'desc' }, limit: 1 });
-    const attempt = attempts.create({
+    const last = latestAttempt(use, runId);
+    if (last && task.safeToRetry !== true) {
+      runs.update({ $ref: runId }, { status: last.status });
+      continue;
+    }
+    if (record.request) requests.update({ runId }, { started: true });
+    runs.update({ $ref: runId }, { status: RunStatus.Running });
+    const attempt = use(Attempts).create({
       runId, attempt: (last?.attempt ?? 0) + 1, startedAt, endedAt: null, progress: null, error: null,
     });
     return { task, id: runId, input: record.request?.input ?? null, attemptId: attempt.$ref, startedAt };

@@ -32,7 +32,7 @@ async function main() {
     },
   }]);
   const { read, call, close } = await openTaskHost({
-    page, modules: [inventory, tasks], managementAccess: { tasks: { detail: 'local' } },
+    page, modules: [inventory, tasks], managementAccess: { tasks: { detail: 'local', retry: 'local' } },
   }, directory);
   const submit = await ready.promise;
   if (phase === 'start') {
@@ -42,6 +42,9 @@ async function main() {
   const records = phase === 'start' ? await read('tasks') : await waitForSettledTasks(read);
   const detail = await call('tasks', 'detail', { id: records[0].id });
   const report = { records, calls, detail };
+  if (phase === 'recover') {
+    report.retried = await call('tasks', 'retry', { id: detail.id, attempt: detail.attempts.at(-1).attempt });
+  }
   if (phase === 'inspect') {
     report.stock = await read('inventory');
     console.log(JSON.stringify(report));

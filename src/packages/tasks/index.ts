@@ -1,5 +1,7 @@
 import { InvalidDraft, type Json, type ModuleRuntime, type ProductModule } from '@rain-noyau/extension-contract';
-import { acceptRun, Attempts, cancelRun, claimRun, Requests, requestStop, runDetail, Runs, RunStatus, StopRequests } from './runs';
+import {
+  acceptRun, Attempts, cancelRun, claimRun, latestAttempt, Requests, requestStop, retryRun, runDetail, Runs, RunStatus, StopRequests,
+} from './runs';
 import { Plans, planOperations, restoredPlanTime, restorePlans, watchPlans, systemClock, type TaskClock } from './plans';
 import { PlanHistory, PlanRevisions } from './plan-history';
 
@@ -151,7 +153,7 @@ async function schedule(definitions: ReadonlyMap<string, TaskDefinition>, runtim
     await runtime.transaction(use => {
       const runs = use(Runs);
       for (const record of runs.get({ status: RunStatus.Running })) {
-        const [last] = use(Attempts).get({ runId: record.$ref }, { orderBy: { attempt: 'desc' }, limit: 1 });
+        const last = latestAttempt(use, record.$ref);
         const stopRequested = last && use(StopRequests).count({ attemptId: last.$ref }) > 0;
         use(Attempts).update({ runId: record.$ref, status: RunStatus.Running }, { status: RunStatus.Unconfirmed });
         const retry = !stopRequested && definitions.get(record.name)?.safeToRetry === true;
@@ -215,12 +217,13 @@ export function createTasksModule(tasks: readonly TaskDefinition[], { clock = sy
     afterRestore(use) {
       const runs = use(Runs);
       for (const [from, status] of restoredStatus) runs.update({ status: from }, { status });
+      use(Attempts).update({}, { restored: true });
       use(Attempts).update({ status: RunStatus.Running }, { status: RunStatus.Unconfirmed });
     },
     scheduleRestoredPlans(use) {
       restorePlans(use, clock.now());
     },
-    management: [...Object.keys(plans), 'detail', 'cancel'],
+    management: [...Object.keys(plans), 'detail', 'cancel', 'retry'],
     actions: {
       async cancel(input, { transaction }) {
         const attemptId = await transaction(use => cancelRun(input, use, clock.now()));
@@ -232,6 +235,9 @@ export function createTasksModule(tasks: readonly TaskDefinition[], { clock = sy
     operations: {
       ...plans,
       detail: runDetail,
+      retry(input, use) {
+        return retryRun(input, use, definitions);
+      },
       list(_, use) {
         return use(Runs).get({}).map(({ $ref, name, status }) => ({ id: $ref, name, status }));
       },

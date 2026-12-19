@@ -40,7 +40,7 @@ interface TaskContext {
 
 - 只使用执行计划或手动运行时，可以省略 `trigger`。提供 `trigger` 时，宿主在持有目录且就绪后调用一次，用于同步订阅触发条件。条件满足时调用 `submit()`，返回的 Promise 在待执行记录提交后兑现，值为此次触发的任务标识。自定义触发器应在 `signal` 中止时取消订阅。退出后提交新触发会被拒绝。
 - `run` 接收已持久保存的 `id` 和最终受理的请求内容 `input`。未指定内容时，`input` 为 `null`。用 `call()` 调用产品入口已注册的模块操作，默认输入为 `null`，返回操作结果。任务应等待它发起的业务操作完成。函数正常返回后，框架提交该标识的完成记录。
-- `safeToRetry` 默认为 `false`。设为 `true` 表示产品能用原标识重复调用 `run`，且业务结果正确。产品可把标识和副作用一起保存，也可以按标识保存进度，重试时从下一项继续。
+- `safeToRetry` 默认为 `false`。设为 `true` 表示产品能用原标识重复调用 `run`，且业务结果正确。接管时的自动重试和 [tasks.retry](#tasks-retry) 都需要这项声明。产品可把标识和副作用一起保存，也可以按标识保存进度，重试时从下一项继续。
 - `timeoutMs` 为正的安全整数毫秒数，省略时不限时。无效值会抛出 `RangeError`。每次执行从 `startedAt` 开始计时，不含等待时间。到期后记录[停止请求](#tasks-cancel)，通过 `signal` 通知任务。
 - 收到取消、超时或宿主退出信号时，长任务应收尾并结束访问。业务尚未完成时可以调用 `signal.throwIfAborted()` 报告中断。宿主退出时，在途写入可以提交，新业务调用会被拒绝。目录在任务收尾、在途操作完成且资料文件关闭后释放。
 
@@ -181,7 +181,7 @@ function taskHistoryFields(
 
 从 `@rain-noyau/tasks` 导入。传入一组导出标记，返回可展开到 [Transfer 的 `fields`](../transfer/api.md#create-transfer-module) 中的字段声明。命中任一标记时，一并导出计划设置与输入、排期变更、触发和跳过的历史、请求内容和分组，以及每次执行的时间、状态、停止请求、最后进度和异常。请在请求内容里使用凭据引用，避免存放密钥。检查结果等业务数据由产品另外标记。
 
-导入空目录和整份替换都按恢复时刻重新计算 `nextAt`，只保留严格晚于恢复时刻的安排。暂停的计划仍暂停。导入的 `pending` 变为 `skipped`，`running` 变为 `unconfirmed`，其他历史状态保留。即使声明了 `safeToRetry`，也不会自动执行导入的旧任务。[对照原目录接管和备份恢复](./index.md#restore)
+导入空目录和整份替换都按恢复时刻重新计算 `nextAt`，只保留严格晚于恢复时刻的安排。暂停的计划仍暂停。导入的 `pending` 变为 `skipped`，`running` 变为 `unconfirmed`，其他历史状态保留。导入的旧任务仅供核对，即使声明了 `safeToRetry` 也不会自动执行或接受手动重试。[对照原目录接管和备份恢复](./index.md#restore)
 
 ## every() {#every}
 
@@ -230,6 +230,22 @@ callOperation('tasks', 'cancel', { id })
 停止请求不会强制结束任务，也不会撤销已保存的业务记录和待发消息。任务仍在运行时，同组下一项继续等待。收到通知后，可在安全的位置调用 `signal.throwIfAborted()`，或让支持该信号的异步操作抛出以 `signal.reason` 为原因的 `AbortError`，结束后记为 `stopped`。
 
 如果任务已完成工作，正常返回并成功写入完成记录后显示 `completed`。超时后也遵循同一规则。回执丢失时，用 [tasks.detail](#tasks-detail) 核对本次执行的停止请求和最终状态。[试用取消和超时示例](../../examples/extensions/tasks.md#cancel)
+
+## tasks.retry {#tasks-retry}
+
+```ts
+callOperation('tasks', 'retry', { id, attempt })
+// Promise<{ data: boolean, version: string }>
+```
+
+`id` 是任务标识，`attempt` 是用户核对的[最近一次执行](#tasks-detail)的序号，从 1 开始。后台使用 `await call('tasks', 'retry', { id, attempt })` 直接取得布尔值。页面须在 `managementAccess.tasks.retry` [单独授权](../../guide/management.md)，查看详情、取消和手动运行的权限各自独立。
+
+- 返回 `true` 表示已重新排队。仅当任务为 `unconfirmed` 或 `stopped`，当前任务声明了 `safeToRetry: true`，且能找到原请求和匹配的最近一次执行时才会受理。
+- 返回 `false` 表示未受理。例如任务仍在运行、已经完成、等待执行、来自备份恢复、未声明可安全重试，或所选执行已过期。请刷新详情再核对。标识无效、任务不存在、执行序号无效或传入额外字段时，调用会被拒绝。
+
+同一次执行只能受理一次重试。实际开始时，沿用原标识、分组和开始时的请求内容，包括已合并的输入，并在 `attempts` 中新增一项。若排队期间换端，接管端也须声明可安全重试。要更改输入，请用 [tasks.run](#plans) 提交新请求。
+
+重试会从 `run` 的开头执行。产品按任务标识读取已保存的业务进度，决定下一步工作。重复登记同一条[可靠推送](../push/index.md)时，请沿用原渠道、目标、推送去重键和正文。只想重发失败的消息时，使用 [retryPush()](../push/api.md#manual-retry)。[试用手动重试](../../examples/extensions/tasks.md#retry)
 
 ## tasks.detail {#tasks-detail}
 
