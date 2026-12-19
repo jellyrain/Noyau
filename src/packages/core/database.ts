@@ -13,8 +13,8 @@ import { registerModules, type RegisteredModule, type RegisteredOperation } from
 import type { ModuleObservation } from './observation';
 import { directoryLockFiles, type DirectoryLock } from './directory-lock';
 
-function openStorage(directory: string, modules: readonly RegisteredModule[], migrating = false) {
-  const db = new DatabaseSync(join(directory, 'noyau.sqlite'), { enableForeignKeyConstraints: true });
+function openStorage(directory: string | null, modules: readonly RegisteredModule[], migrating = false) {
+  const db = new DatabaseSync(directory === null ? ':memory:' : join(directory, 'noyau.sqlite'), { enableForeignKeyConstraints: true });
   const collections = new Map<RegisteredModule, Map<Model, StoredModel>>();
   const sources = new Map<string, { collection: StoredModel; model: Model; owner: RegisteredModule }>();
   let attachments;
@@ -59,7 +59,7 @@ function openStorage(directory: string, modules: readonly RegisteredModule[], mi
   }
   function directoryHasData() {
     const internalFiles = new Set(['noyau.sqlite', 'noyau.sqlite-journal', ...directoryLockFiles]);
-    if (readdirSync(directory).some(file => !internalFiles.has(file))) return true;
+    if (directory !== null && readdirSync(directory).some(file => !internalFiles.has(file))) return true;
     return tables().some(name => db.prepare('SELECT 1 FROM "' + name.replaceAll('"', '""') + '" LIMIT 1').get());
   }
   return { db, collections, sources, attachments, directoryHasData, modelCounts };
@@ -294,6 +294,22 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
       snapshot.previewRestore = record => {
         checkActive();
         if (module.snapshotModels.has(record.model)) return source(record.model).owner.previewRestore?.(record);
+      };
+      snapshot.validateReplacement = records => {
+        checkActive();
+        const copy = openStorage(null, modules);
+        try {
+          copy.db.exec('BEGIN');
+          for (const { model, ref, fields } of records) {
+            if (!module.snapshotModels.has(model) && !(includeAttachments && model === 'attachments:original')) {
+              throw new InvalidDraft('模块未声明快照模型：' + model);
+            }
+            copy.sources.get(model)!.collection.restore(ref, fields);
+          }
+          copy.attachments?.checkAll(true);
+        } finally {
+          copy.db.close();
+        }
       };
       snapshot.previewReplacement = (file, version) => {
         checkActive();

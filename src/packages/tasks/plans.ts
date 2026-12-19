@@ -119,12 +119,17 @@ export function planOperations(definitions: ReadonlyMap<string, TaskDefinition>,
   };
 }
 
+export function restoredPlanTime(plan: Record<string, Json>, now: number) {
+  const weekdays = Array.isArray(plan.weekdays) ? plan.weekdays.map(Number) : [];
+  const schedule = readSchedule({ ...plan, weekdays });
+  catchUpPolicy(plan);
+  return occurrence(schedule, now);
+}
+
 export function restorePlans(use: UseModel, now: number) {
   const plans = use(Plans);
   for (const plan of plans.get({})) {
-    const schedule = readSchedule({ ...plan, weekdays: plan.weekdays.map(Number) });
-    catchUpPolicy(plan);
-    plans.update({ $ref: plan.$ref }, { nextAt: occurrence(schedule, now) });
+    plans.update({ $ref: plan.$ref }, { nextAt: restoredPlanTime(plan, now) });
     recordChange(use, plan, now);
   }
 }

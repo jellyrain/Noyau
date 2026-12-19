@@ -106,6 +106,7 @@ export interface CredentialRestore {
 export interface ModelSnapshot {
   selectedFile?: string | null;
   previewRestore?(record: SnapshotRecord): RestoreEffect | undefined;
+  validateReplacement?(records: Iterable<SnapshotRecord>): void;
   previewReplacement?(file: string, version: string): { token: string; models: Record<string, number>; files: string[] };
   confirmReplacement?(token: string): { file: string; version: string };
   cancelReplacement?(token: string): void;

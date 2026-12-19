@@ -17,7 +17,7 @@ async function setup(t) {
     for (const host of hosts) await host.close();
     await rm(root, { recursive: true, force: true, maxRetries: 3 });
   });
-  function open(name, extra = [], grants = {}, afterRestore) {
+  function open(name, extra = [], grants = {}, afterRestore, transfer = {}) {
     const product = createPhotoProduct();
     const Setting = defineModel('setting', { title: '' });
     const tags = row => row.fields.title === '草稿' ? ['草稿'] : ['公开'];
@@ -29,6 +29,7 @@ async function setup(t) {
     }, createTransferModule({
       product: 'photos', file, defaultTags: ['公开'], confirmImport: true,
       fields: { 'notes:note': { title: tags, photo: tags } },
+      ...transfer,
     }));
     product.managementAccess = { transfer: { preview: 'local', import: 'local', cancelImport: 'local' }, ...grants };
     if (afterRestore) product.modules.find(module => module.id === 'notes').afterRestore = afterRestore;
@@ -54,6 +55,39 @@ async function setup(t) {
   await source('transfer/export');
   return { open, source, save, next, file, directory, root };
 }
+
+test('跨版本转换只处理业务记录，预览校验原件且不能用目标附件补齐导出包', async t => {
+  const { createHash } = require('node:crypto');
+  const { open, file, next, save } = await setup(t);
+  const call = open('target', [], {}, undefined, {
+    dataVersion: 2,
+    conversion: {
+      steps: { 1: {
+        required: { 'notes:note': ['title', 'photo'] },
+        convert: records => records.filter(row => row.model === 'notes:note'),
+      } },
+      previewFields: { 'notes:note': ['title'] },
+    },
+  });
+  assert.equal(await save(call, '本机笔记', 'bmV3'), next);
+  await assert.rejects(call('transfer/preview', null, 'guest'), { status: 403 });
+  const preview = await call('transfer/preview');
+  assert.equal(preview.incoming.attachments, 1);
+  assert.doesNotMatch(JSON.stringify(preview), /bmV3/);
+  await call('transfer/cancelImport', { token: preview.token });
+  const [header, note, original] = (await readFile(file, 'utf8')).split('\n');
+  for (const [records, error] of [
+    [[note], /缺少必需附件/],
+    [[note, original.replace('bmV3', 'YmFk')], /附件内容校验失败/],
+  ]) {
+    const body = [header, ...records].join('\n') + '\n';
+    const sha256 = createHash('sha256').update(body).digest('hex');
+    await writeFile(file, body + JSON.stringify({ count: records.length, sha256 }) + '\n');
+    await assert.rejects(call('transfer/preview'), error);
+    assert.equal(await call('attachments/read', { ref: next }), 'bmV3');
+    assert.equal((await call('notes/list'))[0].title, '本机笔记');
+  }
+});
 
 test('只导出公开笔记，预览列出将移除的全部资料和原件，确认后只读到选中内容', async t => {
   const { open, save, next, directory } = await setup(t);
