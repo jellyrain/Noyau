@@ -12,7 +12,7 @@ export enum RunStatus {
 
 export const Runs = defineModel('run', { name: '', status: RunStatus.Pending });
 export const Attempts = defineModel('attempt', {
-  runId: '', attempt: 0, startedAt: 0, endedAt: nullable(0), timedOutAt: 0, status: RunStatus.Running,
+  runId: '', attempt: 0, startedAt: 0, endedAt: nullable(0), timedOutAt: nullable(0), status: RunStatus.Running,
   progress: nullable(json({})), error: nullable(''), restored: false,
 }, { unique: [['runId', 'attempt']] });
 export const StopRequests = defineModel('stopRequest', {
@@ -81,7 +81,7 @@ export function runDetail(input: unknown, use: UseModel) {
       return {
         attempt, status, progress, error, startedAt, endedAt,
         durationMs: endedAt === null || endedAt < startedAt ? null : endedAt - startedAt,
-        ...timedOutAt && { timedOutAt },
+        ...timedOutAt !== null && timedOutAt > startedAt && { timedOutAt },
         ...stop && { stopRequest: { reason: stop.reason, requestedAt: stop.requestedAt } },
       };
     });
@@ -106,7 +106,7 @@ export function claimRun(use: UseModel, definitions: ReadonlyMap<string, TaskDef
     if (record.request) requests.update({ runId }, { started: true });
     runs.update({ $ref: runId }, { status: RunStatus.Running });
     const attempt = use(Attempts).create({
-      runId, attempt: (last?.attempt ?? 0) + 1, startedAt, endedAt: null, progress: null, error: null,
+      runId, attempt: (last?.attempt ?? 0) + 1, startedAt, endedAt: null, timedOutAt: null, progress: null, error: null,
     });
     return { task, id: runId, input: record.request?.input ?? null, attemptId: attempt.$ref, startedAt };
   }

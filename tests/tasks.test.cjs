@@ -82,7 +82,7 @@ test('任务超时时间须为正整数毫秒数', () => {
 
 test('同步任务阻塞计时器，按原时限记录超时和完成，不补写停止请求', { timeout: 5000 }, async t => {
   const { directory, page } = fixture(t);
-  const startedAt = Date.parse('2026-06-01T09:00:00Z');
+  const startedAt = Date.parse('1969-12-31T23:59:57Z');
   let now = startedAt;
   const clock = { now: () => now, schedule: () => () => {} };
   const name = '同步检查';

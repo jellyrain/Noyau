@@ -79,11 +79,12 @@ async function execute({ task, id, input, attemptId, startedAt }: NonNullable<Re
   let active = true;
   const deadline = task.timeoutMs === undefined ? undefined : startedAt + task.timeoutMs;
   let cancelTimeout: (() => void) | undefined;
-  function scheduleTimeout(deadline: number) {
+  function scheduleTimeout() {
+    if (deadline === undefined) return;
     cancelTimeout = clock.schedule(deadline, () => {
       if (!active || taskSignal.aborted) return;
       const now = clock.now();
-      if (now < deadline) return scheduleTimeout(deadline);
+      if (now < deadline) return scheduleTimeout();
       void transaction(use => {
         if (!active || !requestStop(use, attemptId, 'timeout', now)) return false;
         use(Attempts).update({ $ref: attemptId }, { timedOutAt: deadline });
@@ -101,7 +102,7 @@ async function execute({ task, id, input, attemptId, startedAt }: NonNullable<Re
   }
   try {
     const call: TaskContext['call'] = (module, operation, input) => invoke(module, operation, input, id);
-    if (deadline !== undefined) scheduleTimeout(deadline);
+    scheduleTimeout();
     await task.run({ id, input, signal: taskSignal, call, report });
     status = RunStatus.Completed;
   } catch (cause) {
