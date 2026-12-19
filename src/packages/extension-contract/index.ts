@@ -159,6 +159,7 @@ export interface ProductModule {
   actions?: Readonly<Record<string, ModuleAction>>;
   management?: readonly string[];
   observable?: readonly string[];
+  observableInputs?: readonly string[];
   background?(runtime: ModuleRuntime): Promise<void>;
 }
 

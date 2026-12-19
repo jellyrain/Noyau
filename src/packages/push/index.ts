@@ -41,6 +41,7 @@ export interface PushChannel {
 export type ReliablePushRequest = PushRequest & { dedupKey: string };
 export type PushResult = ChannelResult | { status: 'unavailable' | 'skipped'; reason: string } | { status: 'pending'; reason?: string };
 export type PushRecord = { id: string; channel: string; target: PushMessage['target']; dedupKey?: string; attempts?: number; result: PushResult };
+export type PushRetryResult = { retried: true; record: PushRecord } | { retried: false; reason: string };
 export type PushAttempt = { attempt: number; startedAt: number; endedAt: number | null; result: ChannelResult };
 export type PushDetail = { record: PushRecord; attempts: PushAttempt[] };
 
@@ -55,6 +56,7 @@ const Attempts = defineModel('attempt', {
   reminderId: '', attempt: 0, startedAt: 0, endedAt: nullable(0), result: '',
 }, { unique: [['reminderId', 'attempt']] });
 
+const FailedTargets = defineModel('failedTarget', { reminderId: '', targetVersion: 0 }, { unique: [['reminderId']] });
 const Sources = defineModel('source', { reminderId: '', runId: '' }, { unique: [['reminderId']] });
 
 function messagesForTask(input: unknown, use: UseModel) {
@@ -184,8 +186,9 @@ function skipOldTargets(channel: PushChannel | undefined, use: UseModel, config:
 
 type PrepareChannel = ReturnType<typeof channelManagement>['prepare'];
 
-async function sendReminder(row: Reminder, channel: PushChannel | undefined, { signal, transaction, shutdownSignal }: ModuleRuntime,
+async function sendReminder(row: Reminder, channel: PushChannel | undefined, runtime: ModuleRuntime,
   prepare?: PrepareChannel) {
+  const { signal, transaction } = runtime;
   if (channel?.immediateOnly) {
     await transaction(use => skipReminder(use, row, immediateOnlyReason));
     return;
@@ -211,19 +214,28 @@ async function sendReminder(row: Reminder, channel: PushChannel | undefined, { s
     return channel ? availabilityCheckMs : undefined;
   }
 
+  const saved = await deliverReminder(row, channel, runtime, credential, config);
+  if (saved?.pending) return saved.attempts * 250;
+}
+
+async function deliverReminder(row: Reminder, channel: PushChannel,
+  { signal, transaction, shutdownSignal }: Pick<ModuleRuntime, 'signal' | 'transaction' | 'shutdownSignal'>,
+  credential?: PushCredential, config?: StoredSettings) {
+  const uncertain = reminder(row).result.status === 'unconfirmed';
   const result = JSON.stringify({ status: 'unconfirmed', reason: '尚未记录渠道回执' });
   const attempts = row.attempts + 1;
-  const canRepeat = attempts < maxAttempts && channel.deduplicates === true;
+  const automatic = row.pending && attempts < maxAttempts;
+  const canRepeat = automatic && channel.deduplicates === true;
   const attempt = await transaction(use => {
     if (signal.aborted || (config && !use(Settings).count(config))) return;
-    if (!use(Reminders).update(where, { pending: canRepeat, result, attempts })) return;
+    if (!use(Reminders).update(row, { pending: canRepeat, result, attempts })) return;
     return use(Attempts).create({ reminderId: row.$ref, attempt: attempts, startedAt: Date.now(), endedAt: null, result });
   });
   if (!attempt) return;
   const sending = { $ref: row.$ref, result, attempts, message: row.message };
   if (signal.aborted) {
     await transaction(use => {
-      use(Reminders).update(sending, { pending: true, result: row.result, attempts: row.attempts });
+      use(Reminders).update(sending, { pending: row.pending, result: row.result, attempts: row.attempts });
       use(Attempts).remove({ $ref: attempt.$ref });
     });
     return;
@@ -233,22 +245,25 @@ async function sendReminder(row: Reminder, channel: PushChannel | undefined, { s
   const receipt = await deliver(channel, input, shutdownSignal ?? signal, row.$ref, credential);
   const endedAt = Date.now();
   const temporary = receipt.status === 'failed' && receipt.retryable === true;
-  const retry = (temporary && attempts < maxAttempts) || (receipt.status === 'unconfirmed' && canRepeat);
+  const retry = (temporary && automatic) || (receipt.status === 'unconfirmed' && canRepeat);
   let outcome: PushResult = receipt;
   if (receipt.status === 'failed' && uncertain) outcome = { status: 'unconfirmed', reason: receipt.reason };
   else if (temporary && retry) outcome = { status: 'pending', reason: receipt.reason };
-  const scheduled = await transaction(use => {
+  return transaction(use => {
     const reminders = use(Reminders);
     const canceled = retry && config && !use(Settings).count({ $ref: config.$ref, targetVersion: config.targetVersion });
     const result = canceled && outcome.status === 'pending'
       ? { status: 'skipped', reason: '渠道已停用或接收目标已变更' }
       : outcome;
     const pending = retry && !canceled;
-    if (!reminders.update(sending, { pending, result: JSON.stringify(result) })) return false;
+    const changes = { pending, result: JSON.stringify(result) };
+    if (!reminders.update(sending, changes)) return;
+    if (config && result.status === 'failed') {
+      use(FailedTargets).insertIgnore(['reminderId'], { reminderId: row.$ref, targetVersion: config.targetVersion });
+    }
     use(Attempts).update({ $ref: attempt.$ref }, { endedAt, result: JSON.stringify(receipt) });
-    return pending;
+    return { ...row, ...changes, attempts };
   });
-  if (scheduled) return attempts * 250;
 }
 
 function deliveryQueue(channels: ReadonlyMap<string, PushChannel>, runtime: ModuleRuntime, prepare?: PrepareChannel, id?: string) {
@@ -329,6 +344,44 @@ export function createPushModule(channels: readonly PushChannel[], options: Push
   const { configure, setEnabled, channels: status, testConnection, prepare } =
     channelManagement(registered, credentials, reliable ? (use, row) => skipOldTargets(registered.get(row.channel), use, row) : undefined);
 
+  const retrying = new Set<string>();
+  async function retry(input: unknown, context: ActionContext): Promise<PushRetryResult> {
+    const { id, attempts } = fields(input, ['id', 'attempts']);
+    if (!hasText(id) || typeof attempts !== 'number' || !Number.isSafeInteger(attempts) || attempts < 1) {
+      throw new InvalidDraft('请指定消息编号和失败时的尝试次数');
+    }
+    const key = JSON.stringify([context.directory, id]);
+    if (retrying.has(key)) return { retried: false, reason: '正在重试这条消息' };
+    retrying.add(key);
+    try {
+      const original = await context.transaction(use => {
+        const [row] = use(Reminders).get({ $ref: id, pending: false, attempts, hidden: false });
+        if (!row || !row.message || reminder(row).result.status !== 'failed') return;
+        const config = managed ? use(Settings).get({ channel: row.channel })[0] : undefined;
+        const [target] = use(FailedTargets).get({ reminderId: id });
+        if (target && !config) return;
+        // 旧资料没有失败时的版本，只有从未停用或换目标的渠道能确认仍是原目标。
+        if (config && config.targetVersion !== (target?.targetVersion ?? 0)) return;
+        return { row, config };
+      });
+      if (!original) {
+        return { retried: false, reason: '这次失败已不能重试，请刷新记录' };
+      }
+      const { row, config } = original;
+      const channel = registered.get(row.channel);
+      if (!channel || channel.immediateOnly) return { retried: false, reason: '当前渠道不支持可靠推送' };
+      const reason = (managed && skipReason(channel, config, row.target)) ||
+        channel.validateTarget?.(JSON.parse(row.target), config?.credentialRef || undefined);
+      if (reason) return { retried: false, reason };
+      const { availability, credential } = await prepare(channel, context.signal, config);
+      if (!availability.available) return { retried: false, reason: availability.reason };
+      const saved = await deliverReminder(row, channel, context, credential, config);
+      return saved ? { retried: true, record: reminder(saved) } : { retried: false, reason: '请重新核对消息或渠道配置' };
+    } finally {
+      retrying.delete(key);
+    }
+  }
+
   async function send(input: unknown, { signal, transaction }: ActionContext, test = false) {
     if (managed && !test) fields(input, ['channel', 'target', 'message']);
     const data = test ? fields(input, ['channel', 'message']) : request(input);
@@ -371,12 +424,14 @@ export function createPushModule(channels: readonly PushChannel[], options: Push
 
   return {
     id: 'push',
+    observable: ['list'],
+    observableInputs: ['list'],
     management: [
       'clearHistory',
-      ...(reliable ? ['detail', 'messagesForTask', 'sourceTask'] : []),
+      ...(reliable ? ['detail', 'messagesForTask', 'sourceTask', 'retry'] : []),
       ...(managed ? ['configure', 'setEnabled', 'channels', 'testConnection', 'testSend', 'send'] : []),
     ],
-    models: [Deliveries, ...(reliable ? [Reminders, Attempts, Sources] : []), ...(managed ? [Settings] : [])],
+    models: [Deliveries, ...(reliable ? [Reminders, Attempts, Sources, FailedTargets] : []), ...(managed ? [Settings] : [])],
     background: reliable ? runtime => sendPending(registered, runtime, managed ? prepare : undefined) : undefined,
     previewRestore({ model, fields }) {
       if (reliable && model === 'push:reminder' && restoredReminder(fields.result).skipped) return 'skipMessage';
@@ -437,6 +492,7 @@ export function createPushModule(channels: readonly PushChannel[], options: Push
           for (const item of reminders.get({ hidden: false, pending: false })) {
             if (reminder(item).result.status === 'unconfirmed') continue;
             use(Attempts).remove({ reminderId: item.$ref });
+            use(FailedTargets).remove({ reminderId: item.$ref });
             use(Sources).remove({ reminderId: item.$ref });
             count += reminders.update({ $ref: item.$ref }, { message: '', hidden: true });
           }
@@ -445,6 +501,7 @@ export function createPushModule(channels: readonly PushChannel[], options: Push
       },
     },
     actions: {
+      ...reliable && { retry },
       ...managed && { channels: status, testConnection, testSend: (input, context) => send(input, context, true) },
       send,
     },

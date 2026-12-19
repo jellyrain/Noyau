@@ -201,6 +201,8 @@ export function createTasksModule(tasks: readonly TaskDefinition[], { clock = sy
   const controllers = new Map<string, AbortController>();
   return {
     id: 'tasks',
+    observable: ['list', 'detail'],
+    observableInputs: ['detail'],
     models: [Runs, Requests, Attempts, StopRequests, Plans, PlanRevisions, PlanHistory],
     previewRestore({ model, fields }) {
       if (model === 'tasks:plan') {

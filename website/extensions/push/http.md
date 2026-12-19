@@ -7,11 +7,14 @@
 | `POST /api/modules/push/send` | `{ channel: string, target: Target, message: string }` | 本次发送的 `PushRecord` |
 | `POST /api/modules/push/list` | `null` 或 `{ channel?: string, target?: Target }`，两个筛选条件可分别省略 | 符合条件的 `PushRecord[]`，空目录返回 `[]` |
 | `POST /api/modules/push/detail` | `{ id: string }`，传入可靠推送的消息编号 | [PushDetail](./api.md#detail)，包括原记录和按顺序排列的逐次投递结果 |
+| `POST /api/modules/push/retry` | `{ id: string, attempts: number }`，传入失败项的消息编号和累计尝试次数 | [PushRetryResult](./api.md#manual-retry)，包括本次是否重试、更新后的记录或未发起的原因 |
 | `POST /api/modules/push/messagesForTask` | `{ runId: string }`，传入任务标识 | [关联的可靠推送编号](./api.md#source) `string[]` |
 | `POST /api/modules/push/sourceTask` | `{ id: string }`，传入可靠推送的消息编号 | [首次登记任务的标识](./api.md#source) `string`，缺少来源时为 `null` |
 | `POST /api/modules/push/clearHistory` | `null` | [已清理的记录数](./api.md#clear-history)。默认不向页面开放，未获授权返回 HTTP 403。 |
 
 `detail`、`messagesForTask` 和 `sourceTask` 仅在启用 `reliable: true` 时注册。产品需在 `managementAccess.push` 中逐项设置权限，未授权页面返回 HTTP 403。缺少标识、消息编号无效、属于即时发送或已清理时返回 HTTP 400。查询不会再次发送。
+
+`retry` 也需要 `reliable: true`，并单独检查 `managementAccess.push.retry`。未授权返回 HTTP 403。传入即时发送编号、无效次数或多余字段时返回 HTTP 400。HTTP 200 时先检查 `data.retried`，为 `true` 时从 `data.record.result` 读取渠道结果。已清理、已恢复、状态变化或缺少凭据等情况会返回 `false` 和 `data.reason`，不会排队补发。
 
 设置 `managed: true` 后还可使用下列端点。这些端点及 `send` 需要分别在 `managementAccess.push` 中授权，未授权时返回 HTTP 403。`send` 必须指定已保存的目标。首次配置默认停用，不能在测试请求中修改目标、服务地址或鉴权信息。[参数和返回值](./api.md#managed)
 
@@ -32,3 +35,9 @@
 [可靠推送登记](./api.md#register-push)在业务保存操作的事务中执行，没有独立的登记端点。页面调用产品自定义的业务保存端点。遇到推送去重键冲突时，业务保存返回 HTTP 400，本次变更全部撤销。通过 `list` 核对可靠推送的 `dedupKey`、目标、尝试次数 `attempts` 和结果。首次登记时 `attempts` 为 `0`。状态 `pending` 表示等待发送或重试，`unconfirmed` 表示发送结果待确认，`skipped` 表示已跳过。查看 `result.reason` 了解原因。查询不会触发投递。[可靠推送的重试条件](./api.md#retry)
 
 收到 HTTP 200 后，检查 `result.status` 区分 `accepted`、`unavailable`、`failed` 和 `unconfirmed`。目标或消息类型错误、渠道未注册时返回 HTTP 400。客户端缺少回执时，可在原端或接管端调用 `list` 核对结果。[渠道回执语义](./api.md#pushchannel)
+
+## GET /api/modules/push/list {#observe}
+
+订阅与 `POST /api/modules/push/list` 同权，返回相同的 `data`。默认订阅全部可见记录。可将上方的筛选条件编码为 `input` 查询参数，例如 `new URLSearchParams({ input: JSON.stringify({ channel: 'inbox' }) })`。请勿将敏感信息放入 URL。
+
+成功响应额外包含 `revision`，用于[等待下一次变化](../../api/http/modules.md#observe)。重连后直接查询当前列表。想核对断线期间每次尝试的回执或原因，请另行授权并调用 `POST /api/modules/push/detail`。

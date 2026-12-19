@@ -200,6 +200,8 @@ callOperation('tasks', 'list', null)
 
 从 `@rain-noyau/extension-contract/client` 导入 `callOperation`。操作接受 `null`，返回当前资料目录的触发记录。按 `id` 核对一次触发，按 `name` 找到相应的任务声明。
 
+用 [watchOperation('tasks', 'list', signal)](../../api/client.md#watch-operation) 订阅列表。每次迭代都返回上述记录数组。需要查看具体进度时，另行授权并订阅 [tasks.detail](#tasks-detail)。
+
 | 状态 | 含义 |
 | --- | --- |
 | `pending` | 触发已保存，等待运行。接管端登记同名任务后用原标识执行。 |
@@ -251,6 +253,8 @@ callOperation('tasks', 'detail', { id })
 传入 `tasks.run` 返回的标识，也可以用 [tasks.list](#tasks-list) 的 `id` 或执行计划的 `lastRunId`。后台可用 `await call('tasks', 'detail', { id })` 直接取得 `TaskDetail`。页面须在 `managementAccess.tasks.detail` [单独授权](../../guide/management.md)。查询不会触发任务。
 
 顶层的 `status` 与任务列表相同。`attempts` 按执行顺序排列，每次重试增加一项。等待首次执行或旧资料没有记录执行经过时，返回空数组。
+
+获准查询详情的页面可用 `watchOperation('tasks', 'detail', signal, { id })` 订阅同一任务。每次迭代返回完整的 `TaskDetail`。用 `attempts.at(-1)?.progress` 读取最近一次执行已保存的进度。[订阅与重连示例](../../examples/update-reminders.md#subscribe)
 
 | 字段 | 含义 |
 | --- | --- |

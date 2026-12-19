@@ -388,6 +388,45 @@ console.table(attempts.map(({ attempt, startedAt, endedAt, result }) => ({
 
 删除 `deduplicates: true` 后，再换一个集数试一次。收件箱仍能收到消息，但运行端只尝试一次，记录保留为 `unconfirmed`。请用记录的 `id` 查收件箱，确认实际结果后再决定是否补发。
 
+## 只重试一条失败消息 {#manual-retry}
+
+检查进度已经保存，收件箱却明确拒收了消息。你可以在用户确认后只重试这一条，保留原消息编号和每次结果。
+
+沿用[可靠推送示例](#reliable)，把 `episode` 改为 `9`，把 `message` 改为 `'第9集已更新'`。在 `managementAccess.push` 中保留 `detail: 'local'`，加上 `retry: 'local'`。将 `inbox.cjs` 换成下面的模拟渠道，它拒收第一次请求，第二次返回原编号作为回执。
+
+```js [inbox.cjs]
+const refused = new Set()
+
+module.exports = {
+  id: 'inbox',
+  availability: () => ({ available: true }),
+  send({ target, message }, signal, id) {
+    console.log(id, target, message)
+    if (!refused.has(id)) {
+      refused.add(id)
+      return { status: 'failed', reason: '模拟拒收' }
+    }
+    return { status: 'accepted', receipt: id }
+  },
+}
+```
+
+重启 Server，在本机产品页控制台重新定义 `post()`，执行 `await post('updates/save')`。等终端打印消息后，在页面查询这次失败，再模拟两个页面同时提交。
+
+```js
+const rows = await post('push/list', { channel: 'inbox' })
+const failed = rows.find(row => row.dedupKey === 'series:9' && row.result.status === 'failed')
+const request = { id: failed.id, attempts: failed.attempts }
+const retry = () => post('push/retry', request)
+console.log(await Promise.all([retry(), retry()]))
+console.log(await post('push/detail', { id: failed.id }))
+console.log(await post('updates/read'))
+```
+
+只有一个响应的 `retried` 为 `true`。终端总共打印两次相同的消息编号、值班组和第 9 集提醒。详情依次显示 `failed`、`accepted`，业务进度仍是 9。再次执行 `await retry()` 会收到 `retried: false`，终端不会再打印消息。
+
+正式页面可调用 [retryPush()](../../extensions/push/api.md#manual-retry)。若重试又被拒收，先显示新原因，等用户再次选择时传入新的累计次数。缺少凭据时，补齐后仍需用户重新发起。回执丢失时，请先核对渠道记录。
+
 ## 恢复历史时跳过旧提醒 {#restore-history}
 
 在示例项目根目录安装与宿主版本一致的导入导出包。
@@ -428,7 +467,7 @@ console.log(await post('push/list'))
 | `pending` | 业务保存已生效。`attempts` 为 `0` 表示尚未开始发送，大于 `0` 表示渠道暂时未受理，正在等待重试。查看 `reason` 了解原因。 |
 | `accepted` | 渠道已接受消息。用 `receipt` 核对渠道返回的凭证。 |
 | `unavailable` | 本端无法使用该渠道。查看 `reason`，核对当前运行端的配置。 |
-| `failed` | 渠道明确拒绝，或暂时未受理已达到重试上限。查看 `reason`，处理失败原因后再决定是否重发。 |
+| `failed` | 渠道明确拒绝，或暂时未受理已达到自动重试上限。查看 `reason`，处理失败原因后再决定是否[手动重试这条可靠推送](#manual-retry)。 |
 | `unconfirmed` | 尚未取得明确回执。先核对接收端的实际结果，避免重复发送。 |
 | `skipped` | 已跳过。查看 `reason` 核对原因，例如从备份恢复的旧提醒。 |
 

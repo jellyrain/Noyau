@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>检查进度</title>
+<output id="tasks"></output>
+<output id="detail"></output>
+<output id="push"></output>
+<button>停止订阅</button>
+<script type="module">
+  import { watchOperation } from '../../../src/packages/extension-contract/dist/client.mjs'
+  const controller = new AbortController()
+  const id = new URL(location.href).searchParams.get('id')
+  async function show(module, operation, target, input) {
+    const output = document.getElementById(target)
+    try {
+      for await (const value of watchOperation(module, operation, controller.signal, input)) {
+        output.textContent = JSON.stringify(value)
+      }
+    } catch (error) {
+      output.textContent = '错误 ' + error.status
+    }
+  }
+  show('tasks', 'list', 'tasks')
+  show('tasks', 'detail', 'detail', { id })
+  show('push', 'list', 'push')
+  document.querySelector('button').onclick = () => controller.abort()
+</script>
+</html>
