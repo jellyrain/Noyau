@@ -41,7 +41,7 @@ interface TaskContext {
 - 只使用执行计划或手动运行时，可以省略 `trigger`。提供 `trigger` 时，宿主在持有目录且就绪后调用一次，用于同步订阅触发条件。条件满足时调用 `submit()`，返回的 Promise 在待执行记录提交后兑现，值为此次触发的任务标识。自定义触发器应在 `signal` 中止时取消订阅。退出后提交新触发会被拒绝。
 - `run` 接收已持久保存的 `id` 和最终受理的请求内容 `input`。未指定内容时，`input` 为 `null`。用 `call()` 调用产品入口已注册的模块操作，默认输入为 `null`，返回操作结果。任务应等待它发起的业务操作完成。函数正常返回后，框架提交该标识的完成记录。
 - `safeToRetry` 默认为 `false`。设为 `true` 表示产品能用原标识重复调用 `run`，且业务结果正确。接管时的自动重试和 [tasks.retry](#tasks-retry) 都需要这项声明。产品可把标识和副作用一起保存，也可以按标识保存进度，重试时从下一项继续。
-- `timeoutMs` 为正的安全整数毫秒数，省略时不限时。无效值会抛出 `RangeError`。每次执行从 `startedAt` 开始计时，不含等待时间。到期后记录[停止请求](#tasks-cancel)，通过 `signal` 通知任务。
+- `timeoutMs` 为正的安全整数毫秒数，省略时不限时。无效值会抛出 `RangeError`。每次执行从 `startedAt` 开始计时，不含等待时间。计时器触发时，若任务仍在运行，会记录[停止请求](#tasks-cancel)，通过 `signal` 通知任务。同步代码阻塞计时器时，任务结束后仍会核对本次时限，已经超时就记录到期时间。
 - 收到取消、超时或宿主退出信号时，长任务应收尾并结束访问。业务尚未完成时可以调用 `signal.throwIfAborted()` 报告中断。宿主退出时，在途写入可以提交，新业务调用会被拒绝。目录在任务收尾、在途操作完成且资料文件关闭后释放。
 
 默认使用系统时钟。测试执行计划和任务起止时间时可传入 `options.clock`。`now()` 返回自 Unix 纪元起的毫秒数。`schedule(at, wake)` 在绝对时刻 `at` 到达时唤醒调度器一次，返回取消本次唤醒的函数。如果安排时已经到点，应尽快调用 `wake()`。时钟前进跨过到期时刻时，也应唤醒调度器。`every()` 继续使用运行端的定时器。
@@ -256,6 +256,7 @@ type TaskAttempt = {
   endedAt: number | null
   durationMs: number | null
   status: 'running' | 'stopped' | 'completed' | 'unconfirmed'
+  timedOutAt?: number
   stopRequest?: { reason: 'cancel' | 'timeout', requestedAt: number }
   progress: TaskProgress | null
   error: string | null
@@ -278,6 +279,7 @@ callOperation('tasks', 'detail', { id })
 | `startedAt`、`endedAt` | 开始和结束时的 Unix 毫秒时间戳，结束时间未知时为 `null` |
 | `durationMs` | 结束时间减开始时间，单位为毫秒。未记录结束时间或时钟回拨使结果为负时为 `null` |
 | `status` | 本次执行正在运行、已停止、已完成或结果待确认 |
+| `timedOutAt` | 确认超时时给出本次执行的到期时间 `startedAt + timeoutMs`，单位为 Unix 毫秒。计时器未及运行就已结束时，仍会有此字段，且不会补发停止请求 |
 | `stopRequest` | 首次停止请求的原因和 Unix 毫秒时间戳。`cancel` 表示手动取消，`timeout` 表示超时。没有请求时省略此字段 |
 | `progress` | 本次执行最后一次成功保存的[进度](#report)，未报告时为 `null` |
 | `error` | 记录到的异常消息，没有已知异常时为 `null` |

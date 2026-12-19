@@ -37,7 +37,7 @@ function callOperation(module: 'diagnostics', operation: 'export', query: Diagno
 | `task` | `id`、`status` 和 `attempts`。查询计划时没有关联任务则为 `null` |
 | `messages[]` | 每条消息的 `id`、包内渠道序号 `channel`、当前 `status` 和 `attempts`。没有关联任务或没有已知消息时为空数组。有任务但未启用可靠推送时为 `null` |
 
-每项 `attempts` 按执行或发送序号列出 `attempt`、`startedAt`、`endedAt`、`status` 和 `error`。未知的时间为 `null`，例如旧版推送只保留最后一次明确失败的结果时，起止时间都为空。任务的停止请求另有 `stopRequest`，含 `requestedAt` 和 `reason`（`cancel` 或 `timeout`）。无法识别的分类以 `unknown` 表示。
+每项 `attempts` 按执行或发送序号列出 `attempt`、`startedAt`、`endedAt`、`status` 和 `error`。未知的时间为 `null`，例如旧版推送只保留最后一次明确失败的结果时，起止时间都为空。超时任务的 `timedOutAt` 表示本次执行的到期时间。已记录的停止请求另有 `stopRequest`，含 `requestedAt` 和 `reason`（`cancel` 或 `timeout`）。无法识别的分类以 `unknown` 表示。
 
 | `error` | 含义 |
 | --- | --- |

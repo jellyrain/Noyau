@@ -12,7 +12,7 @@ export enum RunStatus {
 
 export const Runs = defineModel('run', { name: '', status: RunStatus.Pending });
 export const Attempts = defineModel('attempt', {
-  runId: '', attempt: 0, startedAt: 0, endedAt: nullable(0), status: RunStatus.Running,
+  runId: '', attempt: 0, startedAt: 0, endedAt: nullable(0), timedOutAt: 0, status: RunStatus.Running,
   progress: nullable(json({})), error: nullable(''), restored: false,
 }, { unique: [['runId', 'attempt']] });
 export const StopRequests = defineModel('stopRequest', {
@@ -76,11 +76,12 @@ export function requestStop(use: UseModel, attemptId: string, reason: 'cancel' |
 export function runDetail(input: unknown, use: UseModel) {
   const run = findRun(input, use);
   const attempts = use(Attempts).get({ runId: run.$ref }, { orderBy: { attempt: 'asc' } })
-    .map(({ $ref, attempt, status, progress, error, startedAt, endedAt }) => {
+    .map(({ $ref, attempt, status, progress, error, startedAt, endedAt, timedOutAt }) => {
       const [stop] = use(StopRequests).get({ attemptId: $ref });
       return {
         attempt, status, progress, error, startedAt, endedAt,
         durationMs: endedAt === null || endedAt < startedAt ? null : endedAt - startedAt,
+        ...timedOutAt && { timedOutAt },
         ...stop && { stopRequest: { reason: stop.reason, requestedAt: stop.requestedAt } },
       };
     });

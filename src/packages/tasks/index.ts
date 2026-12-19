@@ -20,7 +20,7 @@ export function taskHistoryFields(tags: readonly string[]) {
     },
     'tasks:run': { name: tags, status: tags },
     'tasks:attempt': {
-      runId: tags, attempt: tags, startedAt: tags, endedAt: tags, status: tags, progress: tags, error: tags,
+      runId: tags, attempt: tags, startedAt: tags, endedAt: tags, timedOutAt: tags, status: tags, progress: tags, error: tags,
     },
     'tasks:stopRequest': { attemptId: tags, reason: tags, requestedAt: tags },
     'tasks:request': { runId: tags, group: tags, input: tags, position: tags, started: tags },
@@ -77,13 +77,18 @@ async function execute({ task, id, input, attemptId, startedAt }: NonNullable<Re
   const taskSignal = AbortSignal.any([shutdownSignal ?? signal, controller.signal]);
   let error: string | null = null;
   let active = true;
+  const deadline = task.timeoutMs === undefined ? undefined : startedAt + task.timeoutMs;
   let cancelTimeout: (() => void) | undefined;
   function scheduleTimeout(deadline: number) {
     cancelTimeout = clock.schedule(deadline, () => {
       if (!active || taskSignal.aborted) return;
       const now = clock.now();
       if (now < deadline) return scheduleTimeout(deadline);
-      void transaction(use => requestStop(use, attemptId, 'timeout', now)).then(saved => {
+      void transaction(use => {
+        if (!active || !requestStop(use, attemptId, 'timeout', now)) return false;
+        use(Attempts).update({ $ref: attemptId }, { timedOutAt: deadline });
+        return true;
+      }).then(saved => {
         if (saved && active) controller.abort();
       }).catch(error => console.error('任务超时请求未保存', task.name, id, error));
     });
@@ -96,7 +101,7 @@ async function execute({ task, id, input, attemptId, startedAt }: NonNullable<Re
   }
   try {
     const call: TaskContext['call'] = (module, operation, input) => invoke(module, operation, input, id);
-    if (task.timeoutMs !== undefined) scheduleTimeout(startedAt + task.timeoutMs);
+    if (deadline !== undefined) scheduleTimeout(deadline);
     await task.run({ id, input, signal: taskSignal, call, report });
     status = RunStatus.Completed;
   } catch (cause) {
@@ -116,7 +121,9 @@ async function execute({ task, id, input, attemptId, startedAt }: NonNullable<Re
     const interrupted = signal.aborted && status === RunStatus.Unconfirmed;
     await transaction(use => {
       if (!interrupted) use(Runs).update({ $ref: id, status: RunStatus.Running }, { status });
-      use(Attempts).update({ $ref: attemptId }, { status, endedAt, error });
+      use(Attempts).update({ $ref: attemptId }, {
+        status, endedAt, error, ...deadline !== undefined && endedAt >= deadline && { timedOutAt: deadline },
+      });
     });
   }
 }

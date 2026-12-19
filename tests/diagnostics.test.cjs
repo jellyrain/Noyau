@@ -241,7 +241,7 @@ test('后台默认可导出超时后实际完成的任务，能查看详情的�
   assert.equal(messages, null);
   assert.deepEqual(task.attempts, [{
     attempt: 1, startedAt, endedAt: clock.now(), status: 'completed', error: null,
-    stopRequest: { reason: 'timeout', requestedAt: startedAt + 1000 },
+    timedOutAt: startedAt + 1000, stopRequest: { reason: 'timeout', requestedAt: startedAt + 1000 },
   }]);
 });
 

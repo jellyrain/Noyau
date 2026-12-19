@@ -80,6 +80,41 @@ test('任务超时时间须为正整数毫秒数', () => {
   }
 });
 
+test('同步任务阻塞计时器，按原时限记录超时和完成，不补写停止请求', { timeout: 5000 }, async t => {
+  const { directory, page } = fixture(t);
+  const startedAt = Date.parse('2026-06-01T09:00:00Z');
+  let now = startedAt;
+  const clock = { now: () => now, schedule: () => () => {} };
+  const name = '同步检查';
+  let notified = false;
+  function product(timeoutMs) {
+    const tasks = createTasksModule([{
+      name, timeoutMs,
+      run({ signal }) {
+        signal.addEventListener('abort', () => { notified = true; });
+        now += 5000;
+      },
+    }], { clock });
+    return { page, modules: [tasks], managementAccess: { tasks: { run: 'local', detail: 'local' } } };
+  }
+  const session = openProduct(product(3000), directory);
+  let id;
+  try {
+    session.startBackground();
+    id = await read(session, 'tasks', 'run', { name }, 'local');
+    await waitForSettledTasks(module => read(session, module, 'list'), t.signal);
+    assert.equal(notified, false);
+  } finally { await session.close(); }
+  const next = openProduct(product(6000), directory);
+  try {
+    const { status, attempts } = await read(next, 'tasks', 'detail', { id }, 'local');
+    assert.equal(status, 'completed');
+    assert.equal(attempts[0].timedOutAt, startedAt + 3000);
+    assert.equal(attempts[0].durationMs, 5000);
+    assert.equal(attempts[0].stopRequest, undefined);
+  } finally { await next.close(); }
+});
+
 for (const reason of ['cancel', 'timeout']) {
   const action = reason === 'cancel' ? '取消后任务实际停止' : '超时后任务迟到完成';
   test(`等待${action}才运行同组下一项，已保存的进度和待发消息仍有效`, { timeout: 5000 }, async t => {
@@ -147,7 +182,7 @@ for (const reason of ['cancel', 'timeout']) {
       assert.equal(ended.status, status);
       assert.deepEqual(ended.attempts, [{
         attempt: 1, startedAt: clock.now() - 5000, endedAt: clock.now(), durationMs: 5000, status,
-        progress: { stage: '已保存', completed: 6 }, error: null, stopRequest,
+        progress: { stage: '已保存', completed: 6 }, error: null, stopRequest, timedOutAt: clock.now() - 2000,
       }]);
       assert.deepEqual(await read(session, 'updates', 'read'), { progress: [6], events: ['第6集'] });
       available.resolve({ available: true });

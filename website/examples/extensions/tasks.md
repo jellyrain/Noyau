@@ -289,7 +289,7 @@ async function checkStop(input) {
     const { status, attempts } = await task('detail', { id })
     const current = attempts.at(-1)
     if (status !== 'pending' && status !== 'running') {
-      return { id, status, request: current?.stopRequest?.reason, durationMs: current?.durationMs }
+      return { id, status, request: current?.stopRequest?.reason, timedOutAt: current?.timedOutAt, durationMs: current?.durationMs }
     }
     if (input === '取消' && current?.progress && !requested) {
       requested = await task('cancel', { id })
@@ -307,6 +307,17 @@ console.table([await checkStop('取消'), await checkStop('超时'), await check
 | 收尾 | `timeout` | `completed` |
 
 第三次检查在约 1.5 秒时收到停止请求，约 2 秒后才完成。用[前面的查询](#查询运行记录)查看 `journal`，三个标识都有一条「已检查第一项」记录。如果在停止请求保存后强退，接管端会保留最后进度和请求原因，把任务结果记为 `unconfirmed`，即使声明了 `safeToRetry` 也不会自动重跑。
+
+如果一段同步工作阻塞了事件循环，计时器可能来不及请求停止。要在本地复现，可以在上方 `run` 开头加上这段代码。它会阻塞整个运行端两秒，仅用于演示。
+
+```js
+if (input === '同步') {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000)
+  return
+}
+```
+
+重启后，在本机页面控制台运行 `await checkStop('同步')`。你会看到 `durationMs` 至少为 `2000`，`timedOutAt` 有值，`request` 为 `undefined`，最终状态为 `completed`。
 
 ## 让中断的任务安全重试
 

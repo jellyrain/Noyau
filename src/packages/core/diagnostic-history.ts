@@ -104,6 +104,7 @@ export async function readDiagnostics(input: unknown, reliable: boolean, read: R
     const stop = entry.stopRequest === undefined ? undefined : record(entry.stopRequest);
     return {
       ...timing(entry), status: category(entry.status, taskStates), error,
+      ...entry.timedOutAt !== undefined && { timedOutAt: integer(entry.timedOutAt) },
       ...stop && { stopRequest: { reason: category(stop.reason, ['timeout', 'cancel']), requestedAt: integer(stop.requestedAt) } },
     };
   });

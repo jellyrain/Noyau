@@ -52,7 +52,7 @@ pnpm add --save-exact @rain-noyau/tasks@0.7.1
 
 在开始下一步工作前调用 `signal.throwIfAborted()`。收到通知后，任务可以先收尾。同组下一项会等本次执行结束。已保存的进度和已登记的待发消息仍然有效。
 
-在详情的最后一次执行中查找 `stopRequest`。有停止请求且状态仍为 `running` 时，可以显示「正在停止」。确认中止后显示 `stopped`。如果超时后任务仍成功完成，状态为 `completed`，详情里保留超时记录。[试用取消和超时示例](../../examples/extensions/tasks.md#cancel)
+在详情的最后一次执行中查找 `stopRequest`。有停止请求且状态仍为 `running` 时，可以显示「正在停止」。确认中止后显示 `stopped`。如果超时后任务仍成功完成，状态为 `completed`，`timedOutAt` 保留到期时间。同步代码阻塞计时器时，任务可能已经超时却没收到停止请求。[试用取消和超时示例](../../examples/extensions/tasks.md#cancel)
 
 ## 重试已中断的任务 {#retry}
 
