@@ -131,4 +131,47 @@ runDesktop({ ...product, window: { width } }, directory)
 5. 停服后，把 `server.cjs` 中的 `'data'` 改为 `'other-data'`，重新启动。新资料应显示 `sort = updated，proxy = system，port = 3211`。示例只记录代理偏好，不会改变网络连接。
 6. 停服后从 `managementAccess.settings` 中删去 `set: 'local'`，重新启动 Server。现在本机页面也只能读取。点击「按标题」会得到 403，当前排序仍为 `updated`。
 
+## 迁移排序并恢复默认值 {#migrate}
+
+沿用第 2 步已经保存过 `title` 的资料。停服后把 `server.cjs` 中的目录改回 `'data'`。将 `product.cjs` 中的 `sort` 换成以下声明。这里故意把转换结果写成了 `names`。
+
+```js
+sort: {
+  scope: 'data',
+  type: 'string',
+  default: 'updated',
+  version: 2,
+  migrate: value => value === 'title' ? 'names' : value,
+  validate: value => ['updated', 'name'].includes(value) ? undefined : '请选择标题或更新时间',
+},
+```
+
+把 `managementAccess` 改为下列配置，允许本机页面恢复排序和代理。将页面「按标题」按钮的 `value` 改成 `name`。
+
+```js
+managementAccess: {
+  settings: { get: 'local', set: 'local', resetData: 'local', resetLocal: 'local' },
+},
+```
+
+运行 `node server.cjs`，打开本机页面。首次读取失败，浏览器控制台会提示 `400 sort：请选择标题或更新时间`。停服，把 `migrate` 中的 `'names'` 改为 `'name'` 后重启。刷新页面，应显示 `sort = name，proxy = system，port = 3211`。这说明上次转换失败后原值仍在。
+
+在浏览器控制台运行以下代码。
+
+```js
+async function reset(operation) {
+  const response = await fetch('/api/modules/settings/' + operation, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: 'null',
+  })
+  return response.ok ? (await response.json()).data : response.status
+}
+
+console.log(await reset('resetData'))   // 1
+console.log(await reset('resetServer')) // 403
+```
+
+刷新页面，排序应恢复为 `updated`，代理和端口保持不变。要同时恢复两端共用的代理，可在刷新前再执行 `await reset('resetLocal')`。下次读取时代理为 `direct`。
+
 [设置声明与模块操作](../../extensions/settings/api.md) · [HTTP 端点](../../extensions/settings/http.md)

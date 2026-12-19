@@ -8,6 +8,8 @@
 type Declaration<T> = {
   scope: 'data' | 'local' | 'desktop' | 'server'
   default: T
+  version?: number
+  migrate?(value: string | number | boolean, fromVersion: number): T
   validate?(value: T): string | undefined
 }
 
@@ -30,6 +32,14 @@ function createSettingsModule(options: {
 - `type` 指定字符串、有限数值、布尔值或凭据引用。凭据引用须在产品提供的 `refs` 中。设置模块不查询该凭据是否可用。
 - `default` 是尚未保存时的返回值，也须通过类型和自定义校验。创建模块时，声明或默认值无效会抛出错误。
 - `validate` 可选。同步返回 `undefined` 表示通过，返回非空错误说明表示拒绝。请使用不产生副作用的校验函数，读取已保存的值时也会校验。
+- `version` 是这项设置的版本，须为正安全整数，默认为 `1`。各项独立编号，与产品版本和资料版本无关。
+- `migrate` 可选，提供时须将 `version` 设为大于 `1` 的整数。`value` 是原值，`fromVersion` 是保存时的版本。函数须同步返回符合当前声明的值。请让它直接处理所有支持的旧版本，不要在转换中写文件或发请求。
+
+### 迁移时机 {#migration}
+
+旧版没有标记版本的值按第 1 版读取。`settings.get` 和 `settings.readLocal()` 读取版本较低的记录时，会调用一次 `migrate`，检查结果的类型、凭据引用和 `validate`，再将新值与版本一起保存。重开后不再重复转换。未保存的项直接返回默认值。用 `settings.set` 提交新值时按当前声明校验并保存，无须先转换旧值。
+
+缺少转换函数、转换抛错或校验失败时，保留原记录。修正声明后重新读取即可重试。转换抛出的异常正文不会返回给页面。已保存版本高于当前声明时，读取、写入和所在范围的重置都会被拒绝，请使用支持该版本的产品。
 
 ### 作用范围
 
@@ -61,7 +71,7 @@ interface SettingsModule extends ProductModule {
 
 - `key` 是本机设置名称。允许读取 `local` 和当前运行端对应的设置。
 - `context.host` 是即将启动的运行端。`directory` 是准备打开的**资料目录**，`page` 和可选的 `verificationPage` 与产品入口一致。这些路径用于检查本机设置目录的位置。
-- 同步返回保存的值，未设置时返回默认值。键未声明、读取随资料设置、运行端不匹配、旧值校验失败或本机目录不可用时抛出错误。
+- 同步返回保存或迁移后的值，未设置时返回默认值。键未声明、读取随资料设置、运行端不匹配、迁移或校验失败、本机目录不可用时抛出错误。
 
 此方法仅供可信的产品启动代码调用，没有对应的 HTTP 端点。不要把页面提供的运行端或路径传给它。
 
@@ -77,5 +87,18 @@ interface SettingsModule extends ProductModule {
 在 `managementAccess.settings` 中分别指定 `get` 和 `set` 的[调用范围](../../guide/management.md)，默认都只供后台使用。授权适用于当前运行端可访问的全部设置。运行端由[宿主](../../api/module-runtime.md#module-actions)指定，页面不能通过请求选择运行端、目录、产品或系统用户。
 
 未声明的键、其他运行端专用的设置、与当前声明不符的旧值和无效写入都会被拒绝，保留原记录。本机设置不可用时，检查目录权限后再试。不会改从资料目录读写该项。
+
+## 按范围恢复默认值 {#reset}
+
+四个操作均无参数。页面调用返回 `Promise<{ data: number, version: string }>`，其中 `data` 是清除的保存值个数。后台用 `runtime.call('settings', 操作名)` 直接得到个数。没有保存值时返回 `0`。
+
+| 页面调用 | 重置范围 | 可调用的运行端 |
+| --- | --- | --- |
+| `callOperation('settings', 'resetData')` | 当前资料目录的 `data` | 两端 |
+| `callOperation('settings', 'resetLocal')` | 两端共用的 `local` | 两端 |
+| `callOperation('settings', 'resetDesktop')` | 本机的 `desktop` | 仅桌面 App |
+| `callOperation('settings', 'resetServer')` | 本机的 `server` | 仅独立 Server |
+
+在 `managementAccess.settings` 下分别为四个操作授权，默认仅后台可调用。允许读取或写入不会授予重置权限。重置只移除该范围内当前声明的保存值，下一次读取返回当时声明的默认值。重置失败时整个范围保持原样。
 
 [声明与接入](./index.md) · [HTTP 端点](./http.md)

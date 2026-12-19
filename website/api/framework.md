@@ -212,7 +212,7 @@ import DocIndex from '../.vitepress/theme/DocIndex.vue'
 - [attachments](../extensions/attachments/http.md#保存和读取) 保存和读取附件 · save、read
 - [cache](../extensions/cache/http.md) 读写缓存设置 · stats、setCapacity、clear
 - [theme](../extensions/theme/http.md) 读取和切换主题 · current、select
-- [settings](../extensions/settings/http.md) 读写自定义设置 · get、set
+- [settings](../extensions/settings/http.md) 读写和重置自定义设置 · get、set、resetData、resetLocal、resetDesktop、resetServer
 - [logs](../extensions/logs/http.md) 记录和筛选本机日志 · write、list
 - [diagnostics](../extensions/diagnostics/http.md) 导出脱敏诊断包 · export
 - [transfer](../extensions/transfer/http.md) 备份 · export、exportCredentials、preview、cancelImport、import
