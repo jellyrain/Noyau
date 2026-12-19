@@ -113,7 +113,7 @@ exports.createPlansProduct = function (clock, { channel = inbox, readRelease = l
       ...(backupFile && { transfer: { export: 'local', preview: 'local', cancelImport: 'local', import: 'local' } }),
       tasks: {
         listPlans: 'local', createPlan: 'local', updatePlan: 'local', deletePlan: 'local',
-        pausePlan: 'local', enablePlan: 'local', run: 'local', detail: 'local',
+        pausePlan: 'local', enablePlan: 'local', run: 'local', detail: 'local', planHistory: 'local',
       },
     },
   };

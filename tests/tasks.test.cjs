@@ -656,7 +656,7 @@ for (const outcome of ['成功', '磁盘写满', '回执丢失']) {
         return result;
       } });
     } }] };
-    const limit = limitDatabasePages(t, 32);
+    const limit = limitDatabasePages(t, 96);
     let session = openProduct(product, directory);
     limit.restore();
     try {

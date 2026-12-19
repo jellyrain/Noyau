@@ -104,6 +104,47 @@ node src/examples/plans/index.cjs
 
 每日和每周计划也可这样设置。比如在上海时间每天 9 点检查，停机三天后在上午 11 点由使用 UTC 的独立 Server 接管。默认只补当天上午 9 点的检查，下一次仍在上海时间次日上午 9 点。设备从休眠中唤醒也遵循相同规则。可以通过 [`lastScheduledAt` 和 `lastRunId`](../../extensions/tasks/api.md#plans) 核对补的是哪一次。
 
+### 按计划时间排查漏发 {#plan-history}
+
+假设上海时间 6 月 4 日上午 9 点没有收到提醒。先查看当时的安排，再用任务标识核对检查结果。在构建后的仓库根目录运行以下用例。它会用临时资料目录和可控时钟重现当天的情况。
+
+```sh
+node --test --test-name-pattern="上海每天九点停机三天" tests/plans.test.cjs
+```
+
+桌面 App 创建两条上海时间每天上午 9 点的计划。三天后，使用 UTC 时钟的独立 Server 在上海时间上午 11 点接管。查看输出中的 `caughtUp`。第一条计划的 `scheduledAt` 是 `1780534800000`（9 点），`acceptedAt` 是 `1780542000000`（11 点）。`status` 为 `catchUp`，用 `runId` 能在 `checks` 里找到同一条检查。第二条计划选择了跳过，没有对应任务。
+
+要查询你自己的记录，打开[检查更新示例](#daily)的本机页面，在控制台运行以下代码。表中会列出当前计划，复制要排查的计划标识。
+
+```js
+async function query(operation, input) {
+  const response = await fetch('/api/modules/tasks/' + operation, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  if (!response.ok) throw new Error(await response.text())
+  return (await response.json()).data
+}
+console.table(await query('listPlans', null))
+```
+
+在同一个控制台继续执行以下代码。按提示粘贴标识并输入带时区偏移的时间。
+
+```js
+const id = prompt('计划标识')
+const at = Date.parse(prompt('计划时刻', '2026-06-04T09:00:00+08:00'))
+const result = await query('planHistory', { id, at })
+console.log(result)
+if (result.runId) {
+  const task = await query('detail', { id: result.runId })
+  console.table(task.attempts)
+}
+```
+
+若当时按策略跳过，`status` 为 `skipped`、`reason` 为 `skip`，`runId` 为 `null`。如果计划是在示例时刻之后创建的，结果为 `unknown`，表示无法判断。换成计划创建后的实际到期时间再查。查询不会启动新的检查。
+
+示例分别给 `listPlans`、`planHistory` 和 `detail` 授予了 `'local'` 权限。遇到 HTTP 403 时，检查产品入口是否为当前访问方式授权了对应操作。[查看全部状态和原因](../../extensions/tasks/api.md#plan-history)
+
 ### 合并等待中的日常检查与全量检查 {#merge}
 
 沿用本页开头的 `journal` 模块，在 `product.cjs` 中替换 `const tasks` 的声明，保留原来的导出。下面的「同步」和「检查更新」共用一组。「同步」执行时提交两次检查，这样两次请求都能在检查开始前受理。
