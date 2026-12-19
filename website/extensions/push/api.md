@@ -182,6 +182,16 @@ function listPushRecords(filter?: { channel?: string; target?: PushMessage['targ
 
 用 [watchOperation('push', 'list', signal, filter)](../../api/client.md#watch-operation) 订阅发送状态。`filter` 可省略，筛选规则与 `listPushRecords()` 相同。每次迭代返回当前的 `PushRecord[]`，无需授予投递详情权限。若目标含敏感信息，请省略目标筛选，在页面上筛选结果，避免将目标写入 URL。[订阅与重连示例](../../examples/update-reminders.md#subscribe)
 
+默认情况下，获准访问产品的局域网访客也能查询和订阅列表。要将列表限制为本机可读，请先把 `list` 加入推送模块的 `management`，再设置 `managementAccess.push.list`。已有页面目录 `page` 和推送模块 `push` 时，可以在产品入口中这样声明。
+
+```js
+module.exports = {
+  page,
+  modules: [{ ...push, management: [...push.management, 'list'] }],
+  managementAccess: { push: { list: 'local' } },
+}
+```
+
 后台任务可以通过 `await call('push', 'send', input)` 与 `await call('push', 'list')` 取得相同的记录。产品若声明任务可安全重试，需要确保按原任务标识重跑时也能避免重复产生业务副作用。[后台任务的重试约定](../tasks/api.md)
 
 ## getPushDetail() {#detail}
@@ -211,7 +221,7 @@ function getPushDetail(input: { id: string }): Promise<PushDetail>
 
 ## retryPush() {#manual-retry}
 
-产品页面从 `@rain-noyau/push/client` 导入。需要启用 `reliable: true`。默认只有后台可调用 `await call('push', 'retry', { id, attempts })`。为本机页面设置 `managementAccess: { push: { retry: 'local' } }`，改为 `'guest'` 后也允许获准访问的局域网访客调用。查看列表、查询详情和重试分别授权。
+产品页面从 `@rain-noyau/push/client` 导入。需要启用 `reliable: true`。默认只有后台可调用 `await call('push', 'retry', { id, attempts })`。为本机页面设置 `managementAccess: { push: { retry: 'local' } }`，改为 `'guest'` 后也允许获准访问的局域网访客调用。查看列表或查询详情都不会授予重试权限。
 
 ```ts
 type PushRetryResult =
