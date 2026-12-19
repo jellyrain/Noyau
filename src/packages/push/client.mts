@@ -17,6 +17,14 @@ export async function getPushDetail(input: { id: string }): Promise<PushDetail> 
   return (await callOperation<PushDetail>('push', 'detail', input)).data;
 }
 
+export async function listTaskPushIds(input: { runId: string }): Promise<string[]> {
+  return (await callOperation<string[]>('push', 'messagesForTask', input)).data;
+}
+
+export async function getPushSourceTask(input: { id: string }): Promise<string | null> {
+  return (await callOperation<string | null>('push', 'sourceTask', input)).data;
+}
+
 export async function listPushChannels(): Promise<ChannelStatus[]> {
   return (await callOperation<ChannelStatus[]>('push', 'channels')).data;
 }

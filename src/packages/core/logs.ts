@@ -1,10 +1,10 @@
 import {
-  appendFileSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, unlinkSync,
+  appendFileSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, unlinkSync,
 } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
-import { InvalidDraft, type ActionContext, type ProductModule } from '@rain-noyau/extension-contract';
+import { join } from 'node:path';
+import { InvalidDraft, type ProductModule } from '@rain-noyau/extension-contract';
+import { localDirectory } from './local-directory';
 import { moduleId } from './modules';
-import { inside } from './pages';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 export type LogEntry = { time: number; module: string; level: LogLevel; message: string };
@@ -50,23 +50,6 @@ export interface LogsOptions {
   sensitiveValues?(): readonly string[] | Promise<readonly string[]>;
 }
 
-function localDirectory(configured: string, context: ActionContext) {
-  const requested = resolve(configured);
-  let ancestor = requested;
-  while (!existsSync(ancestor)) {
-    const parent = dirname(ancestor);
-    if (parent === ancestor) throw new InvalidDraft('本机日志目录不可用');
-    ancestor = parent;
-  }
-  const path = join(realpathSync.native(ancestor), relative(ancestor, requested));
-  for (const root of [context.directory, context.page, context.verificationPage]) {
-    if (root && (inside(root, requested) || (existsSync(root) && inside(realpathSync.native(root), path)))) {
-      throw new InvalidDraft('请将本机日志放在资料目录和公开页面目录外');
-    }
-  }
-  return path;
-}
-
 function logFiles(directory: string) {
   return readdirSync(directory)
     .filter(name => /^events-[1-9]\d*\.jsonl$/.test(name))
@@ -110,7 +93,7 @@ export function createLogsModule({ directory: configured, maxBytes = 1024 * 1024
         const line = JSON.stringify({ time: Date.now(), module, level, message: redact(message, values) }) + '\n';
         const size = Buffer.byteLength(line);
         if (size > maxBytes) throw new InvalidDraft('日志记录超过单文件字节上限');
-        const directory = localDirectory(configured, context);
+        const directory = localDirectory(configured, context, '本机日志');
         mkdirSync(directory, { recursive: true, mode: 0o700 });
         const files = logFiles(directory);
         const last = files.at(-1);
@@ -126,7 +109,7 @@ export function createLogsModule({ directory: configured, maxBytes = 1024 * 1024
       },
       list(input, context) {
         const { module, level } = fields(input ?? {});
-        const directory = localDirectory(configured, context);
+        const directory = localDirectory(configured, context, '本机日志');
         if (!existsSync(directory)) return [];
         const rows: LogEntry[] = [];
         for (const { file } of logFiles(directory).slice(-maxFiles)) {

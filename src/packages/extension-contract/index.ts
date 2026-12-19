@@ -128,10 +128,11 @@ export interface ModuleRuntime {
   readonly shutdownSignal?: AbortSignal;
   changes(): AsyncIterable<void>;
   transaction<T>(run: (use: UseModel) => T | Promise<T>): Promise<T>;
-  call(module: string, operation: string, input?: Json): Promise<Json | void>;
+  call(module: string, operation: string, input?: Json, runId?: string): Promise<Json | void>;
 }
 
 export type ActionContext = Pick<ModuleRuntime, 'directory' | 'signal' | 'transaction'> & {
+  readonly host?: 'desktop' | 'server';
   readonly page?: string;
   readonly verificationPage?: string;
   canUpdateInPlace?(product: string, version: string): boolean;
@@ -149,7 +150,7 @@ export interface ProductModule {
   previewCredentials?(entries: unknown): string[];
   prepareCredentials?(entries: unknown, use: UseModel): Promise<CredentialRestore>;
   exportCredentials?(refs: string[], use: UseModel): Promise<CredentialEntry[]>;
-  registerPush?(input: Json, use: UseModel): Json;
+  registerPush?(input: Json, use: UseModel, runId?: string): Json;
   previewRestore?(record: SnapshotRecord): RestoreEffect | undefined;
   afterRestore?(use: UseModel): void | Promise<void>;
   scheduleRestoredPlans?(use: UseModel): undefined;

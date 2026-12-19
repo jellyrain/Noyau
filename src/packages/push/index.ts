@@ -55,6 +55,14 @@ const Attempts = defineModel('attempt', {
   reminderId: '', attempt: 0, startedAt: 0, endedAt: nullable(0), result: '',
 }, { unique: [['reminderId', 'attempt']] });
 
+const Sources = defineModel('source', { reminderId: '', runId: '' }, { unique: [['reminderId']] });
+
+function messagesForTask(input: unknown, use: UseModel) {
+  const { runId } = fields(input, ['runId']);
+  if (!hasText(runId)) throw new InvalidDraft('需要任务标识');
+  return use(Sources).get({ runId }).map(row => row.reminderId);
+}
+
 type Reminder = Saved<typeof Reminders.defaults>;
 
 const maxAttempts = 3;
@@ -65,12 +73,22 @@ function reminder(row: Reminder): PushRecord {
   return { ...record(row), dedupKey: row.dedupKey, attempts: row.attempts };
 }
 
-function detail(input: unknown, use: UseModel): PushDetail {
+function visibleReminder(input: unknown, use: UseModel) {
   const { id } = fields(input, ['id']);
   if (!hasText(id)) throw new InvalidDraft('请指定可靠推送的消息编号');
   const [row] = use(Reminders).get({ $ref: id, hidden: false });
   if (!row) throw new InvalidDraft('未找到可靠推送记录');
-  const attempts = use(Attempts).get({ reminderId: id }, { orderBy: { attempt: 'asc' } });
+  return row;
+}
+
+function sourceTask(input: unknown, use: UseModel) {
+  const row = visibleReminder(input, use);
+  return use(Sources).get({ reminderId: row.$ref })[0]?.runId ?? null;
+}
+
+function detail(input: unknown, use: UseModel): PushDetail {
+  const row = visibleReminder(input, use);
+  const attempts = use(Attempts).get({ reminderId: row.$ref }, { orderBy: { attempt: 'asc' } });
   return {
     record: reminder(row),
     attempts: attempts.map(({ attempt, startedAt, endedAt, result }) => ({ attempt, startedAt, endedAt, result: JSON.parse(result) })),
@@ -83,6 +101,7 @@ export function pushHistoryFields(tags: readonly string[]) {
     'push:delivery': delivery,
     'push:reminder': { ...delivery, dedupKey: tags, digest: tags, hidden: tags, attempts: tags },
     'push:attempt': { reminderId: tags, attempt: tags, startedAt: tags, endedAt: tags, result: tags },
+    'push:source': { reminderId: tags, runId: tags },
   };
 }
 
@@ -354,16 +373,16 @@ export function createPushModule(channels: readonly PushChannel[], options: Push
     id: 'push',
     management: [
       'clearHistory',
-      ...(reliable ? ['detail'] : []),
+      ...(reliable ? ['detail', 'messagesForTask', 'sourceTask'] : []),
       ...(managed ? ['configure', 'setEnabled', 'channels', 'testConnection', 'testSend', 'send'] : []),
     ],
-    models: [Deliveries, ...(reliable ? [Reminders, Attempts] : []), ...(managed ? [Settings] : [])],
+    models: [Deliveries, ...(reliable ? [Reminders, Attempts, Sources] : []), ...(managed ? [Settings] : [])],
     background: reliable ? runtime => sendPending(registered, runtime, managed ? prepare : undefined) : undefined,
     previewRestore({ model, fields }) {
       if (reliable && model === 'push:reminder' && restoredReminder(fields.result).skipped) return 'skipMessage';
     },
     afterRestore: reliable ? restoreHistory : undefined,
-    registerPush: reliable ? (input, use) => {
+    registerPush: reliable ? (input, use, runId) => {
       const { channel, target, message } = request(input);
       if (!input || typeof input !== 'object' || !('dedupKey' in input) || !hasText(input.dedupKey) ||
           /[\p{Surrogate}\u0000]/u.test(input.dedupKey)) throw new InvalidDraft('无效的推送去重键');
@@ -388,11 +407,13 @@ export function createPushModule(channels: readonly PushChannel[], options: Push
       const reason = selected.immediateOnly ? immediateOnlyReason :
         managed && skipReason(selected, config, key.target);
       const result = JSON.stringify(reason ? { status: 'skipped', reason } : { status: 'pending' });
-      return reminder(reminders.create({ ...key, digest, message: reason ? '' : text, result, pending: !reason }));
+      const saved = reminders.create({ ...key, digest, message: reason ? '' : text, result, pending: !reason });
+      if (runId) use(Sources).create({ reminderId: saved.$ref, runId });
+      return reminder(saved);
     } : undefined,
     operations: {
       ...managed && { configure, setEnabled },
-      ...reliable && { detail },
+      ...reliable && { detail, messagesForTask, sourceTask },
       list(input, use) {
         const { channel, target } = fields(input ?? {}, ['channel', 'target']);
         if (channel !== undefined && !hasText(channel)) throw new InvalidDraft('无效的渠道标识');
@@ -416,6 +437,7 @@ export function createPushModule(channels: readonly PushChannel[], options: Push
           for (const item of reminders.get({ hidden: false, pending: false })) {
             if (reminder(item).result.status === 'unconfirmed') continue;
             use(Attempts).remove({ reminderId: item.$ref });
+            use(Sources).remove({ reminderId: item.$ref });
             count += reminders.update({ $ref: item.$ref }, { message: '', hidden: true });
           }
         }

@@ -39,7 +39,7 @@ function open(t, tasks) {
   session = openProduct({
     page, modules: [checks, createTasksModule(tasks, { clock })],
     managementAccess: { tasks: { run: 'local', createPlan: 'local', updatePlan: 'local', listPlans: 'local',
-      pausePlan: 'local', deletePlan: 'local', planHistory: 'local' } },
+      pausePlan: 'local', deletePlan: 'local', planHistory: 'local', sourcePlans: 'local' } },
   }, directory);
   async function call(module, operation = 'list', input = null, expected = 200) {
     const response = await session.handle(new Request('http://product/api/modules/' + module + '/' + operation, {
@@ -132,6 +132,9 @@ test('就绪时两条到期计划并入已有手动检查，共用最早的任�
     assert.equal(history.runId, id);
     assert.equal(history.plan.id, plan.id);
   }
+  assert.deepEqual(new Set(await call('tasks', 'sourcePlans', { id })), new Set([
+    { id: first.id, at: first.nextAt }, { id: second.id, at: second.nextAt },
+  ]));
   assert.deepEqual(await call('tasks'), [{ name, id, status: 'completed' }]);
 });
 

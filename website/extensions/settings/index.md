@@ -1,6 +1,6 @@
 # 自定义设置
 
-要让用户在桌面 App 选好列表排序，第二天用独立 Server 打开同一份资料时沿用这个选择，可以把排序声明为**随资料设置**。换到另一份资料时，用户可以选择不同的排序。
+用户在桌面 App 选好列表排序，第二天用独立 Server 接管同一份资料时，希望沿用这个选择。代理则可以留在本机，换一份资料也能继续用。给每项设置声明 `scope`，两端就能用相同的操作读写各自适用的值。
 
 ## 在产品入口声明设置
 
@@ -29,9 +29,33 @@ const settings = createSettingsModule({
 
 `scope: 'data'` 让选择跟随资料目录。用户从未保存过排序时，读取 `sort` 会得到 `updated`。提交的值先通过类型检查，再交给 `validate`。校验通过时返回 `undefined`，否则返回能帮助用户修正输入的原因。
 
+## 让代理留在本机
+
+要在同一台机器上跨资料目录共用代理，在 `createSettingsModule()` 中添加 `local`。为产品选择一个稳定的标识，两端都使用同一个本机目录。
+
+```js
+const { homedir } = require('node:os')
+const { join } = require('node:path')
+
+const settings = createSettingsModule({
+  local: { product: 'reader', directory: join(homedir(), '.noyau', 'settings') },
+  settings: {
+    proxy: { scope: 'local', type: 'string', default: 'direct' },
+    width: { scope: 'desktop', type: 'number', default: 960 },
+    port: { scope: 'server', type: 'number', default: 3210 },
+  },
+})
+```
+
+同一系统用户在这台机器上打开产品的另一份资料时，仍能读到保存的代理。桌面 App 还能读写窗口宽度 `width`，独立 Server 能读写端口 `port`。换机后，接管端使用自己的本机值。若从未设置，读取代理会得到 `direct`。
+
+请选择当前系统用户专用、不会随资料移动或跨机器同步的目录，放在所有资料目录、产品页面和验证前端之外。
+
+在启动脚本中调用 [settings.readLocal()](./api.md#read-local)，将读到的端口传给 `serve()`，将窗口宽度传给 `runDesktop()`。这样用户保存新值后，下次启动就能用上。[查看启动脚本](../../examples/extensions/settings.md#startup)
+
 ## 允许页面读写
 
-`settings.get` 和 `settings.set` 默认只允许后台调用。要允许本机读写并让获准的局域网访客只读，在产品入口中设置 `managementAccess: { settings: { get: 'guest', set: 'local' } }`。[了解各入口的权限](../../guide/management.md)
+`settings.get` 和 `settings.set` 默认只允许后台调用。要允许本机页面读写，在产品入口中设置 `managementAccess: { settings: { get: 'local', set: 'local' } }`。如果将 `get` 改为 `'guest'`，获准的局域网访客也能读取独立 Server 上适用的全部设置，包括本机代理和端口。[了解各入口的权限](../../guide/management.md)
 
 ```js
 import { callOperation } from '@rain-noyau/extension-contract/client'

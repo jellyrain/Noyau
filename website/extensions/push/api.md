@@ -88,7 +88,7 @@ function pushHistoryFields(
 ): Record<string, Record<string, readonly string[]>>
 ```
 
-传入导出标记列表，返回可展开到 `fields` 的字段声明。命中标记时，同时收录即时发送记录和可靠推送历史，包括目标、结果、尝试次数、逐次投递时间与回执或原因，以及去重依据。可靠推送只导出正文摘要，已清理的记录恢复后仍不显示。
+传入导出标记列表，返回可展开到 `fields` 的字段声明。命中标记时，同时收录即时发送记录和可靠推送历史，包括目标、结果、尝试次数、逐次投递时间与回执或原因、去重依据和首次登记任务的标识。要在恢复后查看任务和来源计划的详情，还需用 [taskHistoryFields()](../tasks/api.md#task-history-fields) 一起导出任务历史。可靠推送只导出正文摘要，已清理的记录恢复后仍不显示。
 
 导入时，`pending` 转为 `skipped`，其他结果保持原状。所有导入的提醒都停止自动投递，包括支持去重的渠道上仍待确认的记录。接管同一个资料目录时，运行端继续处理待发消息。[恢复示例](../../examples/extensions/push.md#restore-history)
 
@@ -207,6 +207,24 @@ function getPushDetail(input: { id: string }): Promise<PushDetail>
 
 默认仅后台可调用。使用 `managementAccess: { push: { detail: 'local' } }` 允许桌面 App 和独立 Server 本机页面查询。改为 `'guest'` 后，获准访问的局域网访客也可查询。可以查看列表的访客需要另获详情权限。[按消息编号核对重试](../../examples/extensions/push.md#detail)
 
+## listTaskPushIds() 与 getPushSourceTask() {#source}
+
+产品页面从 `@rain-noyau/push/client` 导入。需要启用 `reliable: true`。
+
+```ts
+function listTaskPushIds(input: { runId: string }): Promise<string[]>
+function getPushSourceTask(input: { id: string }): Promise<string | null>
+```
+
+| 页面方法 | 后台调用 | 返回值 |
+| --- | --- | --- |
+| `listTaskPushIds({ runId })` | `call('push', 'messagesForTask', { runId })` | 由该任务首次登记且尚未清理的可靠推送编号数组。无关联记录时返回 `[]` |
+| `getPushSourceTask({ id })` | `call('push', 'sourceTask', { id })` | 指定消息首次登记时的任务标识。由页面直接保存或旧资料没有记载时返回 `null` |
+
+`runId` 是任务标识，`id` 是可靠推送的消息编号。任务通过 `call` 调用业务操作，在事务内调用 [registerPush()](#register-push) 即可自动记录来源。分步提交时每笔保存分别生效。撤销一笔保存会同时撤销对应的关联。重复登记沿用原记录，首次来源缺失时也不会补写。即时发送、编号不存在或已清理的消息无法反查，请求会被拒绝。
+
+两项操作默认仅供后台使用。页面在 `managementAccess.push` 中分别设置 `messagesForTask`、`sourceTask`。查询只返回关联标识，查看[逐次回执](#detail)、[任务进度](../tasks/api.md#tasks-detail)和[来源计划](../tasks/api.md#source-plans)需另行授权。[双向排查示例](../../examples/update-reminders.md#trace)
+
 ## clearPushHistory() {#clear-history}
 
 产品页面从 `@rain-noyau/push/client` 导入。后台可以调用 `await call('push', 'clearHistory')`。
@@ -215,6 +233,6 @@ function getPushDetail(input: { id: string }): Promise<PushDetail>
 function clearPushHistory(): Promise<number>
 ```
 
-无参数，返回这次清理的记录数，每条可靠推送只计一次。保留待发和发送结果待确认的记录及其逐次投递历史。清理可靠推送历史时移除消息正文和逐次投递历史，保留识别同一次登记所需的信息、正文摘要和原回执。再次登记同一提醒仍会返回原记录，不会将它重新加入列表或再次发送。
+无参数，返回这次清理的记录数，每条可靠推送只计一次。保留待发和发送结果待确认的记录及其逐次投递历史。清理可靠推送历史时移除消息正文、任务关联和逐次投递历史，保留识别同一次登记所需的信息、正文摘要和原回执。再次登记同一提醒仍会返回原记录，不会将它重新加入列表或再次发送。
 
 这是管理操作，默认仅后台可用。要向桌面 App 和独立 Server 本机入口开放，在产品入口声明 `managementAccess: { push: { clearHistory: 'local' } }`。
