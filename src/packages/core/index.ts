@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { InvalidDraft, NonEmptyDirectory, operationOutcomeHeader, type ActionContext, type Json, type Model, type Operation } from '@rain-noyau/extension-contract';
 import { openDatabase } from './database';
+import { readDiagnostics } from './diagnostic-history';
 import { lockDirectory, type DirectoryLock } from './directory-lock';
 import { registerModules, type RegisteredModule, type RegisteredOperation } from './modules';
 import { ModuleObservation } from './observation';
@@ -134,12 +135,23 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
       }, { mode: 'read' }));
     }
     if (request.method === 'GET' && observation?.operations.has(name)) {
+      const draft = url.searchParams.get('input');
+      let input: unknown = null;
+      if (draft !== null) {
+        if (!observation.inputs.has(name)) return rejectedOperation(400, '此订阅读取不接受参数');
+        if (Buffer.byteLength(draft) > maxDraftBytes) return rejectedOperation(413, '订阅参数过大');
+        try {
+          input = JSON.parse(draft);
+        } catch {
+          return rejectedOperation(400, '无效的订阅参数');
+        }
+      }
       const since = url.searchParams.get('since');
       const signal = AbortSignal.any([request.signal, shutdown.signal]);
       await observation.wait(since, signal);
       if (signal.aborted) return new Response(null, { status: 503 });
       if (since === observation.revision) return new Response(null, { status: 204 });
-      return enqueue(() => execute(module, operation, null, observation.revision));
+      return enqueue(() => execute(module, operation, input, observation.revision));
     }
     if (request.method !== 'POST') return new Response(null, { status: 405 });
     if (isConfirmation(module, name)) return submit(request, module, operation, 'confirm');
@@ -211,6 +223,17 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
         return result;
       },
     };
+    if (module.id === 'diagnostics' && module.management.has('export') && operation === module.operations.get('export')) {
+      context.readDiagnostics = input => {
+        if (!active) throw new Error('模块操作已经结束');
+        return enqueue(() => readDiagnostics(input, !!registry.get('push')?.registerPush, async (id, name, query) => {
+          const owner = registry.get(id);
+          const read = owner?.operations.get(name);
+          if (!owner || !read || !('transaction' in read)) throw new InvalidDraft('缺少诊断所需的历史查询');
+          return database.transaction(owner, use => read.transaction(query, use), 'read');
+        }));
+      };
+    }
     try {
       let value;
       try {

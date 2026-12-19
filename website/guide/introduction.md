@@ -13,6 +13,7 @@ Noyau 用同一份页面和业务模块运行桌面 App 与独立 Server。页�
 | 限制哪些人能执行某项操作 | [操作权限](./management.md) | [managementAccess](../api/product-entry.md#management-access) |
 | 换端后沿用列表排序 | [自定义设置](../extensions/settings/index.md) | [createSettingsModule](../extensions/settings/api.md#create-settings-module) |
 | 按模块和级别排查运行问题 | [本机日志](../extensions/logs/index.md) | [createLogsModule](../extensions/logs/api.md#create-logs-module) |
+| 把一次检查的经过交给维护者核对 | [脱敏诊断包](../extensions/diagnostics/index.md) | [createDiagnosticsModule](../extensions/diagnostics/api.md#create-diagnostics-module) |
 | 定义字段、新增、修改或删除记录 | [模型与读写](./save-data.md) | [集合方法](../api/models.md#use-model) |
 | 查列表和总数 | [筛选、排序与分页](./filter-data.md) | [get](../api/models.md#get) · [count](../api/models.md#count) |
 | 去重或批量写入 | [唯一键与批量写入](./unique-keys.md) | [upsert](../api/models.md#upsert) · [batch](../api/models.md#batch) |

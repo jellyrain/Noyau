@@ -11,6 +11,7 @@ type ActionContext = Pick<ModuleRuntime, 'directory' | 'signal' | 'transaction'>
   readonly host?: 'desktop' | 'server'
   readonly page?: string
   readonly verificationPage?: string
+  readDiagnostics?(input: unknown): Promise<Record<string, Json>>
   canUpdateInPlace?(product: string, version: string): boolean
 }
 type ModuleAction = (input: unknown, context: ActionContext) => Json | void | Promise<Json | void>
@@ -21,6 +22,8 @@ type ModuleAction = (input: unknown, context: ActionContext) => Json | void | Pr
 `context.host` 由宿主指定。桌面 App 提供 `'desktop'`，独立 Server 提供 `'server'`。没有提供时为 `undefined`，此时[自定义设置](../extensions/settings/api.md)拒绝读写只适用于某个运行端的项。
 
 `context.page` 和 `context.verificationPage` 分别对应产品入口声明的产品页面和验证前端目录。写入[本机日志](../extensions/logs/index.md)等私有文件时，应避开这些目录。
+
+宿主只向 [diagnostics.export](../extensions/diagnostics/api.md#export) 提供 `context.readDiagnostics(query)`。传入一次计划或任务的查询参数，异步返回脱敏的 `plans`、`task` 和 `messages`。其他操作无法通过该方法读取跨模块历史。
 
 `context.canUpdateInPlace?.(product, version)` 询问运行端能否通过原入口升级指定产品的当前版本。宿主未提供此方法时，按不支持处理。[独立 Server 的更新能力](../extensions/updates/api.md#模块操作)
 

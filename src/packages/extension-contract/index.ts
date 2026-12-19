@@ -135,6 +135,7 @@ export type ActionContext = Pick<ModuleRuntime, 'directory' | 'signal' | 'transa
   readonly host?: 'desktop' | 'server';
   readonly page?: string;
   readonly verificationPage?: string;
+  readDiagnostics?(input: unknown): Promise<Record<string, Json>>;
   canUpdateInPlace?(product: string, version: string): boolean;
 };
 export type ModuleAction = (input: unknown, context: ActionContext) => Json | void | Promise<Json | void>;
@@ -158,6 +159,7 @@ export interface ProductModule {
   actions?: Readonly<Record<string, ModuleAction>>;
   management?: readonly string[];
   observable?: readonly string[];
+  observableInputs?: readonly string[];
   background?(runtime: ModuleRuntime): Promise<void>;
 }
 

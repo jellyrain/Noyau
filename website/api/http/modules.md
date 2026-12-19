@@ -26,4 +26,15 @@
 
 ## GET /api/modules/:module/:operation {#observe}
 
-对模块列入 `observable` 的读取操作发起 GET，请求无需正文。若读取操作同时列入 `management`，宿主会在等待变更前检查与 POST 相同的权限，未授权时返回 HTTP 403。响应含 `{ data, version, revision }`，其中 `revision` 是当前运行实例为模块分配的不透明标记。下一次请求可以用 `?since=<编码后的 revision>` 等待已提交的变更。标记过期时立即返回当前快照，标记仍有效且本轮等待结束时返回 HTTP 204。收到 204 后可以带原标记继续等待。[主题端点](../../extensions/theme/http.md)
+对模块列入 `observable` 的读取操作发起 GET，请求无需正文。若读取操作同时列入 `management`，宿主会在等待变更前检查与 POST 相同的权限，未授权时返回 HTTP 403。
+
+| 查询参数 | 用法 |
+| --- | --- |
+| `input` | 仅在操作列入 `observableInputs` 后可用。传入经 URL 编码的 JSON 值，省略时传给操作的是 `null`。不要在 URL 中传递凭据等敏感信息。 |
+| `since` | 上次读取相同模块、操作和参数时返回的 `revision`。首读、切换参数和重连时省略。 |
+
+成功响应含 `{ data, version, revision }`。`revision` 是当前运行实例为模块分配的不透明标记。省略标记或标记过期时直接返回当前快照，标记仍有效且本轮等待结束时返回 HTTP 204。收到 204 后带原参数和标记继续等待。
+
+操作不接受参数、`input` 不是有效的 JSON 或操作拒绝输入时返回 HTTP 400。解码后的参数超过 `maxDraftBytes` 时返回 HTTP 413。
+
+[通用客户端](../client.md#watch-operation) · [任务状态和进度](../../extensions/tasks/http.md#observe) · [推送状态](../../extensions/push/http.md#observe) · [主题端点](../../extensions/theme/http.md)

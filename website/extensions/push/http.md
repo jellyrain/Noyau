@@ -35,3 +35,9 @@
 [可靠推送登记](./api.md#register-push)在业务保存操作的事务中执行，没有独立的登记端点。页面调用产品自定义的业务保存端点。遇到推送去重键冲突时，业务保存返回 HTTP 400，本次变更全部撤销。通过 `list` 核对可靠推送的 `dedupKey`、目标、尝试次数 `attempts` 和结果。首次登记时 `attempts` 为 `0`。状态 `pending` 表示等待发送或重试，`unconfirmed` 表示发送结果待确认，`skipped` 表示已跳过。查看 `result.reason` 了解原因。查询不会触发投递。[可靠推送的重试条件](./api.md#retry)
 
 收到 HTTP 200 后，检查 `result.status` 区分 `accepted`、`unavailable`、`failed` 和 `unconfirmed`。目标或消息类型错误、渠道未注册时返回 HTTP 400。客户端缺少回执时，可在原端或接管端调用 `list` 核对结果。[渠道回执语义](./api.md#pushchannel)
+
+## GET /api/modules/push/list {#observe}
+
+订阅与 `POST /api/modules/push/list` 同权，返回相同的 `data`。默认订阅全部可见记录。可将上方的筛选条件编码为 `input` 查询参数，例如 `new URLSearchParams({ input: JSON.stringify({ channel: 'inbox' }) })`。请勿将敏感信息放入 URL。
+
+成功响应额外包含 `revision`，用于[等待下一次变化](../../api/http/modules.md#observe)。重连后直接查询当前列表。想核对断线期间每次尝试的回执或原因，请另行授权并调用 `POST /api/modules/push/detail`。

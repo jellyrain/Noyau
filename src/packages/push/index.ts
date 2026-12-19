@@ -424,6 +424,8 @@ export function createPushModule(channels: readonly PushChannel[], options: Push
 
   return {
     id: 'push',
+    observable: ['list'],
+    observableInputs: ['list'],
     management: [
       'clearHistory',
       ...(reliable ? ['detail', 'messagesForTask', 'sourceTask', 'retry'] : []),

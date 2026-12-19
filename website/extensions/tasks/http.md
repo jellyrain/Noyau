@@ -14,6 +14,12 @@
 
 成功时返回 HTTP 200 和 `{ data, version }`。`data` 包含 `id`、`name`、`status` 和按执行顺序排列的 [attempts](./api.md#tasks-detail)。没有执行经过时，`attempts` 为空数组。
 
+## GET /api/modules/tasks/list 和 GET /api/modules/tasks/detail {#observe}
+
+两者沿用上方对应查询的权限和 `data` 字段。订阅列表时省略 `input`。订阅详情时，传入编码后的 `{ id }`，例如用 `new URLSearchParams({ input: JSON.stringify({ id }) })` 生成查询参数。仅有列表权限时，直接请求详情也会返回 HTTP 403。
+
+成功响应额外包含 `revision`，可用于[等待下一次变化](../../api/http/modules.md#observe)。收到 HTTP 204 时保留已显示的结果，携带相同的参数继续等待。
+
 ## POST /api/modules/tasks/cancel
 
 使用 `Content-Type: application/json` 提交 `{ "id": "tasks:run/…" }`，把 `id` 换成正在运行的任务标识。须单独授予 `managementAccess.tasks.cancel` 权限。未获授权返回 HTTP 403。标识缺失、无效或任务不存在时返回 HTTP 400。
