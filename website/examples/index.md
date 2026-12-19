@@ -56,6 +56,7 @@ import DocIndex from '../.vitepress/theme/DocIndex.vue'
 - [离线相册与附件原图](./extensions/attachments.md) · attachments
 - [清理缓存并重建缩略图](./extensions/cache.md) · cache
 - [主题选择器与跨页同步](./extensions/theme.md) · theme
+- [换端后沿用列表排序](./extensions/settings.md) · settings
 - [两端使用凭据与跨设备恢复](./extensions/credentials.md) · credentials
 - [双端检查与下载更新](./extensions/updates.md) · updates
 - [自定义渠道与可靠推送重试](./extensions/push.md) · push

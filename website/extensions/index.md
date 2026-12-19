@@ -9,6 +9,7 @@
 | [后台任务与执行计划](./tasks/index.md) | `tasks` | [API](./tasks/api.md) · [HTTP](./tasks/http.md) |
 | [检查与下载更新](./updates/index.md) | `updates` | [API](./updates/api.md) · [HTTP](./updates/http.md) |
 | [主题切换与同步](./theme/index.md) | `theme` | [API](./theme/api.md) · [HTTP](./theme/http.md) |
+| [自定义设置](./settings/index.md) | `core` 的 `/settings` 入口 | [API](./settings/api.md) · [HTTP](./settings/http.md) |
 
 ## 资料和文件
 
