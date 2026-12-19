@@ -9,11 +9,11 @@ const { openProduct } = require('../src/packages/core');
 const fromHost = createRequire(require.resolve('../src/packages/server/package.json'));
 const { createDiagnosticsModule } = fromHost('@rain-noyau/core/diagnostics');
 const { createLogsModule } = fromHost('@rain-noyau/core/logs');
-const { createPushModule } = require('../src/packages/push');
-const { createTasksModule } = require('../src/packages/tasks');
+const { createPushModule, pushHistoryFields } = require('../src/packages/push');
+const { createTasksModule, taskHistoryFields } = require('../src/packages/tasks');
 const { waitForSettledTasks } = require('./fixtures/task-host.cjs');
 const { planClock } = require('./fixtures/plan-clock.cjs');
-const { updates } = require('./fixtures/reliable-push-save.cjs');
+const { updates, reminder } = require('./fixtures/reliable-push-save.cjs');
 
 function workspace(t) {
   const root = mkdtempSync(join(tmpdir(), 'noyau-diagnostics-'));
@@ -166,6 +166,36 @@ test('异常、渠道回执和本机日志回显敏感值时，诊断包只保�
   }
   assert.deepEqual(await call('push'), records);
   assert.deepEqual(await call('updates', 'read'), { progress: [6], events: ['第6集'] });
+});
+
+test('恢复只保留累计次数和明确失败的推送历史，诊断包保留序号和状态，未知时间留空', { timeout: 5000 }, async t => {
+  const { createTransferModule } = require('../src/packages/transfer');
+  const { open, call, output } = workspace(t);
+  const tasks = createTasksModule([{
+    name: '检查', run: ({ call }) => call('updates', 'save', { episode: 6, reminders: [reminder] }),
+  }]);
+  const push = createPushModule([{
+    id: reminder.channel, availability: () => ({ available: true }),
+    send: () => ({ status: 'failed', reason: '旧拒收原因' }),
+  }], { reliable: true });
+  const tags = ['历史'];
+  const fields = { ...taskHistoryFields(tags), ...pushHistoryFields(tags) };
+  delete fields['push:attempt'];
+  const transfer = createTransferModule({ product: 'checks', file: join(output, '..', 'backup'), defaultTags: tags, fields });
+  open([tasks, push, updates, transfer, createDiagnosticsModule({ directory: output })], {
+    tasks: { run: 'local' }, transfer: { import: 'local' }, diagnostics: { export: 'local' },
+  });
+  const runId = await call('tasks', 'run', { name: '检查' });
+  await waitForSettledTasks(call, t.signal);
+  while ((await call('push'))[0]?.result.status !== 'failed') await delay(5, undefined, { signal: t.signal });
+  await call('transfer', 'export');
+  await call('transfer', 'import', { replace: true });
+  const { file } = await call('diagnostics', 'export', { runId });
+  const content = readFileSync(join(output, file), 'utf8');
+  assert.doesNotMatch(content, /旧拒收原因/);
+  assert.deepEqual(JSON.parse(content).messages[0].attempts, [
+    { attempt: 1, startedAt: null, endedAt: null, status: 'failed', error: 'deliveryFailed' },
+  ]);
 });
 
 test('后台默认可导出超时后实际完成的任务，能查看详情的页面仍不能导出', { timeout: 5000 }, async t => {

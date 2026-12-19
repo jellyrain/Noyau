@@ -42,7 +42,7 @@ export type ReliablePushRequest = PushRequest & { dedupKey: string };
 export type PushResult = ChannelResult | { status: 'unavailable' | 'skipped'; reason: string } | { status: 'pending'; reason?: string };
 export type PushRecord = { id: string; channel: string; target: PushMessage['target']; dedupKey?: string; attempts?: number; result: PushResult };
 export type PushRetryResult = { retried: true; record: PushRecord } | { retried: false; reason: string };
-export type PushAttempt = { attempt: number; startedAt: number; endedAt: number | null; result: ChannelResult };
+export type PushAttempt = { attempt: number; startedAt: number | null; endedAt: number | null; result: ChannelResult };
 export type PushDetail = { record: PushRecord; attempts: PushAttempt[] };
 
 const Deliveries = defineModel('delivery', { channel: '', target: '', result: '' });
@@ -53,7 +53,7 @@ const Reminders = defineModel('reminder', {
 });
 
 const Attempts = defineModel('attempt', {
-  reminderId: '', attempt: 0, startedAt: 0, endedAt: nullable(0), result: '',
+  reminderId: '', attempt: 0, startedAt: nullable(0), endedAt: nullable(0), result: '',
 }, { unique: [['reminderId', 'attempt']] });
 
 const FailedTargets = defineModel('failedTarget', { reminderId: '', targetVersion: 0 }, { unique: [['reminderId']] });
@@ -88,12 +88,20 @@ function sourceTask(input: unknown, use: UseModel) {
   return use(Sources).get({ reminderId: row.$ref })[0]?.runId ?? null;
 }
 
+function previousFailure(row: Reminder) {
+  if (row.attempts > 0 && !row.pending && JSON.parse(row.result).status === 'failed') {
+    return { reminderId: row.$ref, attempt: row.attempts, startedAt: null, endedAt: null, result: row.result };
+  }
+}
+
 function detail(input: unknown, use: UseModel): PushDetail {
   const row = visibleReminder(input, use);
   const attempts = use(Attempts).get({ reminderId: row.$ref }, { orderBy: { attempt: 'asc' } });
+  const known = previousFailure(row);
+  const history = known && (attempts.at(-1)?.attempt ?? 0) < known.attempt ? [...attempts, known] : attempts;
   return {
     record: reminder(row),
-    attempts: attempts.map(({ attempt, startedAt, endedAt, result }) => ({ attempt, startedAt, endedAt, result: JSON.parse(result) })),
+    attempts: history.map(({ attempt, startedAt, endedAt, result }) => ({ attempt, startedAt, endedAt, result: JSON.parse(result) })),
   };
 }
 
@@ -255,6 +263,8 @@ async function deliverReminder(row: Reminder, channel: PushChannel,
   const attempt = await transaction(use => {
     if (signal.aborted || (config && !use(Settings).count(config))) return;
     if (!use(Reminders).update(row, { pending: canRepeat, result, attempts })) return;
+    const known = previousFailure(row);
+    if (known && !use(Attempts).count({ reminderId: row.$ref, attempt: known.attempt })) use(Attempts).create(known);
     return use(Attempts).create({ reminderId: row.$ref, attempt: attempts, startedAt: Date.now(), endedAt: null, result });
   });
   if (!attempt) return;

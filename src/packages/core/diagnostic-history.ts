@@ -45,7 +45,11 @@ async function planHistory(read: ReadHistory, id: string, at: number) {
 }
 
 function timing({ attempt, startedAt, endedAt }: Record<string, unknown>) {
-  return { attempt: integer(attempt), startedAt: integer(startedAt), endedAt: endedAt === null ? null : integer(endedAt) };
+  return {
+    attempt: integer(attempt),
+    startedAt: startedAt === null ? null : integer(startedAt),
+    endedAt: endedAt === null ? null : integer(endedAt),
+  };
 }
 
 async function messageHistory(read: ReadHistory, runId: string) {

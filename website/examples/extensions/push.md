@@ -377,7 +377,7 @@ const { record, attempts } = await post('push/detail', { id })
 console.log(record.channel, record.target, record.result.status)
 console.table(attempts.map(({ attempt, startedAt, endedAt, result }) => ({
   attempt,
-  start: new Date(startedAt).toLocaleString(),
+  start: startedAt === null ? '未知' : new Date(startedAt).toLocaleString(),
   end: endedAt === null ? '未知' : new Date(endedAt).toLocaleString(),
   status: result.status,
   reply: result.receipt ?? result.reason,

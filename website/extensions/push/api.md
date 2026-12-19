@@ -191,7 +191,7 @@ function listPushRecords(filter?: { channel?: string; target?: PushMessage['targ
 ```ts
 type PushAttempt = {
   attempt: number
-  startedAt: number
+  startedAt: number | null
   endedAt: number | null
   result: ChannelResult
 }
@@ -205,7 +205,7 @@ function getPushDetail(input: { id: string }): Promise<PushDetail>
 - `attempts` 按发送顺序排列，序号 `attempt` 从 1 开始。时间均为 Unix 毫秒时间戳。`startedAt` 是运行端准备调用渠道时记录的时间，`endedAt` 是本次调用结束的时间。仍在等待回执或在途强退未记录结束时间时，`endedAt` 为 `null`。
 - 每次的 `result` 是[本次渠道结果](#pushchannel)。例如，暂时拒收时本次是 `failed`，整条消息可能仍为 `pending`。后续受理会追加一条带回执的 `accepted`，无法据此判断收件人是否已读。一次断线后又收到明确拒绝时，先前尝试仍有可能已被受理。
 
-缺少凭据等可用性检查失败不会新增尝试。旧资料可能只有累计次数和最近结果，`attempts` 只返回实际留存的经过。查询不会触发发送。传入凭据的渠道沿用[回执和原因的隐藏规则](#pushchannel)。
+缺少凭据等可用性检查失败不会新增尝试。旧资料如果只有累计次数和最后一次明确失败的结果，`attempts` 会保留这次失败的原序号和原因，`startedAt` 和 `endedAt` 都为 `null`。例如旧资料只知道第 3 次失败，重试后可查到第 3、4 次，第 1、2 次没有记录。查询不会触发发送。传入凭据的渠道沿用[回执和原因的隐藏规则](#pushchannel)。
 
 默认仅后台可调用。使用 `managementAccess: { push: { detail: 'local' } }` 允许桌面 App 和独立 Server 本机页面查询。改为 `'guest'` 后，获准访问的局域网访客也可查询。可以查看列表的访客需要另获详情权限。[按消息编号核对重试](../../examples/extensions/push.md#detail)
 

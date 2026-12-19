@@ -153,6 +153,42 @@ test('两个页面重试同一次失败，只向拒收渠道再发一次原消�
   assert.deepEqual(contacts.filter(item => typeof item === 'object'), [{ target: '另一组', message: '第6集已更新' }]);
 });
 
+test('接管只有累计次数和最后失败的旧资料，手动重试后仍能按原序号核对拒收原因', async t => {
+  const { defineModel } = require('../src/packages/extension-contract');
+  const { open, call, contacts } = fixture(t);
+  const failure = { status: 'failed', reason: '旧渠道拒收' };
+  const LegacyReminder = defineModel('reminder', {
+    channel: '', target: '', dedupKey: '', message: '', result: '', pending: true,
+    digest: '', hidden: false, attempts: 0,
+  });
+  const legacy = open({ modules: [{
+    id: 'push', models: [LegacyReminder],
+    operations: {
+      save({ channel, target, dedupKey, message }, use) {
+        return use(LegacyReminder).create({
+          channel, target: JSON.stringify(target), dedupKey, message: JSON.stringify(message),
+          result: JSON.stringify(failure), pending: false, attempts: 3,
+        }).$ref;
+      },
+    },
+  }] });
+  const id = await call('push/save', reminder);
+  await legacy.close();
+  const owner = open();
+  const known = { attempt: 3, startedAt: null, endedAt: null, result: failure };
+  assert.deepEqual((await call('push/detail', { id })).attempts, [known]);
+  assert.equal((await call('push/retry', { id, attempts: 3 })).retried, true);
+  await owner.close();
+  open();
+  const { record, attempts } = await call('push/detail', { id });
+  assert.equal(record.attempts, 4);
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(attempts[0], known);
+  assert.equal(attempts[1].attempt, 4);
+  assert.deepEqual(attempts[1].result, { status: 'accepted', receipt: '42' });
+  assert.deepEqual(contacts, ['检查收件箱', { target: reminder.target, message: reminder.message }]);
+});
+
 test('手动重试再次被拒收，旧请求迟到不增加尝试，只有针对新失败的请求可以再试', async t => {
   const sent = [];
   const results = [
