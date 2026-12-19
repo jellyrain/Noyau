@@ -109,11 +109,11 @@ exports.createPlansProduct = function (clock, { channel = inbox, readRelease = l
     ],
     managementAccess: {
       checks: { list: 'local', updates: 'local' },
-      push: { list: 'local' },
+      push: { list: 'local', detail: 'local', messagesForTask: 'local', sourceTask: 'local' },
       ...(backupFile && { transfer: { export: 'local', preview: 'local', cancelImport: 'local', import: 'local' } }),
       tasks: {
         listPlans: 'local', createPlan: 'local', updatePlan: 'local', deletePlan: 'local',
-        pausePlan: 'local', enablePlan: 'local', run: 'local', detail: 'local', planHistory: 'local',
+        pausePlan: 'local', enablePlan: 'local', run: 'local', detail: 'local', planHistory: 'local', sourcePlans: 'local',
       },
     },
   };

@@ -45,7 +45,7 @@ export interface TaskContext {
   readonly id: string;
   readonly input: Json;
   readonly signal: AbortSignal;
-  readonly call: ModuleRuntime['call'];
+  readonly call: (module: string, operation: string, input?: Json) => Promise<Json | void>;
   report(progress: TaskProgress): Promise<void>;
 }
 
@@ -59,7 +59,7 @@ export interface TaskDefinition {
 }
 
 async function execute({ task, id, input, attemptId }: NonNullable<ReturnType<typeof claimRun>>,
-  { signal, transaction, call, shutdownSignal }: ModuleRuntime, clock: TaskClock) {
+  { signal, transaction, call: invoke, shutdownSignal }: ModuleRuntime, clock: TaskClock) {
   if (signal.aborted) {
     await transaction(use => {
       use(Runs).update({ $ref: id }, { status: RunStatus.Pending });
@@ -77,6 +77,7 @@ async function execute({ task, id, input, attemptId }: NonNullable<ReturnType<ty
     await transaction(use => { use(Attempts).update({ $ref: attemptId }, { progress }); });
   }
   try {
+    const call: TaskContext['call'] = (module, operation, input) => invoke(module, operation, input, id);
     await task.run({ id, input, signal: shutdownSignal ?? signal, call, report });
     status = RunStatus.Completed;
   } catch (cause) {

@@ -55,7 +55,7 @@ interface ProductModule {
   previewRestore?(record: SnapshotRecord): RestoreEffect | undefined
   afterRestore?(use: UseModel): void | Promise<void>
   scheduleRestoredPlans?(use: UseModel): undefined
-  registerPush?(input: Json, use: UseModel): Json
+  registerPush?(input: Json, use: UseModel, runId?: string): Json
 }
 ```
 
@@ -79,7 +79,7 @@ interface ProductModule {
 | `previewRestore` | 按本模块的[恢复规则](./module-runtime.md#after-restore)说明一条快照记录的影响，无需访问资料目录。 |
 | `afterRestore` | [备份恢复时整理本模块的记录](./module-runtime.md#after-restore)。 |
 | `scheduleRestoredPlans` | 仅供 `tasks` 模块在[整理结束后](./module-runtime.md#after-restore)同步排定下次执行时间。 |
-| `registerPush` | 由 `push` 模块接收待发消息的登记参数，通过自己的 `use` 写入并返回记录。业务模块调用 [registerPush(use, input)](../extensions/push/api.md#register-push)，无需实现该方法。 |
+| `registerPush` | 由 `push` 模块接收登记参数，通过自己的 `use` 写入并返回记录。任务调用业务操作时，宿主另传任务标识 `runId`。业务模块仍调用 [registerPush(use, input)](../extensions/push/api.md#register-push)。 |
 
 首次编写业务模块时，通常只需 `id`、`models` 和 `operations`。操作名以字母或数字开头，后续可用字母、数字、点、下划线和连字符。
 

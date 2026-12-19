@@ -22,6 +22,12 @@
 
 页面需单独授权 `managementAccess.tasks.planHistory`，默认仅供后台调用。未授权返回 HTTP 403。缺少标识或时间戳无效时返回 HTTP 400。
 
+## POST /api/modules/tasks/sourcePlans
+
+使用 `Content-Type: application/json` 提交 `{ "id": "tasks:run/…" }`，把示意标识换成实际任务标识。成功时返回 HTTP 200，`data` 是[计划标识和原计划时间](./api.md#source-plans)组成的数组。没有记录时为 `[]`。
+
+缺少非空文本标识时返回 HTTP 400。需单独设置 `managementAccess.tasks.sourcePlans`，未授权的页面返回 HTTP 403。
+
 ## 管理执行计划与手动运行 {#plans}
 
 这些端点使用 `POST` 和 `Content-Type: application/json`。产品按操作名逐项授权，未获授权返回 HTTP 403。无效的时刻、时区、星期、起点、间隔、补跑方式、任务名称或不存在的计划标识会返回 HTTP 400。成功时返回 HTTP 200 和 `{ data, version }`，其中 `version` 是框架版本。[计划字段和返回值](./api.md#plans)

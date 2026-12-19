@@ -122,7 +122,7 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
   }
   let live: ReturnType<typeof openStorage> | undefined = reopen(migrating);
   async function transaction<Result>(module: RegisteredModule, run: (use: UseModel, snapshot: ModelSnapshot) => Result | Promise<Result>,
-    mode: 'read' | 'write' = 'write', operation?: RegisteredOperation) {
+    mode: 'read' | 'write' = 'write', { operation, runId }: { operation?: RegisteredOperation; runId?: string } = {}) {
     const original = live ??= reopen();
     let current = original;
     let stage: string | undefined;
@@ -363,7 +363,7 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
         const register = push.registerPush;
         use.registerPush = input => {
           checkWritable();
-          return requireSuccess(() => register(input, scopedUse(push)));
+          return requireSuccess(() => register(input, scopedUse(push), runId));
         };
       }
       const result = await run(use, snapshot);
