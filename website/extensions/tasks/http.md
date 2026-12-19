@@ -8,6 +8,12 @@
 
 [查看任务状态的含义](./api.md#tasks-list)
 
+## POST /api/modules/tasks/detail
+
+在产品入口的 `managementAccess.tasks.detail` 单独授权后，使用 `Content-Type: application/json` 提交 `{ "id": "tasks:run/…" }`，将示意标识换成任务列表中的 `id`。默认仅限后台，未获授权的页面请求返回 HTTP 403。标识缺失、无效或任务不存在时返回 HTTP 400。
+
+成功时返回 HTTP 200 和 `{ data, version }`。`data` 包含 `id`、`name`、`status` 和按执行顺序排列的 [attempts](./api.md#tasks-detail)。没有执行经过时，`attempts` 为空数组。
+
 ## 管理执行计划与手动运行 {#plans}
 
 这些端点使用 `POST` 和 `Content-Type: application/json`。产品按操作名逐项授权，未获授权返回 HTTP 403。无效的时刻、时区、星期、起点、间隔、补跑方式、任务名称或不存在的计划标识会返回 HTTP 400。成功时返回 HTTP 200 和 `{ data, version }`，其中 `version` 是框架版本。[计划字段和返回值](./api.md#plans)

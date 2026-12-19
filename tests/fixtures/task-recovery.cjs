@@ -21,23 +21,27 @@ async function main() {
     name: 'add-stock',
     ...(retry === 'safe' && { safeToRetry: true }),
     trigger(submit) { ready.resolve(submit); },
-    async run({ id, call }) {
+    async run({ id, call, report }) {
       calls.push(id);
       await call('inventory', 'addTen', id);
+      await report({ stage: phase === 'start' ? '已保存库存' : '已核对库存' });
       if (phase === 'start') {
         saved.resolve();
         await new Promise(() => {});
       }
     },
   }]);
-  const { read, close } = await openTaskHost({ page, modules: [inventory, tasks] }, directory);
+  const { read, call, close } = await openTaskHost({
+    page, modules: [inventory, tasks], managementAccess: { tasks: { detail: 'local' } },
+  }, directory);
   const submit = await ready.promise;
   if (phase === 'start') {
     await submit();
     await saved.promise;
   }
   const records = phase === 'start' ? await read('tasks') : await waitForSettledTasks(read);
-  const report = { records, calls };
+  const detail = await call('tasks', 'detail', { id: records[0].id });
+  const report = { records, calls, detail };
   if (phase === 'inspect') {
     report.stock = await read('inventory');
     console.log(JSON.stringify(report));

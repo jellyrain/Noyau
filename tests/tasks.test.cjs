@@ -7,10 +7,13 @@ const { setTimeout: delay } = require('node:timers/promises');
 const test = require('node:test');
 const { DataDirectoryInUseError, openProduct } = require('../src/packages/core');
 const { defineModel } = require('../src/packages/extension-contract');
-const { createTasksModule, every } = require('../src/packages/tasks');
+const { createTasksModule, every, taskHistoryFields } = require('../src/packages/tasks');
+const { createTransferModule } = require('../src/packages/transfer');
 const { limitDatabasePages } = require('./fixtures/limited-storage.cjs');
 const { electron, runHostFixture } = require('./fixtures/run-host.cjs');
 const { check } = require('./fixtures/acceptance.cjs');
+const { planClock } = require('./fixtures/plan-clock.cjs');
+const { waitForSettledTasks } = require('./fixtures/task-host.cjs');
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'noyau-tasks-'));
@@ -22,10 +25,14 @@ function fixture(t) {
   return { directory, page };
 }
 
-async function read(session, module, operation, input = null) {
-  const response = await session.handle(new Request('http://product/api/modules/' + module + '/' + operation, {
+function post(session, module, operation, input, entry) {
+  return session.handle(new Request('http://product/api/modules/' + module + '/' + operation, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
-  }));
+  }), entry);
+}
+
+async function read(session, module, operation, input = null, entry) {
+  const response = await post(session, module, operation, input, entry);
   assert.equal(response.status, 200);
   return (await response.json()).data;
 }
@@ -39,6 +46,162 @@ const memos = { id: 'memos', models: [Memo], operations: {
   save(input, use) { use(Memo).create(input); },
   list(_, use) { return use(Memo).get({}); },
 } };
+
+test('按任务标识查询每次执行的起止时间，列表权限不包含详情', { timeout: 5000 }, async t => {
+  const { directory, page } = fixture(t);
+  const clock = planClock('2026-06-01T09:00:00Z');
+  const startedAt = clock.now();
+  const name = '检查更新';
+  const tasks = createTasksModule([{
+    name,
+    run() { clock.set('2026-06-01T09:00:07Z'); },
+  }], { clock });
+  const session = openProduct({ page, modules: [tasks], managementAccess: { tasks: { run: 'local', detail: 'local' } } }, directory);
+  try {
+    const id = await read(session, 'tasks', 'run', { name }, 'local');
+    const detail = () => read(session, 'tasks', 'detail', { id }, 'local');
+    assert.deepEqual(await detail(), { id, name, status: 'pending', attempts: [] });
+    session.startBackground();
+    const summary = { id, name, status: 'completed' };
+    assert.deepEqual(await waitForSettledTasks(module => read(session, module, 'list'), t.signal), [summary]);
+    assert.equal((await post(session, 'tasks', 'detail', { id }, 'guest')).status, 403);
+    assert.equal((await post(session, 'tasks', 'detail', { id: 'tasks:run/missing' }, 'local')).status, 400);
+    assert.deepEqual(await detail(), { ...summary, attempts: [{
+      attempt: 1, startedAt, endedAt: startedAt + 7000, durationMs: 7000, status: 'completed', progress: null, error: null,
+    }] });
+  } finally { await session.close(); }
+});
+
+test('不同组任务同时等待时，各自的耗时从开始执行算起', { timeout: 5000 }, async t => {
+  const { directory, page } = fixture(t);
+  const clock = planClock('2026-06-01T09:00:00Z');
+  const tasks = createTasksModule([
+    { name: '同步', group: '甲', run() { clock.set('2026-06-01T09:00:05Z'); } },
+    { name: '检查', group: '乙', run() { clock.set('2026-06-01T09:00:06Z'); } },
+  ], { clock });
+  const session = openProduct({ page, modules: [tasks], managementAccess: { tasks: { run: 'local', detail: 'local' } } }, directory);
+  try {
+    await read(session, 'tasks', 'run', { name: '同步' }, 'local');
+    const id = await read(session, 'tasks', 'run', { name: '检查' }, 'local');
+    session.startBackground();
+    await waitForSettledTasks(module => read(session, module, 'list'), t.signal);
+    const { attempts } = await read(session, 'tasks', 'detail', { id }, 'local');
+    assert.equal(attempts[0].durationMs, 1000);
+  } finally { await session.close(); }
+});
+
+test('报告以调用时的进度为准，无效或迟到的报告不能改写最后进度', { timeout: 5000 }, async t => {
+  const { directory, page } = fixture(t);
+  const name = '检查更新';
+  let lateReport;
+  const tasks = createTasksModule([{
+    name,
+    async run({ report }) {
+      lateReport = report;
+      const progress = { stage: '检查', counts: { completed: 30 } };
+      const saving = report(progress);
+      progress.counts.completed = 45;
+      await saving;
+      await assert.rejects(report({ stage: '  ' }), /阶段/);
+      await assert.rejects(report({ stage: '检查', completed: NaN }), /JSON/);
+    },
+  }]);
+  const session = openProduct({ page, modules: [tasks], managementAccess: { tasks: { run: 'local', detail: 'local' } } }, directory);
+  try {
+    session.startBackground();
+    const id = await read(session, 'tasks', 'run', { name }, 'local');
+    const records = await waitForSettledTasks(module => read(session, module, 'list'), t.signal);
+    assert.deepEqual(records, [{ name, id, status: 'completed' }]);
+    await assert.rejects(lateReport({ stage: '迟到' }), /结束/);
+    const { attempts } = await read(session, 'tasks', 'detail', { id }, 'local');
+    assert.deepEqual(attempts[0].progress, { stage: '检查', counts: { completed: 30 } });
+  } finally { await session.close(); }
+});
+
+test('业务保存后任务抛错，重开仍能核对已保存的内容、最后进度和异常', { timeout: 5000 }, async t => {
+  const { directory, page } = fixture(t);
+  const clock = planClock('2026-06-01T09:00:00Z');
+  const startedAt = clock.now();
+  const name = '检查更新';
+  let running;
+  const tasks = createTasksModule([{
+    name,
+    async run({ id, call, report }) {
+      await report({ stage: '检查', completed: 0 });
+      await call('memos', 'save', { text: '没有新集', trigger: id });
+      await report({ stage: '已保存', completed: 30 });
+      running = await call('tasks', 'detail', { id });
+      clock.set('2026-06-01T09:00:02Z');
+      throw new Error('读取下一页超时');
+    },
+  }], { clock });
+  const product = { page, modules: [memos, tasks], managementAccess: { tasks: { run: 'local' } } };
+  let session = openProduct(product, directory);
+  try {
+    session.startBackground();
+    const id = await read(session, 'tasks', 'run', { name }, 'local');
+    const records = await waitForSettledTasks(module => read(session, module, 'list'), t.signal);
+    assert.deepEqual(records, [{ name, id, status: 'unconfirmed' }]);
+    const progress = { stage: '已保存', completed: 30 };
+    assert.deepEqual(running, { name, id, status: 'running', attempts: [{
+      attempt: 1, status: 'running', startedAt, endedAt: null, durationMs: null, progress, error: null,
+    }] });
+    assert.equal((await post(session, 'tasks', 'detail', { id }, 'local')).status, 403);
+    await session.close();
+    session = openProduct({ ...product, managementAccess: { tasks: { detail: 'local' } } }, directory);
+    const detail = await read(session, 'tasks', 'detail', { id }, 'local');
+    assert.deepEqual(detail, { name, id, status: 'unconfirmed', attempts: [{
+      attempt: 1, status: 'unconfirmed', startedAt, endedAt: startedAt + 2000, durationMs: 2000, progress, error: '读取下一页超时',
+    }] });
+    assert.deepEqual((await read(session, 'memos', 'list')).map(({ text, trigger }) => [text, trigger]), [['没有新集', id]]);
+    t.diagnostic(JSON.stringify(detail));
+  } finally { await session.close(); }
+});
+
+test('恢复执行中的历史只保留已知进度，缺少执行经过时不推测时间和原因', { timeout: 5000 }, async t => {
+  const { directory, page } = fixture(t);
+  const clock = planClock('2026-06-01T09:00:00Z');
+  const ready = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const name = '检查更新';
+  const tasks = createTasksModule([{
+    name, safeToRetry: true,
+    async run({ report }) {
+      await report({ stage: '检查', completed: 30 });
+      ready.resolve();
+      await finish.promise;
+    },
+  }], { clock });
+  const tags = ['任务列表', '完整历史'];
+  const transfer = createTransferModule({
+    product: 'tasks', file: directory + '.jsonl',
+    fields: { ...taskHistoryFields(['完整历史']), 'tasks:run': { name: tags, status: tags } },
+  });
+  const product = { page, modules: [tasks, transfer], managementAccess: { tasks: { run: 'local', detail: 'local' } } };
+  const source = openProduct(product, directory);
+  try {
+    source.startBackground();
+    const id = await read(source, 'tasks', 'run', { name }, 'local');
+    await ready.promise;
+    for (const tag of tags) {
+      await read(source, 'transfer', 'export', { tags: [tag] });
+      const target = openProduct(product, directory + tag);
+      try {
+        await read(target, 'transfer', 'import');
+        assert.deepEqual(await read(target, 'tasks', 'detail', { id }, 'local'), {
+          id, name, status: 'unconfirmed',
+          attempts: tag === '任务列表' ? [] : [{
+            attempt: 1, status: 'unconfirmed', startedAt: clock.now(), endedAt: null, durationMs: null, error: null,
+            progress: { stage: '检查', completed: 30 },
+          }],
+        });
+      } finally { await target.close(); }
+    }
+  } finally {
+    finish.resolve();
+    await source.close();
+  }
+});
 
 test('共享产品入口只在持有目录的端就绪后调度，每次触发都有自己的任务标识', { timeout: 5000 }, async t => {
   const { directory, page } = fixture(t);
@@ -233,13 +396,31 @@ test('库存加 10 后强退，接管端按安全重试声明处理原标识，�
       const recovered = await open(next, 'recover');
       const status = retry === 'safe' ? 'completed' : 'unconfirmed';
       const inspected = await open(owner, 'inspect');
+      const [interrupted] = first.detail.attempts;
+      assert.deepEqual(interrupted, {
+        attempt: 1, startedAt: interrupted.startedAt, endedAt: null, durationMs: null,
+        status: 'running', error: null, progress: { stage: '已保存库存' },
+      });
+      assert.ok(Number.isFinite(interrupted.startedAt));
+      assert.deepEqual(recovered.detail.attempts[0], { ...interrupted, status: 'unconfirmed' });
+      assert.equal(recovered.detail.attempts.length, retry === 'safe' ? 2 : 1);
+      if (retry === 'safe') {
+        const second = recovered.detail.attempts[1];
+        assert.equal(second.attempt, 2);
+        assert.equal(second.status, 'completed');
+        assert.deepEqual(second.progress, { stage: '已核对库存' });
+        assert.ok(Number.isFinite(second.endedAt));
+      }
+      assert.deepEqual(inspected.detail, recovered.detail);
+      t.diagnostic(JSON.stringify(recovered.detail));
       const host = owner === electron ? 'desktop' : 'server';
       const records = [{ id, name: 'add-stock', status }];
       check(t, `task/${host}/${retry}`, {
         recovered: { records, calls: retry === 'safe' ? [id] : [] },
         reopened: { records, calls: [] }, stock: [{ count: 10, applied: [id] }],
       }, {
-        recovered, reopened: { records: inspected.records, calls: inspected.calls },
+        recovered: { records: recovered.records, calls: recovered.calls },
+        reopened: { records: inspected.records, calls: inspected.calls },
         stock: inspected.stock.map(({ count, applied }) => ({ count, applied })),
       });
     }
@@ -257,6 +438,15 @@ test('长任务在第 60 项退出，另一端用原标识从第 61 项继续', 
     assert.deepEqual(after.records, [{ id, name: 'process-items', status: 'completed' }]);
     assert.deepEqual(after.calls, [id]);
     assert.deepEqual(after.items, Array.from({ length: 40 }, (_, i) => i + 61));
+    const [first, second] = after.detail.attempts;
+    assert.equal(first.startedAt, before.detail.attempts[0].startedAt);
+    assert.ok(Number.isFinite(first.endedAt));
+    assert.ok(first.error);
+    assert.equal(first.status, 'unconfirmed');
+    assert.deepEqual(first.progress, { stage: '处理', completed: 60, total: 100 });
+    assert.equal(second.status, 'completed');
+    assert.deepEqual(second.progress, { stage: '处理', completed: 100, total: 100 });
+    t.diagnostic(JSON.stringify(after.detail));
   }
 });
 

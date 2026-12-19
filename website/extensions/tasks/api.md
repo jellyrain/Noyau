@@ -24,11 +24,14 @@ interface TaskDefinition {
 
 type TaskTrigger = (submit: () => Promise<string>, signal: AbortSignal) => void
 
+type TaskProgress = { stage: string, [field: string]: Json }
+
 interface TaskContext {
   readonly id: string
   readonly input: Json
   readonly signal: AbortSignal
   call(module: string, operation: string, input?: Json): Promise<Json | void>
+  report(progress: TaskProgress): Promise<void>
 }
 ```
 
@@ -39,7 +42,13 @@ interface TaskContext {
 - `safeToRetry` 默认为 `false`。设为 `true` 表示产品能用原标识重复调用 `run`，且业务结果正确。产品可把标识和副作用一起保存，也可以按标识保存进度，重试时从下一项继续。
 - 收到退出信号时，长任务应收尾并结束访问。业务尚未完成时可以调用 `signal.throwIfAborted()` 报告中断。在途写入可以提交，退出后发起的新业务调用会被拒绝。目录在任务收尾、在途操作完成且资料文件关闭后释放。
 
-默认使用系统时钟。测试执行计划时可传入 `options.clock`。`now()` 返回自 Unix 纪元起的毫秒数。`schedule(at, wake)` 在绝对时刻 `at` 到达时唤醒调度器一次，返回取消本次唤醒的函数。如果安排时已经到点，应尽快调用 `wake()`。时钟前进跨过到期时刻时，也应唤醒调度器。此选项只控制执行计划，`every()` 继续使用运行端的定时器。
+默认使用系统时钟。测试执行计划和任务起止时间时可传入 `options.clock`。`now()` 返回自 Unix 纪元起的毫秒数。`schedule(at, wake)` 在绝对时刻 `at` 到达时唤醒调度器一次，返回取消本次唤醒的函数。如果安排时已经到点，应尽快调用 `wake()`。时钟前进跨过到期时刻时，也应唤醒调度器。`every()` 继续使用运行端的定时器。
+
+### report() {#report}
+
+`await report({ stage: '已检查', completed: 30, total: 100 })` 保存调用时的进度。`stage` 是非空的业务阶段描述，其他字段由产品定义，值须为 JSON。保存成功后 Promise 兑现，不返回数据。每次报告会替换本次执行的整个进度对象。阶段无效、内容无法保存或本次执行已结束时，Promise 会拒绝。
+
+进度报告与业务操作分别保存。要报告「已保存」，先等待业务调用成功，再调用 `report()`。进度和异常消息会随资料保留，并对获准查看详情的调用者可见，请避免写入凭据或其他敏感内容。
 
 ### 分组和合并 {#merge}
 
@@ -104,10 +113,10 @@ type Plan = Schedule & {
 ```ts
 function taskHistoryFields(
   tags: readonly string[],
-): Record<'tasks:plan' | 'tasks:run' | 'tasks:request', Record<string, readonly string[]>>
+): Record<'tasks:plan' | 'tasks:run' | 'tasks:request' | 'tasks:attempt', Record<string, readonly string[]>>
 ```
 
-从 `@rain-noyau/tasks` 导入。传入一组导出标记，返回可展开到 [Transfer 的 `fields`](../transfer/api.md#create-transfer-module) 中的字段声明。命中任一标记时，一并导出计划设置与输入、最近已受理的任务标识和计划时间，以及任务历史、请求内容和分组。请在请求内容里使用凭据引用，避免存放密钥。检查结果等业务数据由产品另外标记。
+从 `@rain-noyau/tasks` 导入。传入一组导出标记，返回可展开到 [Transfer 的 `fields`](../transfer/api.md#create-transfer-module) 中的字段声明。命中任一标记时，一并导出计划设置与输入、最近已受理的任务标识和计划时间、请求内容和分组，以及每次执行的时间、状态、最后进度和异常。请在请求内容里使用凭据引用，避免存放密钥。检查结果等业务数据由产品另外标记。
 
 导入空目录和整份替换都按恢复时刻重新计算 `nextAt`，只保留严格晚于恢复时刻的安排。暂停的计划仍暂停。导入的 `pending` 变为 `skipped`，`running` 变为 `unconfirmed`，其他历史状态保留。即使声明了 `safeToRetry`，也不会自动执行导入的旧任务。[对照原目录接管和备份恢复](./index.md#restore)
 
@@ -139,6 +148,39 @@ callOperation('tasks', 'list', null)
 任务在宿主正常运行期间抛错时，框架将该标识记为 `unconfirmed`。如果宿主已发出退出信号，任务抛错（例如调用 `signal.throwIfAborted()`）会保留 `running`，留给接管端处理。
 
 接管端启动调度时，`pending` 进入执行队列。对于遗留的 `running`，只有同名任务声明了 `safeToRetry: true` 才会用原标识重新执行，其余记录转为 `unconfirmed`。接管时跳过 `completed`、`skipped` 和 `unconfirmed` 的记录。
+
+## tasks.detail {#tasks-detail}
+
+```ts
+type TaskAttempt = {
+  attempt: number
+  startedAt: number
+  endedAt: number | null
+  durationMs: number | null
+  status: 'running' | 'completed' | 'unconfirmed'
+  progress: TaskProgress | null
+  error: string | null
+}
+type TaskDetail = { id: string, name: string, status: string, attempts: TaskAttempt[] }
+
+callOperation('tasks', 'detail', { id })
+// Promise<{ data: TaskDetail, version: string }>
+```
+
+传入 `tasks.run` 返回的标识，也可以用 [tasks.list](#tasks-list) 的 `id` 或执行计划的 `lastRunId`。后台可用 `await call('tasks', 'detail', { id })` 直接取得 `TaskDetail`。页面须在 `managementAccess.tasks.detail` [单独授权](../../guide/management.md)。查询不会触发任务。
+
+顶层的 `status` 与任务列表相同。`attempts` 按执行顺序排列，每次重试增加一项。等待首次执行或旧资料没有记录执行经过时，返回空数组。
+
+| 字段 | 含义 |
+| --- | --- |
+| `attempt` | 同一任务标识下的执行序号，从 1 开始 |
+| `startedAt`、`endedAt` | 开始和结束时的 Unix 毫秒时间戳，结束时间未知时为 `null` |
+| `durationMs` | 结束时间减开始时间，单位为毫秒。未记录结束时间或时钟回拨使结果为负时为 `null` |
+| `status` | 本次执行正在运行、已完成或结果待确认 |
+| `progress` | 本次执行最后一次成功保存的[进度](#report)，未报告时为 `null` |
+| `error` | 记录到的异常消息，没有已知异常时为 `null` |
+
+强退后接管时，未写入结束记录的那次执行变为 `unconfirmed`，保留最后进度，结束时间、耗时和异常均为 `null`。即使重试已完成，也能查到上一次结果待确认的经过。[试用进度报告与查询](../../examples/extensions/tasks.md#progress)
 
 ## 在任务中确认保存结果
 
