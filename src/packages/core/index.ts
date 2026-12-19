@@ -315,7 +315,7 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
             return enqueue(() => database.transaction(owner, action));
           },
           async call(id, name, input = null, runId) {
-            if (!active || closed) throw new Error('资料目录已停止受理操作');
+            if (!active || closed || restoring) throw new Error('资料目录已停止受理操作');
             const target = registry.get(id);
             const operation = target?.operations.get(name);
             if (!target || !operation) throw new Error('未注册的模块操作：' + id + '/' + name);

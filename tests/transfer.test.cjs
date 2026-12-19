@@ -227,7 +227,7 @@ test('分别核对产品、导出格式、资料版本、完整性和转换步�
 });
 
 async function historyFixture(t, planTime) {
-  const { file, open, startLast, closeLast } = fixture(t);
+  const { root, file, open, startLast, closeLast } = fixture(t);
   const { createTasksModule, taskHistoryFields } = tasks;
   const { createPushModule, pushHistoryFields, registerPush } = push;
   const clock = require('./fixtures/plan-clock.cjs').planClock('2026-06-01T00:30Z');
@@ -245,9 +245,14 @@ async function historyFixture(t, planTime) {
       return rows;
     },
   };
-  function session(directory, dataVersion) {
+  function session(directory, dataVersion, afterSchedule) {
+    const tasks = createTasksModule([{ name, run({ id }) { due.resolve(id); } }], { clock });
+    if (afterSchedule) {
+      const schedule = tasks.scheduleRestoredPlans;
+      tasks.scheduleRestoredPlans = use => { schedule(use); afterSchedule(); };
+    }
     return open(directory, [
-      createTasksModule([{ name, run({ id }) { due.resolve(id); } }], { clock }),
+      tasks,
       createPushModule([{
         id: 'test', availability: () => ({ available: true }),
         send(input) { received.push(input); sent.resolve(); return { status: 'accepted' }; },
@@ -273,8 +278,28 @@ async function historyFixture(t, planTime) {
   await source('tasks', 'createPlan', { ...plan, enabled: false });
   await source('transfer', 'export');
   await closeLast();
-  return { clock, due, sent, received, id, message, enabled, plan, session, startLast, closeLast };
+  return { root, file, clock, due, sent, received, id, message, enabled, plan, session, startLast, closeLast };
 }
+
+test('重排执行计划期间目标目录新增文件或导出包被替换，旧确认失效并保留原资料', async t => {
+  const { root, file, plan, session } = await historyFixture(t, () => '10:00');
+  const added = join(root, 'target', '新笔记.txt');
+  const other = session('other', 1);
+  const original = readFileSync(file);
+  await other('transfer', 'export');
+  const replacement = readFileSync(file);
+  writeFileSync(file, original);
+  let change = () => writeFileSync(added, '刚写入');
+  const target = session('target', 2, () => change());
+  const existing = await target('tasks', 'createPlan', plan);
+  for (const message of [/目标资料.*重新预览/, /导出包.*重新预览/]) {
+    const { token } = await target('transfer', 'preview');
+    await assert.rejects(target('transfer', 'import', { token }), { status: 409, message });
+    assert.deepEqual(await target('tasks', 'listPlans'), [existing]);
+    assert.equal(readFileSync(added, 'utf8'), '刚写入');
+    change = () => writeFileSync(file, replacement);
+  }
+});
 
 test('旧包转换后预览跳过的任务和消息、重新安排的计划，失败或取消后仍按原计划执行', { timeout: 10000 }, async t => {
   let time = '25:00';

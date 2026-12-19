@@ -177,10 +177,12 @@ test('跨版本恢复整理记录期间同一路径换成另一份有效包，�
 testRestore('确认先停止受理，等发送和在途写入提交后发现冲突，保留回执并恢复调度', async (t, transfer) => {
   const { open } = await setup(t);
   const { createPushModule, registerPush } = require('../src/packages/push');
+  const { createTasksModule } = require('../src/packages/tasks');
   const entered = Promise.withResolvers();
   const sent = Promise.withResolvers();
   const release = Promise.withResolvers();
   const stopped = Promise.withResolvers();
+  const lateCalls = Promise.withResolvers();
   const resumed = Promise.withResolvers();
   let received = 0;
   const Record = defineModel('record', { text: '' });
@@ -199,10 +201,14 @@ testRestore('确认先停止受理，等发送和在途写入提交后发现冲�
         return transaction(use => use(Record).create({ text: '在途' }));
       },
     },
-    async background({ signal }) {
-      if (received) resumed.resolve();
+    async background({ signal, call }) {
+      if (received) return resumed.resolve();
       await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
       stopped.resolve();
+      lateCalls.resolve(await Promise.allSettled([
+        call('tasks', 'run', { name: '检查' }),
+        call('push', 'send', { channel: 'test', target: '群', message: '新提醒' }),
+      ]));
     },
   };
   const push = createPushModule([{
@@ -214,7 +220,8 @@ testRestore('确认先停止受理，等发送和在途写入提交后发现冲�
       return { status: 'accepted', receipt: signal.aborted ? '发送被中止' : '已收' };
     },
   }], { reliable: true });
-  const call = open('target', [writer, push], {}, undefined, transfer);
+  const tasks = createTasksModule([{ name: '检查', run() {} }]);
+  const call = open('target', [writer, push, tasks], {}, undefined, transfer);
   t.signal.addEventListener('abort', () => release.resolve(), { once: true });
   await call('work/post');
   await sent.promise;
@@ -229,6 +236,11 @@ testRestore('确认先停止受理，等发送和在途写入提交后发现冲�
   assert.equal((await saving).text, '在途');
   await assert.rejects(importing, /资料.*重新预览/);
   await resumed.promise;
+  for (const result of await lateCalls.promise) {
+    assert.equal(result.status, 'rejected');
+    assert.match(result.reason.message, /停止受理/);
+  }
+  assert.deepEqual(await call('tasks/list'), []);
   assert.equal((await call('work/list'))[0].text, '在途');
   assert.deepEqual((await call('push/list'))[0].result, { status: 'accepted', receipt: '已收' });
   assert.deepEqual(await call('settings/list'), []);

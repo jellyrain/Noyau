@@ -375,12 +375,12 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
         checkWrites();
       }
       if (restored.size) current.attachments?.checkAll(includeAttachments);
-      if (confirmed) checkTarget(confirmed, stage);
-      recheckPackage?.();
       if (tasks?.scheduleRestoredPlans && restored.has(tasks)) {
         if (tasks.scheduleRestoredPlans(scopedUse(tasks)) !== undefined) throw new Error('恢复计划须同步完成');
         checkWrites();
       }
+      if (confirmed) checkTarget(confirmed, stage);
+      recheckPackage?.();
       if (current !== original) {
         current.db.exec('COMMIT');
         current.db.close();
