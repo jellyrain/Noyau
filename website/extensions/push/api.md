@@ -148,7 +148,7 @@ interface PushChannel {
 
 ### 可靠推送何时重试 {#retry}
 
-每条可靠推送最多尝试 3 次，包含首次发送和换端后的尝试。运行端在调用渠道前将尝试次数与 `unconfirmed` 一起保存。即使进程在发送途中退出，接管端仍可核对已开始的尝试。
+每条可靠推送自动投递最多尝试 3 次，包含首次发送和换端后的尝试。运行端在调用渠道前将尝试次数与 `unconfirmed` 一起保存。即使进程在发送途中退出，接管端仍可核对已开始的尝试。[手动重试](#manual-retry)会继续累计次数，每次单独发起。
 
 - 可用性检查未通过时，运行端保留原目标，定时重新检查并更新原因。检查不会消耗发送次数。
 - 明确未受理且返回 `retryable: true` 时，记录先回到 `pending`，等待下一次尝试。达到上限后保留 `failed` 和渠道返回的原因。没有标为可恢复的明确拒绝会立即停止重试。
@@ -208,6 +208,27 @@ function getPushDetail(input: { id: string }): Promise<PushDetail>
 缺少凭据等可用性检查失败不会新增尝试。旧资料可能只有累计次数和最近结果，`attempts` 只返回实际留存的经过。查询不会触发发送。传入凭据的渠道沿用[回执和原因的隐藏规则](#pushchannel)。
 
 默认仅后台可调用。使用 `managementAccess: { push: { detail: 'local' } }` 允许桌面 App 和独立 Server 本机页面查询。改为 `'guest'` 后，获准访问的局域网访客也可查询。可以查看列表的访客需要另获详情权限。[按消息编号核对重试](../../examples/extensions/push.md#detail)
+
+## retryPush() {#manual-retry}
+
+产品页面从 `@rain-noyau/push/client` 导入。需要启用 `reliable: true`。默认只有后台可调用 `await call('push', 'retry', { id, attempts })`。为本机页面设置 `managementAccess: { push: { retry: 'local' } }`，改为 `'guest'` 后也允许获准访问的局域网访客调用。查看列表、查询详情和重试分别授权。
+
+```ts
+type PushRetryResult =
+  | { retried: true; record: PushRecord }
+  | { retried: false; reason: string }
+
+function retryPush(input: { id: string; attempts: number }): Promise<PushRetryResult>
+```
+
+- `id` 是可靠推送的消息编号。运行端沿用原渠道、目标和正文，不能传入替代值。
+- `attempts` 是用户选择失败项时，列表中这条记录的累计尝试次数，必须是正整数。不要传详情中 `attempts` 数组的长度，旧资料可能只保留了部分投递经过。
+- `retried: true` 表示已尝试一次，`record` 为更新后的记录。查看 `record.result` 核对回执或原因。手动发送不会启动下一轮自动投递，即使渠道返回 `retryable: true`。再次明确失败后，可让用户针对新的 `attempts` 决定是否再试。
+- `retried: false` 表示没有发起新发送，`reason` 说明原因。缺少凭据时原失败不变，补齐后由用户再次发起。迟到或重复的请求不会消费下一次失败。输入格式无效时请求会被拒绝。
+
+只有结果为 `failed`、正文仍在且原渠道和目标仍有效的可靠推送才可重试。受管理渠道停用或换目标后，原来的失败项永久失去资格，即使重新启用或切回原目标。旧资料未记录失败时的目标版本，只有从未停用或换过目标的受管理渠道可以重试。
+
+等待自动重试、发送中、已受理、已跳过、发送结果待确认的消息均不能重试。即时发送、已清理的记录和从备份恢复的历史也不能重试。请求中断时先刷新记录，遇到 `unconfirmed` 请先核对渠道的接收记录。[只重试一条失败消息](../../examples/extensions/push.md#manual-retry)
 
 ## listTaskPushIds() 与 getPushSourceTask() {#source}
 

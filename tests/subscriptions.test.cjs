@@ -166,7 +166,12 @@ test('重新订阅时，已停止的旧订阅即使迟到也不能覆盖新推�
   assert.equal((await stale).done, true);
 });
 
-test('同一产品页自动刷新任务和推送，重连后读到离线期间完成的任务和重试后的回执', { timeout: 30000 }, async t => {
+for (const retry of ['自动', '手动']) {
+  test('同一产品页自动刷新任务和推送，重连后读到离线期间完成的任务和' + retry + '重试后的回执',
+    { timeout: 30000 }, t => reconnect(t, retry));
+}
+
+async function reconnect(t, retry) {
   const { build } = await import('vite');
   let server, browser;
   const running = Promise.withResolvers();
@@ -196,13 +201,13 @@ test('同一产品页自动刷新任务和推送，重连后读到离线期间�
     availability() { return { available: true }; },
     send(message, signal, id) {
       received.push({ message, id });
-      if (received.length === 2) return { status: 'failed', reason: '稍后再试', retryable: true };
+      if (received.length === 2) return { status: 'failed', reason: '稍后再试', retryable: retry === '自动' };
       return { status: 'accepted', receipt: '已受理' };
     },
   }], { reliable: true });
   server = await serve({
     page, modules: [updates, tasks, push],
-    managementAccess: { tasks: { detail: 'local' }, push: { detail: 'local' } },
+    managementAccess: { tasks: { detail: 'local' }, push: { detail: 'local', retry: 'local' } },
   }, join(root, 'data'), 0);
   async function query(path, input) {
     const response = await fetch(server.url + '/api/modules/' + path, post(input));
@@ -236,6 +241,11 @@ test('同一产品页自动刷新任务和推送，重连后读到离线期间�
   do {
     await delay(20, undefined, { signal: t.signal });
     history = await query('push/detail', { id: message.id });
+    if (retry === '手动' && history.record.result.status === 'failed') {
+      const result = await query('push/retry', { id: message.id, attempts: history.record.attempts });
+      assert.equal(result.retried, true);
+      assert.equal(result.record.result.status, 'accepted');
+    }
   } while (history.record.result.status !== 'accepted');
   assert.deepEqual(history.attempts.map(item => item.result.status), ['failed', 'accepted']);
   assert.deepEqual(received.map(item => item.id), [first.id, message.id, message.id]);
@@ -251,12 +261,16 @@ test('同一产品页自动刷新任务和推送，重连后读到离线期间�
   for (const [key, path, input] of [['tasks', 'tasks/list'], ['detail', 'tasks/detail', { id }], ['push', 'push/list']]) {
     assert.deepEqual(JSON.parse(await view(key).textContent()), await query(path, input));
   }
+  const detail = JSON.parse(await view('detail').textContent());
+  assert.deepEqual(detail.attempts.at(-1).progress, { stage: '已检查', count: 30 });
+  t.diagnostic(JSON.stringify({ retry, detail, history, received }));
   await tab.getByRole('button', { name: '停止订阅' }).click();
   await query('push/send', { channel: 'inbox', target: '值班组', message: '即时发送' });
+  assert.equal(JSON.parse(await view('push').textContent()).length, 2);
   await tab.reload();
   await shows('push', '"attempts":2');
   assert.deepEqual(JSON.parse(await view('push').textContent()), await query('push/list'));
-});
+}
 
 test('已验证的局域网访客可直接订阅两种列表，不能订阅或查询仅供本机查看的详情', { timeout: 15000 }, async t => {
   let server;

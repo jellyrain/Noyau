@@ -127,6 +127,7 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
     let current = original;
     let stage: string | undefined;
     let confirmed: string | undefined;
+    let recheckPackage: (() => void) | undefined;
     let modified = module === credentials && (operation === module.operations.get('set') || operation === module.operations.get('remove'));
     let active = true;
     const changed = new Set<ModuleObservation>();
@@ -323,11 +324,12 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
       checkActive();
       takePreview(token);
     };
-    if (authorized('import')) snapshot.confirmReplacement = token => {
+    if (authorized('import')) snapshot.confirmReplacement = (token, recheck) => {
       checkWritable();
       const selected = takePreview(token);
       confirmed = selected.target;
       checkTarget(confirmed);
+      if (recheck) recheckPackage = () => recheck(selected.file, selected.version);
       return { file: selected.file, version: selected.version };
     };
     if (authorized('exportCredentials') && credentials?.exportCredentials) {
@@ -374,6 +376,7 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
       }
       if (restored.size) current.attachments?.checkAll(includeAttachments);
       if (confirmed) checkTarget(confirmed, stage);
+      recheckPackage?.();
       if (tasks?.scheduleRestoredPlans && restored.has(tasks)) {
         if (tasks.scheduleRestoredPlans(scopedUse(tasks)) !== undefined) throw new Error('恢复计划须同步完成');
         checkWrites();
