@@ -27,12 +27,12 @@ function fixture(t, channel = {}) {
     await session?.close();
     rmSync(root, { recursive: true, force: true, maxRetries: 3 });
   });
-  function open({ modules, extra = [], override = {}, detail = 'local' } = {}) {
+  function open({ modules, extra = [], override = {}, detail = 'local', retry = 'local' } = {}) {
     const push = createPushModule([{ ...inbox, ...override }, { ...inbox, id: 'other' }], { reliable: true });
     session = openProduct({
       page, modules: modules ?? [updates, push, ...extra],
       managementAccess: modules ? undefined : {
-        push: { clearHistory: 'local', ...detail && { detail } },
+        push: { clearHistory: 'local', ...detail && { detail }, ...retry && { retry } },
         ...(extra.some(module => module.id === 'transfer') && { transfer: { import: 'local' } }),
       },
     }, directory);
@@ -108,6 +108,151 @@ test('获准查看详情的访客通过客户端按原消息编号核对回执�
   assert.deepEqual(await getPushDetail({ id }), detail);
   await owner.close();
   assert.deepEqual(contacts.filter(item => typeof item === 'object'), [{ target: reminder.target, message: reminder.message }]);
+});
+
+test('两个页面重试同一次失败，只向拒收渠道再发一次原消息，不重复保存业务结果', async t => {
+  const { retryPush } = await import('../src/packages/push/dist/client.mjs');
+  const sent = [];
+  const declined = { status: 'failed', reason: '暂未获授权' };
+  const receipt = { status: 'accepted', receipt: '授权后收到' };
+  const { open, call, contacts, waitFor } = fixture(t);
+  const owner = open({ override: {
+    send(input, signal, id) {
+      sent.push({ id, ...input });
+      return sent.length === 1 ? declined : receipt;
+    },
+  } });
+  owner.startBackground();
+  await call('updates/save', { episode: 6, reminders: [reminder, { ...reminder, channel: 'other', target: '另一组' }] });
+  const first = await waitFor(reminder.target, 'failed');
+  const other = await waitFor('另一组', 'accepted');
+  const { id, attempts } = first;
+  t.mock.method(globalThis, 'fetch', (url, init) => owner.handle(new Request(new URL(url, 'http://product'), init), 'local'));
+  const replies = await Promise.all([retryPush({ id, attempts }), retryPush({ id, attempts })]);
+  assert.deepEqual(replies.map(item => item.retried).sort(), [false, true]);
+  const retried = { ...first, attempts: 2, result: receipt };
+  assert.deepEqual(replies.find(item => item.retried).record, retried);
+  assert.deepEqual(new Set(await call('push/list')), new Set([retried, other]));
+  const history = await call('push/detail', { id });
+  assert.deepEqual(history.attempts.map(item => item.result), [declined, receipt]);
+  assert.deepEqual(await call('updates/read'), { progress: [6], events: ['第6集'] });
+  await owner.close();
+  const expected = { id, target: '值班组', message: '第6集已更新' };
+  assert.deepEqual(sent, [expected, expected]);
+  assert.equal(contacts.filter(item => item === '检查收件箱').length, 3);
+  assert.deepEqual(contacts.filter(item => typeof item === 'object'), [{ target: '另一组', message: '第6集已更新' }]);
+});
+
+test('手动重试再次被拒收，旧请求迟到不增加尝试，只有针对新失败的请求可以再试', async t => {
+  const sent = [];
+  const results = [
+    { status: 'failed', reason: '缺少权限' },
+    { status: 'failed', reason: '限流', retryable: true },
+    { status: 'accepted', receipt: '42' },
+  ];
+  const { open, call, post, waitFor } = fixture(t, {
+    send(_, signal, id) { sent.push(id); return results[sent.length - 1]; },
+  });
+  const owner = open({ retry: null });
+  owner.startBackground();
+  await call('updates/save', { episode: 6, reminders: [reminder] });
+  const { id, attempts } = await waitFor(reminder.target, 'failed');
+  const original = { id, attempts };
+  assert.equal((await post('push/retry', original)).status, 403);
+  await owner.close();
+  const next = open();
+  next.startBackground();
+  assert.equal((await post('push/retry', original, 'guest')).status, 403);
+  assert.equal((await post('push/retry', { id })).status, 400);
+  const { record } = await call('push/retry', original);
+  assert.deepEqual(record.result, results[1]);
+  assert.equal(record.attempts, 2);
+  await next.close();
+  open().startBackground();
+  assert.equal((await call('push/retry', original)).retried, false);
+  assert.deepEqual(sent, [id, id]);
+  const final = await call('push/retry', { id, attempts: record.attempts });
+  assert.deepEqual(final.record.result, results[2]);
+  assert.equal((await call('push/retry', { id, attempts: 3 })).retried, false);
+  assert.deepEqual(sent, [id, id, id]);
+  assert.deepEqual((await call('push/detail', { id })).attempts.map(item => item.result), results);
+});
+
+test('正在等待自动重试或已跳过的提醒不能手动重试', async t => {
+  const sent = [];
+  const { open, call, waitFor } = fixture(t, {
+    availability() { return sent.length ? { available: false, reason: '限流' } : { available: true }; },
+    send(input) { sent.push(input); return { status: 'failed', retryable: true, reason: '限流' }; },
+  });
+  const owner = open({ override: { immediateOnly: true } });
+  const [skipped, pending] = await call('updates/save', {
+    episode: 6, reminders: [reminder, { ...reminder, channel: 'other', target: '另一组' }],
+  });
+  assert.equal(skipped.result.status, 'skipped');
+  for (const { id } of [skipped, pending]) assert.equal((await call('push/retry', { id, attempts: 1 })).retried, false);
+  owner.startBackground();
+  const waiting = await waitFor('另一组', 'pending', '限流');
+  assert.equal((await call('push/retry', { id: waiting.id, attempts: waiting.attempts })).retried, false);
+  await owner.close();
+  assert.deepEqual(sent, [{ target: '另一组', message: '第6集已更新' }]);
+});
+
+test('手动重试在途和回执丢失时均不能重试，接管后也不重复发送', { timeout: 5000 }, async t => {
+  const sending = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const sent = [];
+  const { open, call, waitFor } = fixture(t, {
+    send({ target }, signal, id) {
+      sent.push(id);
+      if (target === '新组') return { status: 'accepted', receipt: '42' };
+      if (sent.length === 1) return { status: 'failed', reason: '拒绝' };
+      sending.resolve();
+      return reply.promise;
+    },
+  });
+  const owner = open();
+  owner.startBackground();
+  await call('updates/save', { episode: 6, reminders: [reminder] });
+  const { id, attempts } = await waitFor(reminder.target, 'failed');
+  const retry = call('push/retry', { id, attempts });
+  await sending.promise;
+  const latest = { id, attempts: 2 };
+  try {
+    assert.equal((await call('push/retry', latest)).retried, false);
+    const detail = await call('push/detail', { id });
+    assert.equal(detail.record.result.status, 'unconfirmed');
+    assert.equal(detail.attempts[1].endedAt, null);
+  } finally {
+    reply.reject(new Error('连接中断'));
+  }
+  assert.deepEqual((await retry).record.result, { status: 'unconfirmed', reason: '连接中断' });
+  await owner.close();
+  open({ override: { deduplicates: true } }).startBackground();
+  const [fresh] = await call('updates/save', { episode: 7, reminders: [{ ...reminder, target: '新组' }] });
+  await waitFor('新组', 'accepted');
+  assert.equal((await call('push/retry', latest)).retried, false);
+  assert.deepEqual(sent, [id, id, fresh.id]);
+});
+
+test('接管后须按当前渠道重新检查原目标，不能在重试时改目标或正文', async t => {
+  const sent = [];
+  const { open, call, post, waitFor } = fixture(t, {
+    send(input) { sent.push(input); return { status: 'failed', reason: '暂不受理' }; },
+  });
+  const owner = open();
+  owner.startBackground();
+  await call('updates/save', { episode: 6, reminders: [reminder] });
+  const { id, attempts } = await waitFor(reminder.target, 'failed');
+  await owner.close();
+  const next = open({ override: { validateTarget: target => target === '值班组' ? '旧目标已失效' : undefined } });
+  for (const data of [{ target: '新组' }, { message: '替换正文' }, { channel: 'other' }]) {
+    assert.equal((await post('push/retry', { id, attempts, ...data })).status, 400);
+  }
+  assert.deepEqual(await call('push/retry', { id, attempts }), { retried: false, reason: '旧目标已失效' });
+  await next.close();
+  open({ override: { id: 'renamed' } });
+  assert.equal((await call('push/retry', { id, attempts })).retried, false);
+  assert.deepEqual(sent, [{ target: '值班组', message: '第6集已更新' }]);
 });
 
 test('同一提醒按渠道和目标独立登记，同文重试返回原记录，异文冲突撤销整次保存', async t => {
@@ -399,6 +544,33 @@ function historyBackup(directory) {
     defaultTags: ['历史'], fields: pushHistoryFields(['历史']),
   });
 }
+
+test('即时发送、已清理和恢复的失败记录都不能重试，重复登记也不恢复正文', async t => {
+  const sent = [];
+  const { open, directory, call, post, waitFor } = fixture(t, {
+    send(input, signal, id) { sent.push(id); return { status: 'failed', reason: '拒绝' }; },
+  });
+  const transfer = historyBackup(directory);
+  const owner = open({ extra: [transfer] });
+  owner.startBackground();
+  const draft = { episode: 6, reminders: [reminder] };
+  await call('updates/save', draft);
+  const failed = await waitFor(reminder.target, 'failed');
+  const request = { id: failed.id, attempts: failed.attempts };
+  const history = await call('push/detail', { id: failed.id });
+  const direct = await call('push/send', reminder);
+  assert.equal((await post('push/retry', { id: direct.id, attempts: 1 })).status, 400);
+  await call('transfer/export');
+  assert.equal(await call('push/clearHistory'), 2);
+  assert.equal((await call('push/retry', request)).retried, false);
+  await call('transfer/import', { replace: true });
+  await owner.close();
+  open({ extra: [transfer] }).startBackground();
+  assert.deepEqual(await call('updates/save', draft), [failed]);
+  assert.equal((await call('push/retry', request)).retried, false);
+  assert.deepEqual(await call('push/detail', { id: failed.id }), history);
+  assert.deepEqual(sent, [failed.id, undefined]);
+});
 
 test('接管原目录继续发送，恢复同一历史跳过待发消息且保留既有回执和去重依据', async t => {
   const { open, directory, call, waitFor, contacts } = fixture(t);

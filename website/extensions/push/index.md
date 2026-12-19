@@ -39,6 +39,8 @@ pnpm add --save-exact @rain-noyau/push@0.7.1
 
 `accepted` 表示渠道已受理，无法据此判断收件人是否已读。`unconfirmed` 表示发送结果待确认，请先核对渠道的接收记录。详见[重试条件](./api.md#retry)。
 
+如果只有一条可靠推送明确失败，可以单独授权 `retry: 'local'`，让用户选中这条记录并调用 [retryPush({ id, attempts })](./api.md#manual-retry)。重试沿用原消息，不会重新执行业务检查或重发其他消息。[运行手动重试示例](../../examples/extensions/push.md#manual-retry)
+
 <span id="handoff"></span><span id="restore-history"></span>接管同一目录会继续处理待发消息。从备份恢复的提醒停止自动投递。
 
 [示例 · 自定义渠道、可靠登记与重试](../../examples/extensions/push.md)
