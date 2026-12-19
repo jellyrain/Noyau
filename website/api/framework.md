@@ -130,6 +130,7 @@ import DocIndex from '../.vitepress/theme/DocIndex.vue'
 - [createAttachmentsModule()](../extensions/attachments/api.md#createattachmentsmodule) 附件与离线原件 · [HTTP](../extensions/attachments/http.md)
 - [createCacheModule()](../extensions/cache/api.md#createcachemodule) 缓存容量与清理 · [HTTP](../extensions/cache/http.md)
 - [createThemeModule()](../extensions/theme/api.md#createthememodule) 主题切换与同步 · [HTTP](../extensions/theme/http.md)
+- [createSettingsModule()](../extensions/settings/api.md#create-settings-module) 自定义设置 · [HTTP](../extensions/settings/http.md)
 - [createCredentialsModule()](../extensions/credentials/api.md#createcredentialsmodule) 凭据存储与迁移 · [HTTP](../extensions/credentials/http.md)
 - [createUpdatesModule()](../extensions/updates/api.md#createupdatesmodule) 检查与下载更新 · [HTTP](../extensions/updates/http.md)
 - [createPushModule()](../extensions/push/api.md#createpushmodule) 即时发送与可靠推送 · [HTTP](../extensions/push/http.md)
@@ -203,6 +204,7 @@ import DocIndex from '../.vitepress/theme/DocIndex.vue'
 - [attachments](../extensions/attachments/http.md#保存和读取) 保存和读取附件 · save、read
 - [cache](../extensions/cache/http.md) 读写缓存设置 · stats、setCapacity、clear
 - [theme](../extensions/theme/http.md) 读取和切换主题 · current、select
+- [settings](../extensions/settings/http.md) 读写自定义设置 · get、set
 - [transfer](../extensions/transfer/http.md) 备份 · export、exportCredentials、preview、cancelImport、import
 
 </section>
