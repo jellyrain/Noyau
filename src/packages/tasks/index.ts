@@ -1,14 +1,20 @@
 import { InvalidDraft, type Json, type ModuleRuntime, type ProductModule } from '@rain-noyau/extension-contract';
 import { acceptRun, Attempts, claimRun, Requests, runDetail, Runs, RunStatus } from './runs';
 import { Plans, planOperations, restorePlans, watchPlans, systemClock, type TaskClock } from './plans';
+import { PlanHistory, PlanRevisions } from './plan-history';
 
 export type { TaskClock } from './plans';
 
 export function taskHistoryFields(tags: readonly string[]) {
+  const plan = {
+    name: tags, kind: tags, time: tags, timeZone: tags, weekdays: tags, startAt: tags, intervalMs: tags,
+    enabled: tags, catchUp: tags,
+  };
   return {
-    'tasks:plan': {
-      name: tags, kind: tags, time: tags, timeZone: tags, weekdays: tags, startAt: tags, intervalMs: tags,
-      enabled: tags, catchUp: tags, input: tags, lastRunId: tags, lastScheduledAt: tags,
+    'tasks:plan': { ...plan, input: tags, lastRunId: tags, lastScheduledAt: tags },
+    'tasks:planRevision': { ...plan, planId: tags, changedAt: tags, deleted: tags },
+    'tasks:planHistory': {
+      ...plan, planId: tags, firstAt: tags, scheduledAt: tags, processedAt: tags, onTime: tags, runId: tags,
     },
     'tasks:run': { name: tags, status: tags },
     'tasks:attempt': {
@@ -161,7 +167,7 @@ export function createTasksModule(tasks: readonly TaskDefinition[], { clock = sy
   const plans = planOperations(definitions, clock);
   return {
     id: 'tasks',
-    models: [Runs, Requests, Attempts, Plans],
+    models: [Runs, Requests, Attempts, Plans, PlanRevisions, PlanHistory],
     previewRestore({ model, fields }) {
       if (model === 'tasks:plan' && (fields.enabled ?? Plans.defaults.enabled)) return 'reschedulePlan';
       const status = fields.status ?? Runs.defaults.status;

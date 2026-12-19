@@ -2,7 +2,15 @@ import { InvalidDraft } from '@rain-noyau/extension-contract';
 
 export const scheduleFields = { kind: '', time: '', timeZone: '', weekdays: [] as string[], startAt: 0, intervalMs: 0 };
 
-function validInstant(value: unknown): value is number {
+export function scheduleView(id: string, plan: typeof scheduleFields & { name: string; enabled: boolean; catchUp: string }) {
+  const { name, enabled, catchUp, kind, time, timeZone, weekdays, startAt, intervalMs } = plan;
+  const base = { id, name, enabled, catchUp, kind };
+  if (kind === 'interval') return { ...base, startAt, intervalMs };
+  if (kind === 'weekly') return { ...base, time, timeZone, weekdays: weekdays.map(Number) };
+  return { ...base, time, timeZone };
+}
+
+export function validInstant(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && Number.isFinite(new Date(value).getTime());
 }
 

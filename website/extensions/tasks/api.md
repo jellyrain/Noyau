@@ -108,15 +108,62 @@ type Plan = Schedule & {
 
 恰好到点时，两种补跑方式都会触发这一次。已安排定时器的运行端若晚到不足一秒，且还没有跨到下一次计划时间，仍按时受理。重启接管没有这段容差。受理和推进计划一起保存，再次启动不重复受理。
 
+## tasks.planHistory {#plan-history}
+
+```ts
+type PlanHistory = {
+  plan: ((Daily | Weekly | Interval) & {
+    id: string
+    name: string
+    enabled: boolean
+    catchUp: CatchUp
+  }) | null
+  due: boolean | null
+  scheduledAt: number | null
+  acceptedAt: number | null
+  runId: string | null
+  status: 'onTime' | 'catchUp' | 'skipped' | 'notDue' | 'unknown'
+  reason: 'onTime' | 'timerTolerance' | 'latest' | 'skip' | 'superseded'
+    | 'paused' | 'offSchedule' | 'noHistory' | 'unrecorded'
+}
+
+callOperation('tasks', 'planHistory', { id, at })
+// Promise<{ data: PlanHistory, version: string }>
+```
+
+`id` 是[执行计划](#plans)的标识，`at` 是要核对的确切计划时刻，传入 JavaScript `Date` 有效范围内的 Unix 毫秒整数。例如，上海时间 2026 年 6 月 4 日上午 9 点传入 `Date.parse('2026-06-04T09:00:00+08:00')`。查询不会受理任务，也不会推进计划。
+
+后台使用 `await call('tasks', 'planHistory', { id, at })` 直接取得 `PlanHistory`。页面须在 `managementAccess.tasks.planHistory` [单独授权](../../guide/management.md)。计划列表和任务详情的权限各自独立。
+
+- `plan` 是当时的排期，不含业务输入。每天和每周的安排使用保存的时区和[夏令时规则](#plans)。修改、暂停、重新启用或删除计划后，仍能用原标识核对旧时刻。
+- `scheduledAt` 是与查询时刻匹配的计划时间。即使暂停，也能核对原定时刻。没有匹配的安排或无法还原排期时为 `null`。`due` 表示当时是否启用且到期，暂停或不在排期内时为 `false`，无法还原时为 `null`。
+- `acceptedAt` 是受理这次计划请求的实际时间，`runId` 是对应的任务标识。合并后，各来源计划返回共同的任务标识。没有受理记录时两者均为 `null`。时间字段均使用 Unix 毫秒时间戳。
+
+| `status` | `reason` | 含义 |
+| --- | --- | --- |
+| `onTime` | `onTime` / `timerTolerance` | 准时受理，或定时器在允许的延迟范围内唤醒 |
+| `catchUp` | `latest` | 已补跑最近一次到期的工作 |
+| `skipped` | `skip` | 按策略跳过错过的工作 |
+| `skipped` | `superseded` | 同一计划有更新的到期时刻，只受理最近一次 |
+| `skipped` | `paused` | 该时刻计划未启用 |
+| `notDue` | `offSchedule` | 该时刻不在当时的排期内 |
+| `unknown` | `noHistory` | 无法判断，缺少排期历史或查询了未来时刻 |
+| `unknown` | `unrecorded` | 确认已到期，但没有记录怎样处理 |
+
+查到 `runId` 后，用 [tasks.detail](#tasks-detail) 核对实际执行情况。受理时间和任务开始时间可能不同。对旧资料、未包含历史的备份或尚未处理的到期工作，不能从记录缺失推断停机或执行失败。[试用示例](../../examples/extensions/tasks.md#plan-history)
+
 ## taskHistoryFields() {#task-history-fields}
 
 ```ts
 function taskHistoryFields(
   tags: readonly string[],
-): Record<'tasks:plan' | 'tasks:run' | 'tasks:request' | 'tasks:attempt', Record<string, readonly string[]>>
+): Record<
+  'tasks:plan' | 'tasks:planRevision' | 'tasks:planHistory' | 'tasks:run' | 'tasks:request' | 'tasks:attempt',
+  Record<string, readonly string[]>
+>
 ```
 
-从 `@rain-noyau/tasks` 导入。传入一组导出标记，返回可展开到 [Transfer 的 `fields`](../transfer/api.md#create-transfer-module) 中的字段声明。命中任一标记时，一并导出计划设置与输入、最近已受理的任务标识和计划时间、请求内容和分组，以及每次执行的时间、状态、最后进度和异常。请在请求内容里使用凭据引用，避免存放密钥。检查结果等业务数据由产品另外标记。
+从 `@rain-noyau/tasks` 导入。传入一组导出标记，返回可展开到 [Transfer 的 `fields`](../transfer/api.md#create-transfer-module) 中的字段声明。命中任一标记时，一并导出计划设置与输入、排期变更、触发和跳过的历史、请求内容和分组，以及每次执行的时间、状态、最后进度和异常。请在请求内容里使用凭据引用，避免存放密钥。检查结果等业务数据由产品另外标记。
 
 导入空目录和整份替换都按恢复时刻重新计算 `nextAt`，只保留严格晚于恢复时刻的安排。暂停的计划仍暂停。导入的 `pending` 变为 `skipped`，`running` 变为 `unconfirmed`，其他历史状态保留。即使声明了 `safeToRetry`，也不会自动执行导入的旧任务。[对照原目录接管和备份恢复](./index.md#restore)
 

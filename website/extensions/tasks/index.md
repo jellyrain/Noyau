@@ -28,6 +28,12 @@ pnpm add --save-exact @rain-noyau/tasks@0.7.1
 
 `time` 使用 `HH:mm`，`timeZone` 指定时区。每周计划的 `weekdays` 从周一 `1` 到周日 `7`。错过触发时，`catchUp` 默认 `latest`，只补最近一次，`skip` 全部跳过。
 
+## 核对一次计划是否触发 {#plan-history}
+
+昨天上午 9 点没收到提醒，可以把计划标识和当时的时间戳交给 [tasks.planHistory](./api.md#plan-history)。即使今天改过计划，仍能查到昨天使用的时区、是否启用、是否到期，以及准时受理、补跑或跳过的原因。请单独授权 `managementAccess.tasks.planHistory`。
+
+查到 `runId` 后，用它[核对任务进度](#progress)。若结果为 `unknown`，请显示「无法判断」，仅凭缺少任务记录无法断定当时停机了。[试用漏发排查示例](../../examples/extensions/tasks.md#plan-history)
+
 ## 合并和重试 {#merge}
 
 同名同组的等待请求可以通过 [merge](./api.md#merge) 合并。已开始的任务不再合并。只有确保按同一任务标识重复执行也能得到正确结果时才开启 `safeToRetry`，默认关闭。
