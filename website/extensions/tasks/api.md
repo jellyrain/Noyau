@@ -154,6 +154,19 @@ callOperation('tasks', 'planHistory', { id, at })
 
 查到 `runId` 后，用 [tasks.detail](#tasks-detail) 核对实际执行情况。受理时间和任务开始时间可能不同。对旧资料、未包含历史的备份或尚未处理的到期工作，不能从记录缺失推断停机或执行失败。[试用示例](../../examples/extensions/tasks.md#plan-history)
 
+## tasks.sourcePlans {#source-plans}
+
+```ts
+callOperation('tasks', 'sourcePlans', { id })
+// Promise<{ data: { id: string, at: number }[], version: string }>
+```
+
+`id` 是要查询的任务标识。后台用 `await call('tasks', 'sourcePlans', { id })` 直接取得数组。页面通过 `managementAccess.tasks.sourcePlans` 单独授权，默认仅限后台。
+
+结果按计划时间升序列出所有已记录的来源。每项的 `id` 是计划标识，`at` 是该次触发对应的原计划时间（Unix 毫秒时间戳），可将整项传给 [tasks.planHistory](#plan-history)。多条计划合并时可查到每一条，计划后来被删除也能核对。未记录来源时返回空数组，例如仅由手动请求触发或旧资料缺少历史。
+
+查询只返回标识和时间。查看计划安排、任务执行经过或[关联的消息](../push/api.md#source)需分别授权。[从消息查回来源计划](../../examples/update-reminders.md#trace)
+
 ## taskHistoryFields() {#task-history-fields}
 
 ```ts

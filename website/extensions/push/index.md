@@ -25,6 +25,8 @@ pnpm add --save-exact @rain-noyau/push@0.7.1
 
 可靠推送按渠道、目标和 `dedupKey` 去重。相同内容返回原记录，正文冲突会撤销本次保存。登记成功后还要查投递状态。
 
+任务调用业务操作登记消息时，框架会在同一笔保存中记录首次登记的任务标识。通过 [getPushSourceTask()](./api.md#source) 查回任务，或用 [listTaskPushIds()](./api.md#source) 查看它登记的消息。[从计划追到回执，再从消息反查任务](../../examples/update-reminders.md#trace)
+
 ## 渠道管理 {#managed}
 
 开启 `managed` 后，可通过[渠道配置与测试](./api.md#managed)读取渠道、配置目标、切换启用状态或试发消息。两端需保持一致的管理选项。

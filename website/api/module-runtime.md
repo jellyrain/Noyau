@@ -35,7 +35,7 @@ interface ModuleRuntime {
   readonly shutdownSignal?: AbortSignal
   changes(): AsyncIterable<void>
   transaction<T>(run: (use: UseModel) => T | Promise<T>): Promise<T>
-  call(module: string, operation: string, input?: Json): Promise<Json | void>
+  call(module: string, operation: string, input?: Json, runId?: string): Promise<Json | void>
 }
 
 interface ProductModule {
@@ -52,7 +52,9 @@ interface ProductModule {
 | `shutdownSignal` | 仅在资料目录关闭时中止。将 `runtime.shutdownSignal ?? runtime.signal` 传给需要在整份恢复前等到回执的在途请求。 |
 | `changes()` | 无参数，返回异步可迭代对象。首次迭代立即继续，随后在本模块写入提交或整份替换后继续，关闭时结束。多次提交可能合并为一次通知，收到通知后应重新读取当前资料。 |
 | `transaction(run)` | 在本模块的模型上执行一次事务。回调接收 [use](./models.md#use-model)，Promise 在提交后兑现为回调结果。 |
-| `call(module, operation, input?)` | 调用已注册的模块操作，默认输入为 `null`，返回操作结果。可调用[仅限后台的管理操作](./product-entry.md#management-access)。请在事务外调用。 |
+| `call(module, operation, input?, runId?)` | 调用已注册的模块操作，默认输入为 `null`，返回操作结果。可调用[仅限后台的管理操作](./product-entry.md#management-access)。请在事务外调用。 |
+
+第四个参数 `runId` 供 `tasks` 模块传递[可靠推送的来源](../extensions/push/api.md#source)，其他模块传入时宿主会忽略它。产品任务直接使用收到的三参数 `call`。如需包装 `tasks` 模块的 `runtime.call`，请转发全部参数以保留来源。
 
 循环内部提交的写入也会触发下一次通知。[示例 · 在后台监听进度](../examples/runtime.md#watch)
 

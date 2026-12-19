@@ -108,6 +108,73 @@ console.table(await query('push/list', { target: '开发组' }))
 
 创建、修改计划和手动运行时，`input` 可选 `"日常"`（正式版）、`"预览"`（预览版）、`"全量"`（全部版本）或 `null`（单独检查正式版）。保存检查结果的 `checks.save` 仅供后台调用。[计划管理](../extensions/tasks/http.md#plans) · [发送记录](../extensions/push/http.md) · [备份导入](../extensions/transfer/http.md#import)
 
+## 从计划查回执，从消息查来源 {#trace}
+
+假设用户没收到早上 9 点的提醒。先查当天的计划是否受理，再查这次检查登记了哪些消息。打开示例的本机页面，在控制台定义[上面的 `query` 函数](#http)。以下代码选取最近受理过的一条计划，显示它上次受理的检查和每条消息的投递经过。
+
+```js
+const plans = await query('tasks/listPlans')
+const plan = plans.find(item => item.lastRunId)
+if (plan) {
+  const history = await query('tasks/planHistory', {
+    id: plan.id, at: plan.lastScheduledAt,
+  })
+  console.log(history)
+  if (history.runId) {
+    const task = await query('tasks/detail', { id: history.runId })
+    console.table(task.attempts)
+    const ids = await query('push/messagesForTask', { runId: task.id })
+    for (const id of ids) {
+      const { record, attempts } = await query('push/detail', { id })
+      console.log(id, record.target, record.result)
+      console.table(attempts)
+    }
+  }
+} else {
+  console.log('请等计划第一次受理后再查')
+}
+```
+
+要查指定日期，把 `at` 换成当时的计划时间，例如 `Date.parse('2026-06-04T09:00:00+08:00')`。没有 `runId` 时先看[计划的处理原因](../extensions/tasks/api.md#plan-history)。检查已完成但没有消息时，请核对业务结果。示例再次发现相同版本时不会登记新消息。老资料也可能没有保留关联。
+
+如果手里只有消息编号，可以从另一端接管原目录后反查。重新定义 `query`，再运行下面的代码。示例选取一条可靠推送，也可以将 `message.id` 换成要查的编号。
+
+```js
+const message = (await query('push/list')).find(item => item.dedupKey)
+if (message) {
+  const runId = await query('push/sourceTask', { id: message.id })
+  if (runId) {
+    console.log(await query('tasks/detail', { id: runId }))
+    const sources = await query('tasks/sourcePlans', { id: runId })
+    console.table(sources)
+    for (const source of sources) console.log(await query('tasks/planHistory', source))
+  } else {
+    console.log('没有记录首次登记任务')
+  }
+} else {
+  console.log('还没有可核对的可靠推送')
+}
+```
+
+首次检查由「立即运行」触发时，能查到任务，来源计划数组为空。由两条计划合并时，数组中会有两个计划标识和各自的原计划时间。重复登记仍指向最初的任务。查询不会重新执行检查或发送消息，也无需访问原机日志。
+
+示例在 `managementAccess` 中为以下操作逐项设置了 `'local'`，允许桌面 App 和独立 Server 本机页面查询。产品可以按需只开放其中几项。管理操作省略授权时仅供后台使用，页面遇到 HTTP 403 时请核对具体操作的权限。
+
+| 要查看的内容 | 需要的操作 |
+| --- | --- |
+| 示例的计划列表、消息列表 | `tasks.listPlans`、`push.list` |
+| 计划受理情况、任务进度 | `tasks.planHistory`、`tasks.detail` |
+| 任务登记的消息编号、逐次回执 | `push.messagesForTask`、`push.detail` |
+| 首次登记任务、来源计划及其时间 | `push.sourceTask`、`tasks.sourcePlans` |
+
+要复验两条计划合并后漏发一条消息的情况，在构建后的仓库根目录运行以下测试。它使用独立的临时资料目录和模拟收件箱。
+
+```sh
+node --test tests/push-sources.test.cjs
+```
+
+两次双向交接测试中，每次都应看到三个目标、四次请求。测试组直接受理，开发组第一次返回「渠道繁忙」，第二次以同一编号受理，产品组明确拒收。原机日志轮转后，接管端仍能核对进度和四次结果。
+
 ## 一次双端复验 {#verified}
 
 2026 年 12 月 16 日在 Windows 上运行源码示例。将时钟从上海时间 6 月 1 日 08:30 推到 6 月 4 日 11:00，09:00 和 10:00 的两条计划各补最近一次。手动预览检查并入这两条日常检查，最终共用一次全量检查。等待、保存前、保存后、收件箱离线和收件后尚未返回回执时依次强退，每次都换另一端接管。

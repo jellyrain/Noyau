@@ -2,7 +2,7 @@ import type { TaskDefinition } from './index';
 import { defineModel, InvalidDraft, json, nullable, type Json, type ModuleRuntime, type ProductModule, type Saved, type UseModel } from '@rain-noyau/extension-contract';
 import { acceptRun, taskGroup } from './runs';
 import { occurrence, readSchedule, scheduleFields, scheduleView } from './calendar';
-import { readPlanHistory, recordChange, recordTrigger } from './plan-history';
+import { PlanHistory, readPlanHistory, recordChange, recordTrigger } from './plan-history';
 
 export interface TaskClock {
   now(): number;
@@ -71,6 +71,13 @@ export function planOperations(definitions: ReadonlyMap<string, TaskDefinition>,
   return {
     planHistory(input, use) {
       return readPlanHistory(input, use, clock.now());
+    },
+    sourcePlans(input, use) {
+      if (!input || typeof input !== 'object' || !('id' in input) || typeof input.id !== 'string' || !input.id.trim()) {
+        throw new InvalidDraft('需要任务标识');
+      }
+      return use(PlanHistory).get({ runId: input.id }, { orderBy: { scheduledAt: 'asc' } })
+        .map(({ planId, scheduledAt }) => ({ id: planId, at: scheduledAt }));
     },
     run(input, use) {
       const task = definitions.get(taskName(input, definitions))!;

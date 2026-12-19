@@ -148,6 +148,7 @@ import DocIndex from '../.vitepress/theme/DocIndex.vue'
 - [tasks.list](../extensions/tasks/api.md#tasks-list) 查询执行结果
 - [TaskContext.report()](../extensions/tasks/api.md#report) 报告业务阶段和进度
 - [tasks.detail](../extensions/tasks/api.md#tasks-detail) 按任务标识查询每次执行的经过
+- [tasks.sourcePlans](../extensions/tasks/api.md#source-plans) 核对同一任务的来源计划
 - [tasks.cancel](../extensions/tasks/api.md#tasks-cancel) 请求正在运行的任务停止
 - [taskHistoryFields()](../extensions/tasks/api.md#task-history-fields) 备份任务记录
 - [transfer.export](../extensions/transfer/api.md#export) 导出备份
@@ -156,6 +157,7 @@ import DocIndex from '../.vitepress/theme/DocIndex.vue'
 - [transfer.cancelImport](../extensions/transfer/api.md#cancel-import) 取消导入
 - [transfer.import](../extensions/transfer/api.md#import) 导入资料
 - [registerPush()](../extensions/push/api.md#register-push) 登记可靠推送
+- [listTaskPushIds()、getPushSourceTask()](../extensions/push/api.md#source) 在任务与可靠推送之间双向查询
 - [pushHistoryFields()](../extensions/push/api.md#history-fields) 备份推送历史
 - [clearPushHistory()](../extensions/push/api.md#clear-history) 清理推送历史
 - [receiveVerifiedEvent()](../extensions/push-qq-bot/api.md#receive-event) 接收 QQ 事件

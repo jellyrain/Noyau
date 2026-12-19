@@ -131,7 +131,7 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
             'cross-origin-resource-policy': 'same-origin',
           },
         });
-      }, 'read'));
+      }, { mode: 'read' }));
     }
     if (request.method === 'GET' && observation?.operations.has(name)) {
       const since = url.searchParams.get('since');
@@ -187,13 +187,14 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
   }
 
   async function invoke<T>(module: RegisteredModule, operation: RegisteredOperation, input: unknown,
-    finish: (value: Json | void) => T, mode: 'read' | 'write' = 'write', selectedFile?: string | null) {
+    finish: (value: Json | void) => T,
+    { mode, selectedFile, runId }: { mode?: 'read' | 'write'; selectedFile?: string | null; runId?: string } = {}) {
     if ('transaction' in operation) {
       const run = operation.transaction;
       return database.transaction(module, async (use, snapshot) => {
         if (selectedFile !== undefined) snapshot.selectedFile = selectedFile;
         return finish(await run(input, use, snapshot));
-      }, mode, operation);
+      }, mode, { operation, runId });
     }
     let active = true;
     let committed = false;
@@ -204,7 +205,7 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
       signal: shutdown.signal,
       transaction(run) {
         if (!active) return Promise.reject(new Error('模块操作已经结束'));
-        const result = enqueue(() => database.transaction(module, run));
+        const result = enqueue(() => database.transaction(module, run, 'write', { runId }));
         // 事务按入队顺序结束，等待最后一次即可覆盖本次操作的所有提交。
         settled = result.then(() => { committed = true; }, error => { failure ??= { error }; });
         return result;
@@ -230,7 +231,7 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
     try {
       const response = await invoke(module, operation, input, value => {
         return Response.json({ data: value ?? null, version, revision }, { headers: { 'cache-control': 'no-store' } });
-      }, revision === undefined && !migration.awaitingConfirmation ? 'write' : 'read', selectedFile);
+      }, { mode: revision === undefined && !migration.awaitingConfirmation ? 'write' : 'read', selectedFile });
       if (migration.awaitingConfirmation && (!launch || launch.matches(module, operation))) readBack = true;
       return response;
     } catch (error) {
@@ -290,15 +291,16 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
             if (!active) throw new Error('模块后台运行已结束');
             return enqueue(() => database.transaction(owner, action));
           },
-          async call(id, name, input = null) {
+          async call(id, name, input = null, runId) {
             if (!active || closed) throw new Error('资料目录已停止受理操作');
             const target = registry.get(id);
             const operation = target?.operations.get(name);
             if (!target || !operation) throw new Error('未注册的模块操作：' + id + '/' + name);
             if (isConfirmation(target, name)) throw new InvalidDraft('请通过授权的页面请求确认整份替换');
             const draft = structuredClone(input);
+            const source = owner.id === 'tasks' ? { runId } : {};
             try {
-              return await schedule(operation, () => invoke(target, operation, draft, value => value));
+              return await schedule(operation, () => invoke(target, operation, draft, value => value, source));
             } catch (error) {
               throw (await storageFullError(error)) ?? error;
             }

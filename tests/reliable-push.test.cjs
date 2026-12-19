@@ -5,6 +5,7 @@ const { join } = require('node:path');
 const test = require('node:test');
 const { openProduct } = require('../src/packages/core');
 const { createPushModule, registerPush, pushHistoryFields } = require('../src/packages/push');
+const { createTasksModule } = require('../src/packages/tasks');
 const { createTransferModule } = require('../src/packages/transfer');
 const { updates, reminder } = require('./fixtures/reliable-push-save.cjs');
 const { electron, runHostFixture } = require('./fixtures/run-host.cjs');
@@ -32,7 +33,7 @@ function fixture(t, channel = {}) {
     session = openProduct({
       page, modules: modules ?? [updates, push, ...extra],
       managementAccess: modules ? undefined : {
-        push: { clearHistory: 'local', ...detail && { detail }, ...retry && { retry } },
+        push: { clearHistory: 'local', sourceTask: 'local', ...detail && { detail }, ...retry && { retry } },
         ...(extra.some(module => module.id === 'transfer') && { transfer: { import: 'local' } }),
       },
     }, directory);
@@ -116,14 +117,22 @@ test('两个页面重试同一次失败，只向拒收渠道再发一次原消�
   const declined = { status: 'failed', reason: '暂未获授权' };
   const receipt = { status: 'accepted', receipt: '授权后收到' };
   const { open, call, contacts, waitFor } = fixture(t);
-  const owner = open({ override: {
+  const checks = [];
+  const tasks = createTasksModule([{
+    name: '检查更新',
+    trigger(submit) { void submit(); },
+    async run({ id, call }) {
+      checks.push(id);
+      await call('updates', 'save', { episode: 6, reminders: [reminder, { ...reminder, channel: 'other', target: '另一组' }] });
+    },
+  }]);
+  const owner = open({ extra: [tasks], override: {
     send(input, signal, id) {
       sent.push({ id, ...input });
       return sent.length === 1 ? declined : receipt;
     },
   } });
   owner.startBackground();
-  await call('updates/save', { episode: 6, reminders: [reminder, { ...reminder, channel: 'other', target: '另一组' }] });
   const first = await waitFor(reminder.target, 'failed');
   const other = await waitFor('另一组', 'accepted');
   const { id, attempts } = first;
@@ -135,6 +144,7 @@ test('两个页面重试同一次失败，只向拒收渠道再发一次原消�
   assert.deepEqual(new Set(await call('push/list')), new Set([retried, other]));
   const history = await call('push/detail', { id });
   assert.deepEqual(history.attempts.map(item => item.result), [declined, receipt]);
+  assert.deepEqual(checks, [await call('push/sourceTask', { id })]);
   assert.deepEqual(await call('updates/read'), { progress: [6], events: ['第6集'] });
   await owner.close();
   const expected = { id, target: '值班组', message: '第6集已更新' };

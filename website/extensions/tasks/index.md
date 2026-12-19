@@ -34,6 +34,8 @@ pnpm add --save-exact @rain-noyau/tasks@0.7.1
 
 查到 `runId` 后，用它[核对任务进度](#progress)。若结果为 `unknown`，请显示「无法判断」，仅凭缺少任务记录无法断定当时停机了。[试用漏发排查示例](../../examples/extensions/tasks.md#plan-history)
 
+任务登记了可靠推送时，还可以[从计划查到每次投递的回执](../../examples/update-reminders.md#trace)。从消息查回任务后，用 [tasks.sourcePlans](./api.md#source-plans) 核对合并前的各条计划。
+
 ## 合并和重试 {#merge}
 
 同名同组的等待请求可以通过 [merge](./api.md#merge) 合并。已开始的任务不再合并。只有确保按同一任务标识重复执行也能得到正确结果时才开启 `safeToRetry`，默认关闭。

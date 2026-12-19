@@ -103,6 +103,15 @@ test('两条到期计划与手动请求按范围合并为一次全量检查，�
     assert.deepEqual((await call('checks')).map(row => row.runId), [id]);
     const records = await waitForDelivery(call, t.signal);
     assert.equal(records.length, 4);
+    const sources = await call('tasks', 'sourcePlans', { id });
+    assert.deepEqual(sources, plans.map(plan => ({ id: plan.id, at: plan.lastScheduledAt })));
+    const messageIds = await call('push', 'messagesForTask', { runId: id });
+    assert.deepEqual(messageIds.sort(), records.map(record => record.id).sort());
+    for (const message of messageIds) {
+      assert.equal(await call('push', 'sourceTask', { id: message }), id);
+      const detail = await call('push', 'detail', { id: message });
+      assert.equal(detail.attempts[0].result.receipt, detail.record.target + ' 已收');
+    }
     t.diagnostic('停机三天后合并 ' + JSON.stringify({ tasks, plans, events, records }));
   } finally { await server.close(); }
 });

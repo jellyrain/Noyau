@@ -8,9 +8,11 @@
 | `POST /api/modules/push/list` | `null` 或 `{ channel?: string, target?: Target }`，两个筛选条件可分别省略 | 符合条件的 `PushRecord[]`，空目录返回 `[]` |
 | `POST /api/modules/push/detail` | `{ id: string }`，传入可靠推送的消息编号 | [PushDetail](./api.md#detail)，包括原记录和按顺序排列的逐次投递结果 |
 | `POST /api/modules/push/retry` | `{ id: string, attempts: number }`，传入失败项的消息编号和累计尝试次数 | [PushRetryResult](./api.md#manual-retry)，包括本次是否重试、更新后的记录或未发起的原因 |
+| `POST /api/modules/push/messagesForTask` | `{ runId: string }`，传入任务标识 | [关联的可靠推送编号](./api.md#source) `string[]` |
+| `POST /api/modules/push/sourceTask` | `{ id: string }`，传入可靠推送的消息编号 | [首次登记任务的标识](./api.md#source) `string`，缺少来源时为 `null` |
 | `POST /api/modules/push/clearHistory` | `null` | [已清理的记录数](./api.md#clear-history)。默认不向页面开放，未获授权返回 HTTP 403。 |
 
-`detail` 仅在启用 `reliable: true` 时注册。产品需单独设置 `managementAccess.push.detail`，未授权页面返回 HTTP 403。消息编号无效、属于即时发送或已清理时返回 HTTP 400。查询不会再次发送。
+`detail`、`messagesForTask` 和 `sourceTask` 仅在启用 `reliable: true` 时注册。产品需在 `managementAccess.push` 中逐项设置权限，未授权页面返回 HTTP 403。缺少标识、消息编号无效、属于即时发送或已清理时返回 HTTP 400。查询不会再次发送。
 
 `retry` 也需要 `reliable: true`，并单独检查 `managementAccess.push.retry`。未授权返回 HTTP 403。传入即时发送编号、无效次数或多余字段时返回 HTTP 400。HTTP 200 时先检查 `data.retried`，为 `true` 时从 `data.record.result` 读取渠道结果。已清理、已恢复、状态变化或缺少凭据等情况会返回 `false` 和 `data.reason`，不会排队补发。
 

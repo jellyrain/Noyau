@@ -21,6 +21,14 @@ export async function retryPush(input: { id: string; attempts: number }): Promis
   return (await callOperation<PushRetryResult>('push', 'retry', input)).data;
 }
 
+export async function listTaskPushIds(input: { runId: string }): Promise<string[]> {
+  return (await callOperation<string[]>('push', 'messagesForTask', input)).data;
+}
+
+export async function getPushSourceTask(input: { id: string }): Promise<string | null> {
+  return (await callOperation<string | null>('push', 'sourceTask', input)).data;
+}
+
 export async function listPushChannels(): Promise<ChannelStatus[]> {
   return (await callOperation<ChannelStatus[]>('push', 'channels')).data;
 }
