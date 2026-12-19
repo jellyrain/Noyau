@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
@@ -27,21 +27,21 @@ function fixture(t, channel = {}) {
     await session?.close();
     rmSync(root, { recursive: true, force: true, maxRetries: 3 });
   });
-  function open({ modules, extra = [], override = {} } = {}) {
+  function open({ modules, extra = [], override = {}, detail = 'local' } = {}) {
     const push = createPushModule([{ ...inbox, ...override }, { ...inbox, id: 'other' }], { reliable: true });
     session = openProduct({
       page, modules: modules ?? [updates, push, ...extra],
       managementAccess: modules ? undefined : {
-        push: { clearHistory: 'local' },
+        push: { clearHistory: 'local', ...detail && { detail } },
         ...(extra.some(module => module.id === 'transfer') && { transfer: { import: 'local' } }),
       },
     }, directory);
     return session;
   }
-  function post(path, input = null) {
+  function post(path, input = null, entry = 'local') {
     return session.handle(new Request('http://product/api/modules/' + path, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
-    }), 'local');
+    }), entry);
   }
   async function call(path, input) {
     const response = await post(path, input);
@@ -78,6 +78,36 @@ test('保存进度和新事件时一起登记待发消息，取消保存一起�
   assert.deepEqual(await call('updates/read'), { progress: [6], events: ['第6集'] });
   assert.deepEqual(await call('push/list'), [record]);
   assert.deepEqual(contacts, []);
+});
+
+test('可靠推送详情单独授权，只能查看列表的访客拿不到逐次投递记录', async t => {
+  const { open, post, call } = fixture(t);
+  const owner = open({ detail: null });
+  const [record] = await call('updates/save', { episode: 6, reminders: [reminder] });
+  const query = { id: record.id };
+  assert.equal((await post('push/detail', query)).status, 403);
+  await owner.close();
+  open();
+  const list = await post('push/list', null, 'guest');
+  assert.deepEqual((await list.json()).data, [record]);
+  assert.equal((await post('push/detail', query, 'guest')).status, 403);
+  assert.deepEqual(await call('push/detail', query), { record, attempts: [] });
+});
+
+test('获准查看详情的访客通过客户端按原消息编号核对回执，不会再次投递', async t => {
+  const { getPushDetail } = await import('../src/packages/push/dist/client.mjs');
+  const { open, call, contacts, waitFor } = fixture(t);
+  const owner = open({ detail: 'guest' });
+  owner.startBackground();
+  t.mock.method(globalThis, 'fetch', (url, init) => owner.handle(new Request(new URL(url, 'http://product'), init), 'guest'));
+  const [{ id }] = await call('updates/save', { episode: 6, reminders: [reminder] });
+  const record = await waitFor(reminder.target, 'accepted');
+  const detail = await getPushDetail({ id });
+  assert.deepEqual(detail.record, record);
+  assert.deepEqual(detail.attempts.map(item => item.result), [{ status: 'accepted', receipt: '42' }]);
+  assert.deepEqual(await getPushDetail({ id }), detail);
+  await owner.close();
+  assert.deepEqual(contacts.filter(item => typeof item === 'object'), [{ target: reminder.target, message: reminder.message }]);
 });
 
 test('同一提醒按渠道和目标独立登记，同文重试返回原记录，异文冲突撤销整次保存', async t => {
@@ -132,10 +162,12 @@ test('清理历史后仍按原记录去重，保留待发消息，即时发送�
   const [accepted] = await waitForDelivery(call);
   const direct = await call('push/send', { channel: 'inbox', target: '值班组', message: '第6集已更新' });
   assert.notEqual(direct.id, accepted.id);
+  assert.equal((await post('push/detail', { id: direct.id })).status, 400);
   await owner.close();
   const next = open();
   const [pending] = await call('updates/save', { episode: 7, reminders: [{ ...reminder, dedupKey: 'next' }] });
   assert.equal(await call('push/clearHistory'), 2);
+  assert.equal((await post('push/detail', { id: accepted.id })).status, 400);
   assert.deepEqual(await call('push/list'), [pending]);
   await next.close();
   open();
@@ -145,6 +177,31 @@ test('清理历史后仍按原记录去重，保留待发消息，即时发送�
   assert.deepEqual(contacts.filter(item => typeof item === 'object'), [
     { target: '值班组', message: '第6集已更新' }, { target: '值班组', message: '第6集已更新' },
   ]);
+});
+
+test('清理已结束的可靠推送同时移除逐次历史，保留发送结果待确认的经过', async t => {
+  let busy = true;
+  const { open, directory, call, waitFor } = fixture(t, {
+    send({ target }) {
+      if (target === '断线') return { status: 'unconfirmed', reason: '连接中断' };
+      if (!busy) return { status: 'accepted', receipt: '完成' };
+      busy = false;
+      return { status: 'failed', retryable: true, reason: '本次限流' };
+    },
+  });
+  open({ extra: [historyBackup(directory)] }).startBackground();
+  await call('updates/save', { episode: 6, reminders: [reminder, { ...reminder, target: '断线' }] });
+  await waitFor(reminder.target, 'accepted');
+  const { id } = await waitFor('断线', 'unconfirmed', '连接中断');
+  const backup = async () => {
+    await call('transfer/export');
+    return readFileSync(join(directory, '..', 'backup.jsonl'), 'utf8');
+  };
+  assert.match(await backup(), /本次限流/);
+  assert.equal(await call('push/clearHistory'), 1);
+  assert.doesNotMatch(await backup(), /本次限流/);
+  const { attempts } = await call('push/detail', { id });
+  assert.deepEqual(attempts.map(item => item.result), [{ status: 'unconfirmed', reason: '连接中断' }]);
 });
 
 test('即使业务层捕获推送去重键冲突，本次保存仍须撤销', async t => {
@@ -203,10 +260,10 @@ test('未启用可靠推送时保存不依赖推送，启用后也只能登记�
 test('明确拒绝时停止，暂时未受理时有限重试并保留最终回执或原因', async t => {
   const sent = [];
   const { open, call, waitFor } = fixture(t, {
-    send({ target }) {
-      sent.push(target);
+    send({ target }, signal, id) {
+      sent.push({ id, target, at: Date.now() });
       if (target === '拒绝') return { status: 'failed', reason: '无权发送' };
-      if (target === '恢复' && sent.filter(value => value === target).length === 2) {
+      if (target === '恢复' && sent.filter(item => item.target === target).length === 2) {
         return { status: 'accepted', receipt: '补发成功' };
       }
       return { status: 'failed', reason: '渠道繁忙', retryable: true };
@@ -227,8 +284,25 @@ test('明确拒绝时停止，暂时未受理时有限重试并保留最终回�
   const next = open();
   next.startBackground();
   assert.deepEqual(await call('updates/save', draft), [rejected, delivered, failed]);
+  const busy = { status: 'failed', reason: '渠道繁忙', retryable: true };
+  for (const [record, expected] of [
+    [rejected, [{ status: 'failed', reason: '无权发送' }]],
+    [delivered, [busy, { status: 'accepted', receipt: '补发成功' }]],
+    [failed, [busy, busy, busy]],
+  ]) {
+    const detail = await call('push/detail', { id: record.id });
+    assert.deepEqual(detail.record, record);
+    assert.deepEqual(detail.attempts.map(item => item.result), expected);
+    const requests = sent.filter(item => item.id === record.id);
+    assert.equal(requests.length, expected.length);
+    for (const [index, { attempt, startedAt, endedAt }] of detail.attempts.entries()) {
+      assert.equal(attempt, index + 1);
+      assert.equal(requests[index].target, record.target);
+      assert.ok(startedAt <= requests[index].at && requests[index].at <= endedAt && endedAt <= Date.now());
+    }
+  }
   await next.close();
-  assert.deepEqual(sent.sort(), ['拒绝', '恢复', '恢复', '繁忙', '繁忙', '繁忙'].sort());
+  assert.deepEqual(sent.map(item => item.target).sort(), ['拒绝', '恢复', '恢复', '繁忙', '繁忙', '繁忙'].sort());
 });
 
 test('渠道接收后断线，仅在声明按提醒编号去重时携带同一编号重试', async t => {
@@ -267,6 +341,14 @@ test('渠道接收后断线，仅在声明按提醒编号去重时携带同一�
   const accepted = await waitFor('另一组', 'accepted');
   assert.deepEqual(accepted, { ...safe, attempts: 2, result: { status: 'accepted', receipt: '回执 1' } });
   assert.deepEqual(await waitFor('值班组', 'unconfirmed'), unknown);
+  const first = await call('push/detail', { id: unsafe.id });
+  assert.deepEqual(first.attempts.map(item => item.result), [{ status: 'unconfirmed', reason: '回执连接中断' }]);
+  const second = await call('push/detail', { id: safe.id });
+  assert.deepEqual(second.attempts.map(item => item.result), [
+    { status: 'unconfirmed', reason: '回执连接中断' },
+    { status: 'accepted', receipt: '回执 1' },
+  ]);
+  assert.ok(second.attempts.every(item => item.endedAt !== null));
   assert.deepEqual(requests, [unsafe.id, safe.id, safe.id]);
   assert.equal(received.size, 2);
 });
@@ -278,6 +360,7 @@ test('在途强退后保留发送结果待确认，前后两端均保证去重�
       deduplicates: after,
       send({ target }, signal, id) { received.push({ target, id }); return { status: 'accepted', receipt: '42' }; },
     });
+    const beforeSend = Date.now();
     const crashed = await runHostFixture(process.execPath, 'reliable-push-handoff.cjs',
       [directory, page, 'sending', before ? 'deduplicate' : 'plain'], true);
     const owner = open();
@@ -285,12 +368,23 @@ test('在途强退后保留发送结果待确认，前后两端均保证去重�
     assert.equal(unknown.result.status, 'unconfirmed');
     assert.equal(unknown.attempts, 1);
     assert.deepEqual(crashed.received, [{ target: reminder.target, message: reminder.message, id: unknown.id }]);
+    const detail = await call('push/detail', { id: unknown.id });
+    assert.equal(detail.attempts.length, 1);
+    const [{ startedAt }] = detail.attempts;
+    assert.ok(startedAt >= beforeSend && startedAt <= Date.now());
+    assert.deepEqual(detail, {
+      record: unknown,
+      attempts: [{ attempt: 1, startedAt, endedAt: null, result: { status: 'unconfirmed', reason: '尚未记录渠道回执' } }],
+    });
     owner.startBackground();
     const [another] = await call('updates/save', { episode: 7, reminders: [{ ...reminder, target: '另一组' }] });
     await waitFor('另一组', 'accepted');
     if (before && after) {
       const receipt = await waitFor(reminder.target, 'accepted');
       assert.deepEqual(receipt, { ...unknown, attempts: 2, result: { status: 'accepted', receipt: '42' } });
+      const resumed = await call('push/detail', { id: unknown.id });
+      assert.deepEqual(resumed.attempts[0], detail.attempts[0]);
+      assert.deepEqual(resumed.attempts[1].result, { status: 'accepted', receipt: '42' });
       assert.deepEqual(new Set(received), new Set([{ target: reminder.target, id: unknown.id }, { target: '另一组', id: another.id }]));
     } else {
       assert.deepEqual(await waitFor(reminder.target, 'unconfirmed'), unknown);
@@ -313,6 +407,8 @@ test('接管原目录继续发送，恢复同一历史跳过待发消息且保�
   first.startBackground();
   await call('updates/save', { episode: 6, reminders: [reminder] });
   const accepted = await waitFor(reminder.target, 'accepted');
+  const detail = await call('push/detail', { id: accepted.id });
+  assert.deepEqual(detail.attempts.map(item => item.result), [{ status: 'accepted', receipt: '42' }]);
   await first.close();
   const draft = { episode: 7, reminders: [{ ...reminder, target: '未发送' }] };
   const origin = open({ extra: [transfer] });
@@ -329,6 +425,8 @@ test('接管原目录继续发送，恢复同一历史跳过待发消息且保�
   assert.match(skipped.result.reason, /备份/);
   assert.deepEqual(await call('updates/save', draft), [skipped]);
   assert.deepEqual(await waitFor(reminder.target, 'accepted'), accepted);
+  assert.deepEqual(await call('push/detail', { id: accepted.id }), detail);
+  assert.deepEqual(await call('push/detail', { id: skipped.id }), { record: skipped, attempts: [] });
   await call('updates/save', { episode: 8, reminders: [{ ...reminder, target: '新提醒' }] });
   await waitFor('新提醒', 'accepted');
   await next.close();
@@ -385,7 +483,9 @@ test('桌面 App 和 Server 双向接管，保存后强退由另一端自动续�
     const accepted = await run(after, 'resume');
     assert.deepEqual(accepted.record, { ...saved.record, attempts: 1, result: { status: 'accepted', receipt: '42' } });
     assert.deepEqual(accepted.received, [{ id: saved.record.id, target: reminder.target, message: reminder.message }]);
-    assert.deepEqual(await run(before, 'inspect'), { record: accepted.record, received: [] });
+    assert.deepEqual(accepted.detail.record, accepted.record);
+    assert.deepEqual(accepted.detail.attempts.map(item => item.result), [{ status: 'accepted', receipt: '42' }]);
+    assert.deepEqual(await run(before, 'inspect'), { record: accepted.record, received: [], detail: accepted.detail });
   }
 });
 
@@ -404,5 +504,9 @@ test('同一提醒连续在途强退，接管次数不会重置安全重试上�
   const unknown = await waitFor(reminder.target, 'unconfirmed');
   assert.deepEqual(ids, [unknown.id, unknown.id, unknown.id]);
   assert.equal(unknown.attempts, 3);
+  const detail = await call('push/detail', { id: unknown.id });
+  assert.deepEqual(detail.attempts.map(item => [item.attempt, item.endedAt, item.result.status]), [
+    [1, null, 'unconfirmed'], [2, null, 'unconfirmed'], [3, null, 'unconfirmed'],
+  ]);
   assert.deepEqual(contacts.filter(item => typeof item === 'object').map(item => item.target), ['新提醒']);
 });

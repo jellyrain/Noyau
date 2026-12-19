@@ -1,5 +1,5 @@
 import { callOperation } from '@rain-noyau/extension-contract/client';
-import type { ChannelAvailability, ChannelSettings, ChannelStatus, PushRecord, PushRequest } from './index.js';
+import type { ChannelAvailability, ChannelSettings, ChannelStatus, PushDetail, PushRecord, PushRequest } from './index.js';
 
 export async function sendPush(input: PushRequest): Promise<PushRecord> {
   return (await callOperation<PushRecord>('push', 'send', input)).data;
@@ -11,6 +11,10 @@ export async function clearPushHistory(): Promise<number> {
 
 export async function listPushRecords(filter?: Partial<Pick<PushRequest, 'channel' | 'target'>>): Promise<PushRecord[]> {
   return (await callOperation<PushRecord[]>('push', 'list', filter)).data;
+}
+
+export async function getPushDetail(input: { id: string }): Promise<PushDetail> {
+  return (await callOperation<PushDetail>('push', 'detail', input)).data;
 }
 
 export async function listPushChannels(): Promise<ChannelStatus[]> {

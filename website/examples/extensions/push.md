@@ -212,16 +212,16 @@ const updates = {
 module.exports = {
   page: join(__dirname, 'ui'),
   modules: [updates, createPushModule([inbox], { reliable: true })],
-  managementAccess: { push: { clearHistory: 'local' } },
+  managementAccess: { push: { clearHistory: 'local', detail: 'local' } },
 }
 ```
 
 确保 `inbox` 目录可写。重新启动 Server，打开本机产品页，在浏览器控制台运行以下代码。
 
 ```js
-async function post(path) {
+async function post(path, input = null) {
   const response = await fetch('/api/modules/' + path, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: 'null',
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
   })
   if (!response.ok) throw new Error(await response.text())
   return (await response.json()).data
@@ -365,6 +365,26 @@ module.exports = {
 ```sh
 node -e "const { DatabaseSync } = require('node:sqlite'); console.log(new DatabaseSync('demo-inbox.sqlite').prepare('SELECT * FROM letters').all())"
 ```
+
+## 按消息编号核对每一次投递 {#detail}
+
+沿用上面的模拟收件箱和[可靠推送示例](#reliable)里的 `post()`。产品入口用 `detail: 'local'` 单独允许桌面 App 和独立 Server 本机页面查看详情。在本机页面控制台运行以下代码。
+
+```js
+const records = await post('push/list', { channel: 'inbox', target: '值班组' })
+const { id } = records.find(item => item.dedupKey === 'series:8')
+const { record, attempts } = await post('push/detail', { id })
+console.log(record.channel, record.target, record.result.status)
+console.table(attempts.map(({ attempt, startedAt, endedAt, result }) => ({
+  attempt,
+  start: new Date(startedAt).toLocaleString(),
+  end: endedAt === null ? '未知' : new Date(endedAt).toLocaleString(),
+  status: result.status,
+  reply: result.receipt ?? result.reason,
+})))
+```
+
+自动重试完成后，控制台显示 `inbox`、值班组和 `accepted`。表格有两行。第一次为 `unconfirmed`，原因是「模拟回执丢失」。第二次为 `accepted`，回执与消息编号相同，表示渠道已受理，无法证明用户已读。退出后让另一端接管同一资料目录，重新定义 `post()` 并执行查询，两行仍可核对。查询不会向收件箱写入消息。
 
 删除 `deduplicates: true` 后，再换一个集数试一次。收件箱仍能收到消息，但运行端只尝试一次，记录保留为 `unconfirmed`。请用记录的 `id` 查收件箱，确认实际结果后再决定是否补发。
 

@@ -88,7 +88,7 @@ function pushHistoryFields(
 ): Record<string, Record<string, readonly string[]>>
 ```
 
-传入导出标记列表，返回可展开到 `fields` 的字段声明。命中标记时，同时收录即时发送记录和可靠推送历史，包括目标、结果、尝试次数和去重依据。可靠推送只导出正文摘要，已清理的记录恢复后仍不显示。
+传入导出标记列表，返回可展开到 `fields` 的字段声明。命中标记时，同时收录即时发送记录和可靠推送历史，包括目标、结果、尝试次数、逐次投递时间与回执或原因，以及去重依据。可靠推送只导出正文摘要，已清理的记录恢复后仍不显示。
 
 导入时，`pending` 转为 `skipped`，其他结果保持原状。所有导入的提醒都停止自动投递，包括支持去重的渠道上仍待确认的记录。接管同一个资料目录时，运行端继续处理待发消息。[恢复示例](../../examples/extensions/push.md#restore-history)
 
@@ -182,6 +182,31 @@ function listPushRecords(filter?: { channel?: string; target?: PushMessage['targ
 
 后台任务可以通过 `await call('push', 'send', input)` 与 `await call('push', 'list')` 取得相同的记录。产品若声明任务可安全重试，需要确保按原任务标识重跑时也能避免重复产生业务副作用。[后台任务的重试约定](../tasks/api.md)
 
+## getPushDetail() {#detail}
+
+产品页面从 `@rain-noyau/push/client` 导入，类型从 `@rain-noyau/push` 导入。后台调用 `await call('push', 'detail', { id })`。需要在 `createPushModule()` 中启用 `reliable`。
+
+```ts
+type PushAttempt = {
+  attempt: number
+  startedAt: number
+  endedAt: number | null
+  result: ChannelResult
+}
+type PushDetail = { record: PushRecord; attempts: PushAttempt[] }
+
+function getPushDetail(input: { id: string }): Promise<PushDetail>
+```
+
+- `id` 是登记时返回的消息编号，也可以从 `listPushRecords()` 中取得。编号不存在、属于即时发送或已清理时，请求会被拒绝。
+- `record` 与同一时刻的列表记录一致。`channel` 和 `target` 是历次发送使用的原渠道和目标。`record.attempts` 为累计次数，`record.result` 为整条消息的当前结果。
+- `attempts` 按发送顺序排列，序号 `attempt` 从 1 开始。时间均为 Unix 毫秒时间戳。`startedAt` 是运行端准备调用渠道时记录的时间，`endedAt` 是本次调用结束的时间。仍在等待回执或在途强退未记录结束时间时，`endedAt` 为 `null`。
+- 每次的 `result` 是[本次渠道结果](#pushchannel)。例如，暂时拒收时本次是 `failed`，整条消息可能仍为 `pending`。后续受理会追加一条带回执的 `accepted`，无法据此判断收件人是否已读。一次断线后又收到明确拒绝时，先前尝试仍有可能已被受理。
+
+缺少凭据等可用性检查失败不会新增尝试。旧资料可能只有累计次数和最近结果，`attempts` 只返回实际留存的经过。查询不会触发发送。传入凭据的渠道沿用[回执和原因的隐藏规则](#pushchannel)。
+
+默认仅后台可调用。使用 `managementAccess: { push: { detail: 'local' } }` 允许桌面 App 和独立 Server 本机页面查询。改为 `'guest'` 后，获准访问的局域网访客也可查询。可以查看列表的访客需要另获详情权限。[按消息编号核对重试](../../examples/extensions/push.md#detail)
+
 ## clearPushHistory() {#clear-history}
 
 产品页面从 `@rain-noyau/push/client` 导入。后台可以调用 `await call('push', 'clearHistory')`。
@@ -190,6 +215,6 @@ function listPushRecords(filter?: { channel?: string; target?: PushMessage['targ
 function clearPushHistory(): Promise<number>
 ```
 
-无参数，返回这次清理的记录数。保留待发和发送结果待确认的记录。清理可靠推送历史时移除消息正文，保留识别同一次登记所需的信息、正文摘要和原回执。再次登记同一提醒仍会返回原记录，不会将它重新加入列表或再次发送。
+无参数，返回这次清理的记录数，每条可靠推送只计一次。保留待发和发送结果待确认的记录及其逐次投递历史。清理可靠推送历史时移除消息正文和逐次投递历史，保留识别同一次登记所需的信息、正文摘要和原回执。再次登记同一提醒仍会返回原记录，不会将它重新加入列表或再次发送。
 
 这是管理操作，默认仅后台可用。要向桌面 App 和独立 Server 本机入口开放，在产品入口声明 `managementAccess: { push: { clearHistory: 'local' } }`。

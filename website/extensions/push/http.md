@@ -6,7 +6,10 @@
 | --- | --- | --- |
 | `POST /api/modules/push/send` | `{ channel: string, target: Target, message: string }` | 本次发送的 `PushRecord` |
 | `POST /api/modules/push/list` | `null` 或 `{ channel?: string, target?: Target }`，两个筛选条件可分别省略 | 符合条件的 `PushRecord[]`，空目录返回 `[]` |
+| `POST /api/modules/push/detail` | `{ id: string }`，传入可靠推送的消息编号 | [PushDetail](./api.md#detail)，包括原记录和按顺序排列的逐次投递结果 |
 | `POST /api/modules/push/clearHistory` | `null` | [已清理的记录数](./api.md#clear-history)。默认不向页面开放，未获授权返回 HTTP 403。 |
+
+`detail` 仅在启用 `reliable: true` 时注册。产品需单独设置 `managementAccess.push.detail`，未授权页面返回 HTTP 403。消息编号无效、属于即时发送或已清理时返回 HTTP 400。查询不会再次发送。
 
 设置 `managed: true` 后还可使用下列端点。这些端点及 `send` 需要分别在 `managementAccess.push` 中授权，未授权时返回 HTTP 403。`send` 必须指定已保存的目标。首次配置默认停用，不能在测试请求中修改目标、服务地址或鉴权信息。[参数和返回值](./api.md#managed)
 

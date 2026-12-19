@@ -35,7 +35,9 @@ pnpm add --save-exact @rain-noyau/push@0.7.1
 
 ## 回执与重试 {#push-result}
 
-`accepted` 表示渠道已接受，`unconfirmed` 表示结果待确认。渠道不支持按提醒编号去重时，请先在接收端核对。详见[重试条件](./api.md#retry)。
+先用 `listPushRecords()` 找到可靠推送的消息编号。要了解一次重试前发生了什么，在产品入口为本机页面声明 `managementAccess: { push: { detail: 'local' } }`，再调用 [getPushDetail({ id })](./api.md#detail) 核对每次投递的时间和回执。[查看排查示例](../../examples/extensions/push.md#detail)
+
+`accepted` 表示渠道已受理，无法据此判断收件人是否已读。`unconfirmed` 表示发送结果待确认，请先核对渠道的接收记录。详见[重试条件](./api.md#retry)。
 
 <span id="handoff"></span><span id="restore-history"></span>接管同一目录会继续处理待发消息。从备份恢复的提醒停止自动投递。
 
