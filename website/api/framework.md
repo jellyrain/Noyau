@@ -20,6 +20,7 @@ import DocIndex from '../.vitepress/theme/DocIndex.vue'
 - [Operation](./product-entry.md#operation) 定义读写操作
 - [managementAccess](./product-entry.md#management-access) 设置管理权限
 - [callOperation()](./client.md#call-operation) 从页面调用操作
+- [watchOperation()](./client.md#watch-operation) 订阅查询结果
 - [OperationError](./client.md#operation-error) 处理请求失败
 
 </section>

@@ -180,6 +180,8 @@ function listPushRecords(filter?: { channel?: string; target?: PushMessage['targ
 
 `listPushRecords()` 默认返回当前资料目录中的全部可见记录。可以按 `channel`、`target` 或两者一起筛选，即时发送、测试消息和可靠推送都使用相同的筛选规则。可靠推送记录包含 `dedupKey` 和 `attempts`。`pending` 表示等待首次发送或重试，`attempts` 从 `0` 开始累计，渠道暂不可用时可查看 `reason`。可用 `id` 核对同一次发送。渠道还在等待回执时也能查到该条记录，此时状态为 `unconfirmed`。回执丢失或换端后，先重读记录。查询不会触发重发。
 
+用 [watchOperation('push', 'list', signal, filter)](../../api/client.md#watch-operation) 订阅发送状态。`filter` 可省略，筛选规则与 `listPushRecords()` 相同。每次迭代返回当前的 `PushRecord[]`，无需授予投递详情权限。若目标含敏感信息，请省略目标筛选，在页面上筛选结果，避免将目标写入 URL。[订阅与重连示例](../../examples/update-reminders.md#subscribe)
+
 后台任务可以通过 `await call('push', 'send', input)` 与 `await call('push', 'list')` 取得相同的记录。产品若声明任务可安全重试，需要确保按原任务标识重跑时也能避免重复产生业务副作用。[后台任务的重试约定](../tasks/api.md)
 
 ## getPushDetail() {#detail}

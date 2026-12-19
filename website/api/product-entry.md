@@ -44,6 +44,7 @@ interface ProductModule {
   actions?: Readonly<Record<string, ModuleAction>>
   management?: readonly string[]
   observable?: readonly string[]
+  observableInputs?: readonly string[]
   background?(runtime: ModuleRuntime): Promise<void>
   snapshotModels?: readonly string[]
   allowEmptyImport?: boolean
@@ -68,6 +69,7 @@ interface ProductModule {
 | `actions` | 需要[分步提交](./module-runtime.md#module-actions)的操作。操作名不能与 `operations` 中的名称重复。 |
 | `management` | 列出 `operations` 或 `actions` 中需要逐项授权的管理操作名。未列入的操作沿用普通业务操作的访问规则。 |
 | `observable` | 可供页面[订阅](#声明可订阅的读取操作)的读取操作名。 |
+| `observableInputs` | 订阅时可传入 JSON 参数的操作名，须同时列入 `observable`。 |
 | `background` | 宿主就绪后启动的[后台运行函数](./module-runtime.md#module-background)。 |
 | `snapshotModels` | 需要通过[快照接口](./module-runtime.md#snapshot-models)访问的模型标识，用于跨模块导入导出等场景。 |
 | `allowEmptyImport` | 仅供 `transfer` 模块保留[普通包导入空目录](../extensions/transfer/api.md#import)的原访问范围。未启用预览和凭据迁移时由扩展设为 `true`。整份替换仍检查 `transfer.import` 权限。 |
@@ -125,7 +127,9 @@ type Operation = (
 
 ## 声明可订阅的读取操作
 
-`ProductModule.observable?: readonly string[]` 列出本模块可供页面订阅的操作名。每个名称须已在 `operations` 中注册。选择只读取本模块已保存模型的操作，核心会用 `null` 调用它。模型写入提交或整份替换后，正在等待的订阅可以取得当前结果。[订阅 HTTP 请求](./http/modules.md#observe)
+`ProductModule.observable` 列出本模块可供页面订阅的操作名。每个名称须已在 `operations` 中注册。选择只读取本模块已保存模型的操作，核心默认用 `null` 调用它。模型写入提交或整份替换后，正在等待的订阅可以取得当前结果。
+
+如需按标识订阅一条记录，把该读取操作同时列入 `observableInputs`。例如 Tasks 声明 `observable: ['list', 'detail']` 和 `observableInputs: ['detail']`，允许页面在订阅详情时传入 `{ id }`。读取操作仍需校验输入，宿主会先按 `management` 的声明检查访问权限。[客户端方法](./client.md#watch-operation) · [订阅 HTTP 请求](./http/modules.md#observe)
 
 ## 相关 API
 
