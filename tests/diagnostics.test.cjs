@@ -12,6 +12,7 @@ const { createLogsModule } = fromHost('@rain-noyau/core/logs');
 const { createPushModule, pushHistoryFields } = require('../src/packages/push');
 const { createTasksModule, taskHistoryFields } = require('../src/packages/tasks');
 const { waitForSettledTasks } = require('./fixtures/task-host.cjs');
+const { callModule } = require('./fixtures/call-module.cjs');
 const { planClock } = require('./fixtures/plan-clock.cjs');
 const { updates, reminder } = require('./fixtures/reliable-push-save.cjs');
 
@@ -32,13 +33,7 @@ function workspace(t) {
     session.startBackground();
     return session;
   }
-  async function call(id, operation = 'list', input = null, entry = 'local', expected = 200) {
-    const response = await session.handle(new Request('http://product/api/modules/' + id + '/' + operation, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
-    }), entry);
-    if (response.status !== expected) assert.fail(id + '/' + operation + ' ' + response.status + ' ' + await response.text());
-    if (expected === 200) return (await response.json()).data;
-  }
+  const call = (...args) => callModule(session, ...args);
   return { open, call, page, directory, output };
 }
 

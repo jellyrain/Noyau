@@ -143,18 +143,29 @@ function changedPackage() {
 }
 
 function identity(info: import('node:fs').BigIntStats) {
-  return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':') + ':';
+  return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':');
 }
 
-function checkFile(file: string, version: string) {
+type PackageVersion = { identity: string; fingerprint?: string; conversion?: string };
+
+function checkVersion(expected: PackageVersion | undefined, actual: PackageVersion) {
+  if (!expected) return;
+  if (expected.identity !== actual.identity ||
+      (actual.fingerprint !== undefined && expected.fingerprint !== actual.fingerprint)) throw changedPackage();
+  if (actual.conversion !== undefined && expected.conversion !== actual.conversion) {
+    throw new NonEmptyDirectory('转换结果已变化，请重新预览并确认');
+  }
+}
+
+function checkFile(file: string, version: PackageVersion) {
   let latest;
   try { latest = statSync(file, { bigint: true }); }
   catch { throw changedPackage(); }
-  if (!version.startsWith(identity(latest))) throw changedPackage();
+  checkVersion(version, { identity: identity(latest) });
 }
 
 async function importFile(file: string, options: TransferOptions, snapshot: ModelSnapshot, replace: boolean,
-  passphrase?: string, preview?: (record: SnapshotRecord, converted?: boolean) => void, expected?: string) {
+  passphrase?: string, preview?: (record: SnapshotRecord, converted?: boolean) => void, expected?: PackageVersion) {
   const handle = await open(file, 'r').catch(error => {
     if (expected) throw changedPackage();
     if (error.code === 'ENOENT') throw new InvalidDraft('找不到要导入的导出包');
@@ -162,8 +173,8 @@ async function importFile(file: string, options: TransferOptions, snapshot: Mode
   });
   try {
     let encrypted = false;
-    const stamp = identity(await handle.stat({ bigint: true }));
-    if (expected && !expected.startsWith(stamp)) throw changedPackage();
+    const version: PackageVersion = { identity: identity(await handle.stat({ bigint: true })) };
+    checkVersion(expected, version);
     const fingerprint = createHash('sha256');
     const iterator = packageLines(handle, passphrase, () => { encrypted = true; }, fingerprint);
     try {
@@ -197,9 +208,9 @@ async function importFile(file: string, options: TransferOptions, snapshot: Mode
         if (Object.hasOwn(row, 'count')) {
           if (row.count !== count || !(await iterator.next()).done) throw new InvalidDraft('导出包记录数不符');
           if (legacy ? Object.hasOwn(row, 'sha256') : row.sha256 !== hash.digest('hex')) throw new InvalidDraft('导出包完整性校验失败');
-          let version = stamp + fingerprint.digest('hex');
+          version.fingerprint = fingerprint.digest('hex');
           if (preview || expected) checkFile(file, version);
-          if (expected && !expected.startsWith(version)) throw changedPackage();
+          checkVersion(expected, version);
           const included = preview && withCredentials ? snapshot.previewCredentials!(header.credentials) : [];
           const converted = pending && convertRecords(pending, from, to, options.conversion?.steps ?? {})
             .map(record => recordFrom(record, options, snapshot));
@@ -210,8 +221,8 @@ async function importFile(file: string, options: TransferOptions, snapshot: Mode
             }
             const digest = createHash('sha256');
             for (const record of converted) digest.update(JSON.stringify(record) + '\n');
-            version += ':' + digest.digest('hex');
-            if (expected && expected !== version) throw new NonEmptyDirectory('转换结果已变化，请重新预览并确认');
+            version.conversion = digest.digest('hex');
+            checkVersion(expected, version);
             for (const record of converted) insert(record, true);
           }
           if (!preview && withCredentials) await snapshot.restoreCredentials!(header.credentials);
@@ -299,7 +310,7 @@ async function previewFile(file: string, options: TransferOptions, snapshot: Mod
     from, to, incoming: previewRecords(converted, selection),
     removed: Object.keys(selection).flatMap(model => previewRecords(snapshot.read(model), selection)),
   };
-  const { token, models, files } = snapshot.previewReplacement(file, version);
+  const { token, models, files } = snapshot.previewReplacement(file, JSON.stringify(version));
   for (const ref of included) refs.delete(ref);
   return {
     ...(conversion && { conversion }),
@@ -369,8 +380,8 @@ export function createTransferModule(options: TransferOptions): ProductModule {
         if (!snapshot) throw new Error('请在产品会话中导入');
         if (options.confirmImport) {
           if (!snapshot.confirmReplacement) throw new InvalidDraft('请通过授权操作恢复');
-          const selected = snapshot.confirmReplacement(confirmation(input), checkFile);
-          return (await importFile(selected.file, options, snapshot, true, readPassphrase(input), undefined, selected.version)).count;
+          const selected = snapshot.confirmReplacement(confirmation(input), (file, version) => checkFile(file, JSON.parse(version)));
+          return (await importFile(selected.file, options, snapshot, true, readPassphrase(input), undefined, JSON.parse(selected.version))).count;
         }
         return (await importFile(file, options, snapshot, object(input) && input.replace === true, readPassphrase(input))).count;
       },

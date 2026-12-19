@@ -10,6 +10,7 @@ const { createTasksModule, taskHistoryFields } = require('../src/packages/tasks'
 const { createTransferModule } = require('../src/packages/transfer');
 const { updates, reminder } = require('./fixtures/reliable-push-save.cjs');
 const { waitForSettledTasks } = require('./fixtures/task-host.cjs');
+const { callModule } = require('./fixtures/call-module.cjs');
 const { electron, runHostFixture } = require('./fixtures/run-host.cjs');
 
 function workspace(t) {
@@ -53,13 +54,7 @@ function fixture(t, backup = false) {
     },
   }, directory);
   session.startBackground();
-  async function call(id, operation = 'list', input = null, entry = 'local', status = 200) {
-    const response = await session.handle(new Request('http://product/api/modules/' + id + '/' + operation, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
-    }), entry);
-    assert.equal(response.status, status, id + '/' + operation);
-    if (status === 200) return (await response.json()).data;
-  }
+  const call = (...args) => callModule(session, ...args);
   async function run(input) {
     const id = await call('tasks', 'run', { name, input });
     await waitForSettledTasks(call, t.signal);
@@ -185,13 +180,10 @@ test('默认仅后台可查关联，普通模块不能指定来源任务', { tim
     assert.deepEqual(messages, [message.id]);
     assert.deepEqual(plans, []);
     assert.equal(await external.promise, null);
-    for (const [path, input] of [
-      ['push/messagesForTask', { runId: id }], ['push/sourceTask', { id: message.id }], ['tasks/sourcePlans', { id }],
+    for (const [module, operation, input] of [
+      ['push', 'messagesForTask', { runId: id }], ['push', 'sourceTask', { id: message.id }], ['tasks', 'sourcePlans', { id }],
     ]) {
-      const response = await session.handle(new Request('http://product/api/modules/' + path, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
-      }), 'local');
-      assert.equal(response.status, 403);
+      await callModule(session, module, operation, input, 'local', 403);
     }
   } finally { await session.close(); }
 });
