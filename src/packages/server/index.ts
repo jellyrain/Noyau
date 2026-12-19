@@ -7,7 +7,7 @@ import { accessRoutes, localEntry, requestOrigin } from './access-routes';
 
 export async function serve(product: HostProduct, directory: string, port = 3210,
   options?: HostMigrationOptions<string> & Pick<HostStartup, 'canUpdateInPlace'>) {
-  const session = openProduct(product, directory, { ...options, upgrading: !!options?.confirmUpgrade });
+  const session = openProduct(product, directory, { ...options, host: 'server', upgrading: !!options?.confirmUpgrade });
   if (session.migrationFailure) console.warn(session.migrationFailure);
   let verificationPage: ReturnType<typeof loadPages> | undefined;
   try {

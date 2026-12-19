@@ -8,6 +8,7 @@
 
 ```ts
 type ActionContext = Pick<ModuleRuntime, 'directory' | 'signal' | 'transaction'> & {
+  readonly host?: 'desktop' | 'server'
   readonly page?: string
   readonly verificationPage?: string
   canUpdateInPlace?(product: string, version: string): boolean
@@ -16,6 +17,8 @@ type ModuleAction = (input: unknown, context: ActionContext) => Json | void | Pr
 ```
 
 `actions` 是操作名到 `ModuleAction` 的映射，与同模块的 `operations` 共用名称空间。页面通过 POST 调用，后台任务通过 `call()` 调用。可订阅的读取方法应注册在 `operations` 中。
+
+`context.host` 由宿主指定。桌面 App 提供 `'desktop'`，独立 Server 提供 `'server'`。没有提供时为 `undefined`，此时[自定义设置](../extensions/settings/api.md)拒绝读写只适用于某个运行端的项。
 
 `context.page` 和 `context.verificationPage` 分别对应产品入口声明的产品页面和验证前端目录。写入[本机日志](../extensions/logs/index.md)等私有文件时，应避开这些目录。
 
