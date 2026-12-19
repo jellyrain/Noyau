@@ -292,9 +292,9 @@ export function openDatabase(directory: string, modules: readonly RegisteredModu
         checkActive();
         return inspect(entries);
       };
-      snapshot.previewRestore = record => {
+      snapshot.previewRestore = (record, converted) => {
         checkActive();
-        if (module.snapshotModels.has(record.model)) return source(record.model).owner.previewRestore?.(record);
+        if (module.snapshotModels.has(record.model)) return source(record.model).owner.previewRestore?.(record, converted);
       };
       snapshot.validateReplacement = records => {
         checkActive();

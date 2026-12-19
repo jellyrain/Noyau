@@ -226,7 +226,7 @@ test('分别核对产品、导出格式、资料版本、完整性和转换步�
   assert.deepEqual(await target('library', 'list'), { reading: [], favorites: [] });
 });
 
-async function historyFixture(t, planTime) {
+async function historyFixture(t, planTime, convert) {
   const { root, file, open, startLast, closeLast } = fixture(t);
   const { createTasksModule, taskHistoryFields } = tasks;
   const { createPushModule, pushHistoryFields, registerPush } = push;
@@ -241,6 +241,7 @@ async function historyFixture(t, planTime) {
     convert(rows) {
       for (const row of rows) {
         if (row.model === 'tasks:plan') row.fields.time = planTime();
+        convert?.(row);
       }
       return rows;
     },
@@ -280,6 +281,33 @@ async function historyFixture(t, planTime) {
   await closeLast();
   return { root, file, clock, due, sent, received, id, message, enabled, plan, session, startLast, closeLast };
 }
+
+test('跨版本转换不能留下无法读取的推送历史或用默认值启用计划', async t => {
+  let edit;
+  const { session, plan } = await historyFixture(t, () => '10:00', row => edit(row));
+  const target = session('target', 2);
+  const original = await target('tasks', 'createPlan', plan);
+  for (const [model, field, value, message] of [
+    ['push:reminder', 'target', undefined, /接收目标/],
+    ['push:reminder', 'target', '{', /接收目标/],
+    ['push:reminder', 'target', 'null', /接收目标/],
+    ['push:reminder', 'channel', undefined, /渠道/],
+    ['push:reminder', 'result', '{"status":"unknown"}', /发送结果/],
+    ['tasks:plan', 'enabled', undefined, /计划.*启用/],
+    ['tasks:plan', 'name', undefined, /计划.*名称/],
+    ['tasks:plan', 'catchUp', undefined, /计划.*补跑/],
+    ['tasks:run', 'status', undefined, /任务.*状态/],
+  ]) {
+    edit = row => {
+      if (row.model !== model) return;
+      if (value === undefined) delete row.fields[field];
+      else row.fields[field] = value;
+    };
+    await assert.rejects(target('transfer', 'preview'), { status: 400, message });
+    assert.deepEqual(await target('tasks', 'listPlans'), [original]);
+    assert.deepEqual(await target('push', 'list'), []);
+  }
+});
 
 test('重排执行计划期间目标目录新增文件或导出包被替换，旧确认失效并保留原资料', async t => {
   const { root, file, plan, session } = await historyFixture(t, () => '10:00');

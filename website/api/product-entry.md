@@ -53,7 +53,7 @@ interface ProductModule {
   previewCredentials?(entries: unknown): string[]
   prepareCredentials?(entries: unknown, use: UseModel): Promise<CredentialRestore>
   exportCredentials?(refs: string[], use: UseModel): Promise<CredentialEntry[]>
-  previewRestore?(record: SnapshotRecord): RestoreEffect | undefined
+  previewRestore?(record: SnapshotRecord, converted?: boolean): RestoreEffect | undefined
   afterRestore?(use: UseModel): void | Promise<void>
   scheduleRestoredPlans?(use: UseModel): undefined
   registerPush?(input: Json, use: UseModel, runId?: string): Json

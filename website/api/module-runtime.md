@@ -96,7 +96,7 @@ type RestoreEffect = 'skipTask' | 'skipMessage' | 'reschedulePlan' | { credentia
 
 interface ModelSnapshot {
   selectedFile?: string | null
-  previewRestore?(record: SnapshotRecord): RestoreEffect | undefined
+  previewRestore?(record: SnapshotRecord, converted?: boolean): RestoreEffect | undefined
   validateReplacement?(records: Iterable<SnapshotRecord>): void
   previewReplacement?(file: string, version: string): {
     token: string, models: Record<string, number>, files: string[]
@@ -175,13 +175,15 @@ interface ProductModule {
 
 ```ts
 interface ProductModule {
-  previewRestore?(record: SnapshotRecord): RestoreEffect | undefined
+  previewRestore?(record: SnapshotRecord, converted?: boolean): RestoreEffect | undefined
   afterRestore?(use: UseModel): void | Promise<void>
   scheduleRestoredPlans?(use: UseModel): undefined
 }
 ```
 
-预览时，Transfer 通过 `snapshot.previewRestore(record)` 将快照记录交给声明该模型的模块。模块的 `previewRestore(record)` 同步返回该记录的恢复影响。任务和推送模块用 `skipTask`、`skipMessage` 标出不会重跑的工作，用 `reschedulePlan` 标出要重新排期的计划。凭据模块返回 `{ credentialRef }`，只提供引用。无需提示时返回 `undefined`，省略此方法也有相同效果。预览只读，不执行恢复。
+预览时，Transfer 通过 `snapshot.previewRestore(record, converted)` 将快照记录交给声明该模型的模块。跨资料版本转换后，`converted` 为 `true`，模块可以检查转换结果是否包含运行所需的字段，缺失时抛出 `InvalidDraft`。同版本预览省略该参数。
+
+模块的 `previewRestore` 同步返回该记录的恢复影响。任务和推送模块用 `skipTask`、`skipMessage` 标出不会重跑的工作，用 `reschedulePlan` 标出要重新排期的计划。凭据模块返回 `{ credentialRef }`，只提供引用。无需提示时返回 `undefined`，省略此方法也有相同效果。预览只读，不执行恢复。
 
 通过快照导入空目录或整份替换时，核心会等全部记录写入，再依次调用本次有记录导入的各模块的 `afterRestore`。参数 `use` 只能访问本模块的模型。全部回调和资料校验完成后，若导入了任务模块的记录，核心会在提交前同步调用 `tasks` 模块的 `scheduleRestoredPlans(use)`。它用本模块的集合和此时的时钟统一排定下次执行时间，返回 `undefined`。任一步抛出错误或异步回调返回被拒绝的 Promise 会撤销整次恢复。请只在这里整理资料，避免发起无法撤销的外部请求。
 

@@ -107,13 +107,40 @@ export function pushHistoryFields(tags: readonly string[]) {
   };
 }
 
-function restoredReminder(value: Json | undefined) {
-  let result: PushResult;
-  try {
-    if (typeof value !== 'string') throw new Error();
-    result = JSON.parse(value);
-    if (typeof result?.status !== 'string') throw new Error();
-  } catch { throw new InvalidDraft('导出包中的发送结果无效'); }
+function readHistory(value: Json | undefined): unknown {
+  if (typeof value !== 'string') return;
+  try { return JSON.parse(value); }
+  catch { return; }
+}
+
+function validResult(result: PushResult) {
+  switch (result.status) {
+    case 'accepted': return hasText(result.receipt);
+    case 'pending': return result.reason === undefined || hasText(result.reason);
+    case 'failed': case 'unconfirmed': case 'skipped': case 'unavailable': return hasText(result.reason);
+    default: return false;
+  }
+}
+
+function restoredResult(value: Json | undefined, converted: boolean) {
+  const result = readHistory(value) as PushResult;
+  if (typeof result?.status !== 'string' || (converted && !validResult(result))) {
+    throw new InvalidDraft('导出包中的发送结果无效');
+  }
+  return result;
+}
+
+function validTarget(target: unknown): target is PushMessage['target'] {
+  return typeof target === 'string' || (!!target && typeof target === 'object' && !Array.isArray(target));
+}
+
+function checkDestination(fields: Record<string, Json>) {
+  if (!hasText(fields.channel)) throw new InvalidDraft('转换后的推送记录缺少渠道');
+  if (!validTarget(readHistory(fields.target))) throw new InvalidDraft('转换后的推送接收目标无效');
+}
+
+function restoredReminder(value: Json | undefined, converted = false) {
+  const result = restoredResult(value, converted);
   const skipped = result.status === 'pending' || result.status === 'unconfirmed';
   const history = result.status === 'pending'
     ? { status: 'skipped', reason: ['从备份恢复，已跳过旧提醒', result.reason].filter(Boolean).join('。') }
@@ -140,11 +167,10 @@ function record(row: Saved<typeof Deliveries.defaults>): PushRecord {
 
 function request(input: unknown): PushRequest {
   if (!input || typeof input !== 'object' || !('channel' in input) || typeof input.channel !== 'string' ||
-      !('message' in input) || typeof input.message !== 'string' || !('target' in input) ||
-      !(typeof input.target === 'string' || (input.target && typeof input.target === 'object' && !Array.isArray(input.target)))) {
+      !('message' in input) || typeof input.message !== 'string' || !('target' in input) || !validTarget(input.target)) {
     throw new InvalidDraft('推送需要渠道标识、目标和消息文本');
   }
-  return { channel: input.channel, target: input.target as PushMessage['target'], message: input.message };
+  return { channel: input.channel, target: input.target, message: input.message };
 }
 
 async function deliver(channel: PushChannel, input: PushMessage, signal: AbortSignal,
@@ -433,8 +459,10 @@ export function createPushModule(channels: readonly PushChannel[], options: Push
     ],
     models: [Deliveries, ...(reliable ? [Reminders, Attempts, Sources, FailedTargets] : []), ...(managed ? [Settings] : [])],
     background: reliable ? runtime => sendPending(registered, runtime, managed ? prepare : undefined) : undefined,
-    previewRestore({ model, fields }) {
-      if (reliable && model === 'push:reminder' && restoredReminder(fields.result).skipped) return 'skipMessage';
+    previewRestore({ model, fields }, converted) {
+      if (converted && (model === 'push:reminder' || model === 'push:delivery')) checkDestination(fields);
+      if (converted && (model === 'push:delivery' || model === 'push:attempt')) restoredResult(fields.result, true);
+      if (reliable && model === 'push:reminder' && restoredReminder(fields.result, converted).skipped) return 'skipMessage';
     },
     afterRestore: reliable ? restoreHistory : undefined,
     registerPush: reliable ? (input, use, runId) => {

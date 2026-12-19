@@ -105,7 +105,7 @@ export interface CredentialRestore {
 
 export interface ModelSnapshot {
   selectedFile?: string | null;
-  previewRestore?(record: SnapshotRecord): RestoreEffect | undefined;
+  previewRestore?(record: SnapshotRecord, converted?: boolean): RestoreEffect | undefined;
   validateReplacement?(records: Iterable<SnapshotRecord>): void;
   previewReplacement?(file: string, version: string): { token: string; models: Record<string, number>; files: string[] };
   confirmReplacement?(token: string, recheck?: (file: string, version: string) => void): { file: string; version: string };
@@ -152,7 +152,7 @@ export interface ProductModule {
   prepareCredentials?(entries: unknown, use: UseModel): Promise<CredentialRestore>;
   exportCredentials?(refs: string[], use: UseModel): Promise<CredentialEntry[]>;
   registerPush?(input: Json, use: UseModel, runId?: string): Json;
-  previewRestore?(record: SnapshotRecord): RestoreEffect | undefined;
+  previewRestore?(record: SnapshotRecord, converted?: boolean): RestoreEffect | undefined;
   afterRestore?(use: UseModel): void | Promise<void>;
   scheduleRestoredPlans?(use: UseModel): undefined;
   operations: Readonly<Record<string, Operation>>;

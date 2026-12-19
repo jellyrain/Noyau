@@ -60,6 +60,8 @@ function createTransferModule(options: {
 
 转换前先核对完整性、口令和凭据条目，然后在内存副本中逐步检查所需资料并转换。每一步都不会读取目标资料或填充模型默认值。最终记录的字段须符合当前 `fields` 规则。框架在独立的空数据库中校验字段类型、对象引用、业务唯一键和附件，再按已注册模块核对执行计划与历史工作。预览不执行 `afterRestore`，也不写入凭据库。[试一试已读进度示例](../../examples/extensions/transfer.md#conversion)
 
+转换执行计划时，请保留任务名称、启用状态、补跑方式和对应计划类型的时间安排。任务记录须保留有效状态。推送记录须有渠道、可读的原接收目标和发送结果。缺少这些信息时预览会失败，例如没有 `enabled` 的计划不会按默认值启用。建议通过 [taskHistoryFields()](../tasks/api.md#task-history-fields) 和 [pushHistoryFields()](../push/api.md#history-fields) 选取历史字段。
+
 ## export {#export}
 
 `callOperation("transfer", "export", input?)`

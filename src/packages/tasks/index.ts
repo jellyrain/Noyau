@@ -206,13 +206,22 @@ export function createTasksModule(tasks: readonly TaskDefinition[], { clock = sy
     observable: ['list', 'detail'],
     observableInputs: ['detail'],
     models: [Runs, Requests, Attempts, StopRequests, Plans, PlanRevisions, PlanHistory],
-    previewRestore({ model, fields }) {
+    previewRestore({ model, fields }, converted) {
       if (model === 'tasks:plan') {
+        if (converted) {
+          if (typeof fields.enabled !== 'boolean') throw new InvalidDraft('转换后的执行计划缺少启用状态');
+          if (typeof fields.name !== 'string' || !fields.name.trim()) throw new InvalidDraft('转换后的执行计划缺少任务名称');
+          if (!Object.hasOwn(fields, 'catchUp')) throw new InvalidDraft('转换后的执行计划缺少补跑方式');
+        }
         restoredPlanTime(fields, clock.now());
         if (fields.enabled ?? Plans.defaults.enabled) return 'reschedulePlan';
       }
+      if (model !== 'tasks:run') return;
+      if (converted && !Object.values(RunStatus).includes(fields.status as RunStatus)) {
+        throw new InvalidDraft('转换后的任务状态无效');
+      }
       const status = fields.status ?? Runs.defaults.status;
-      if (model === 'tasks:run' && typeof status === 'string' && restoredStatus.has(status)) return 'skipTask';
+      if (typeof status === 'string' && restoredStatus.has(status)) return 'skipTask';
     },
     afterRestore(use) {
       const runs = use(Runs);

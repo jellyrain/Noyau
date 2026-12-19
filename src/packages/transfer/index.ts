@@ -154,7 +154,7 @@ function checkFile(file: string, version: string) {
 }
 
 async function importFile(file: string, options: TransferOptions, snapshot: ModelSnapshot, replace: boolean,
-  passphrase?: string, preview?: (record: SnapshotRecord) => void, expected?: string) {
+  passphrase?: string, preview?: (record: SnapshotRecord, converted?: boolean) => void, expected?: string) {
   const handle = await open(file, 'r').catch(error => {
     if (expected) throw changedPackage();
     if (error.code === 'ENOENT') throw new InvalidDraft('找不到要导入的导出包');
@@ -212,7 +212,7 @@ async function importFile(file: string, options: TransferOptions, snapshot: Mode
             for (const record of converted) digest.update(JSON.stringify(record) + '\n');
             version += ':' + digest.digest('hex');
             if (expected && expected !== version) throw new NonEmptyDirectory('转换结果已变化，请重新预览并确认');
-            for (const record of converted) insert(record);
+            for (const record of converted) insert(record, true);
           }
           if (!preview && withCredentials) await snapshot.restoreCredentials!(header.credentials);
           return { count: converted?.length ?? count, version, encrypted, included, from, to, converted };
@@ -285,10 +285,10 @@ async function previewFile(file: string, options: TransferOptions, snapshot: Mod
   const tasks: string[] = [];
   const messages: string[] = [];
   const rescheduledPlans: string[] = [];
-  const { version, encrypted, included, from, to, converted } = await importFile(file, options, snapshot, true, passphrase, record => {
+  const { version, encrypted, included, from, to, converted } = await importFile(file, options, snapshot, true, passphrase, (record, converted) => {
     const { model, ref } = record;
     counts[model] = (counts[model] ?? 0) + 1;
-    const effect = snapshot.previewRestore?.(record);
+    const effect = snapshot.previewRestore?.(record, converted);
     if (effect === 'reschedulePlan') rescheduledPlans.push(ref);
     else if (effect === 'skipTask') tasks.push(ref);
     else if (effect === 'skipMessage') messages.push(ref);
