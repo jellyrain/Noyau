@@ -1,6 +1,7 @@
 const { join } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { createLogsModule } = require('../../src/packages/core/dist/logs');
+const { createDiagnosticsModule } = require('../../src/packages/core/dist/diagnostics');
 const { createPushModule } = require('../../src/packages/push');
 const { createTasksModule } = require('../../src/packages/tasks');
 const { updates, reminder } = require('./reliable-push-save.cjs');
@@ -32,12 +33,14 @@ async function main() {
     },
   }], { clock });
   const logs = createLogsModule({ directory: join(directory, '..', phase), maxFiles: 1, maxBytes: 120 });
+  const diagnostics = createDiagnosticsModule({ directory: join(directory, '..', 'reports') });
   const { call, close } = await openTaskHost({
-    page, modules: [updates, tasks, push, logs],
+    page, modules: [updates, tasks, push, logs, diagnostics],
     managementAccess: {
       tasks: { run: 'local', createPlan: 'local', listPlans: 'local', planHistory: 'local', sourcePlans: 'local', detail: 'local' },
       push: { messagesForTask: 'local', sourceTask: 'local', detail: 'local' },
       logs: { list: 'local', write: 'local' },
+      diagnostics: { export: 'local' },
     },
   }, directory);
   try {
@@ -71,9 +74,14 @@ async function main() {
       }
       history.push({ trigger, task, messages });
     }
+    const reports = [];
+    if (phase === 'read') {
+      const { id: planId, lastScheduledAt: at, lastRunId: runId } = plans[0];
+      reports.push(await call('diagnostics', 'export', { planId, at }), await call('diagnostics', 'export', { runId }));
+    }
     console.log(JSON.stringify({
       before, after: await info(), logs: await call('logs', 'list'), duplicate, received,
-      history, tasks: await call('tasks'), saved: await call('updates', 'read'),
+      history, reports, tasks: await call('tasks'), saved: await call('updates', 'read'),
     }));
   } finally { await close(); }
 }

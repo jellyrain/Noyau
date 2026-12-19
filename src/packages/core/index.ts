@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { InvalidDraft, NonEmptyDirectory, operationOutcomeHeader, type ActionContext, type Json, type Model, type Operation } from '@rain-noyau/extension-contract';
 import { openDatabase } from './database';
+import { readDiagnostics } from './diagnostic-history';
 import { lockDirectory, type DirectoryLock } from './directory-lock';
 import { registerModules, type RegisteredModule, type RegisteredOperation } from './modules';
 import { ModuleObservation } from './observation';
@@ -211,6 +212,17 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
         return result;
       },
     };
+    if (module.id === 'diagnostics' && module.management.has('export') && operation === module.operations.get('export')) {
+      context.readDiagnostics = input => {
+        if (!active) throw new Error('模块操作已经结束');
+        return enqueue(() => readDiagnostics(input, !!registry.get('push')?.registerPush, async (id, name, query) => {
+          const owner = registry.get(id);
+          const read = owner?.operations.get(name);
+          if (!owner || !read || !('transaction' in read)) throw new InvalidDraft('缺少诊断所需的历史查询');
+          return database.transaction(owner, use => read.transaction(query, use), 'read');
+        }));
+      };
+    }
     try {
       let value;
       try {

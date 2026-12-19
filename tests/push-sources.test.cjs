@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
@@ -231,6 +231,28 @@ for (const [from, to, label] of [
     };
     const at = Date.parse('2026-06-01T01:00Z');
     assert.equal(first.received.length, 4);
+    assert.equal(next.reports.length, 2);
+    for (const { file } of next.reports) {
+      const content = readFileSync(join(directory, '..', 'reports', file), 'utf8');
+      assert.doesNotMatch(content, /开发组|测试组|产品组|目标不存在|已收|第6集|渠道繁忙|已检查|下一次记录/);
+      assert.ok(!content.includes(first.duplicate));
+      const report = JSON.parse(content);
+      assert.equal(report.environment.host, to === electron ? 'desktop' : 'server');
+      assert.equal(report.task.id, runId);
+      assert.equal(report.task.status, 'completed');
+      assert.deepEqual(new Set(report.plans), new Set([a, b].map(({ trigger }) => ({
+        id: trigger.plan.id, at, runId, status: 'onTime', reason: 'onTime', due: true, acceptedAt: at,
+      }))));
+      assert.equal(report.messages.length, 3);
+      for (const { detail: { record, attempts } } of a.messages) {
+        const message = report.messages.find(item => item.id === record.id);
+        assert.equal(message.channel, 1);
+        assert.equal(message.status, record.result.status);
+        assert.deepEqual(message.attempts, attempts.map(({ attempt, startedAt, endedAt, result }) => ({
+          attempt, startedAt, endedAt, status: result.status, error: result.status === 'failed' ? 'deliveryFailed' : null,
+        })));
+      }
+    }
     for (const { source, origins, detail: { record, attempts } } of a.messages) {
       assert.equal(source, runId);
       assert.deepEqual(new Set(origins), new Set([{ id: a.trigger.plan.id, at }, { id: b.trigger.plan.id, at }]));

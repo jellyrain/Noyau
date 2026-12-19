@@ -11,6 +11,7 @@
 | [主题切换与同步](./theme/index.md) | `theme` | [API](./theme/api.md) · [HTTP](./theme/http.md) |
 | [自定义设置](./settings/index.md) | `core` 的 `/settings` 入口 | [API](./settings/api.md) · [HTTP](./settings/http.md) |
 | [本机日志](./logs/index.md) | `core` 的 `/logs` 入口 | [API](./logs/api.md) · [HTTP](./logs/http.md) |
+| [脱敏诊断包](./diagnostics/index.md) | `core` 的 `/diagnostics` 入口 | [API](./diagnostics/api.md) · [HTTP](./diagnostics/http.md) |
 
 ## 资料和文件
 

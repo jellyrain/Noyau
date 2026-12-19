@@ -132,6 +132,7 @@ import DocIndex from '../.vitepress/theme/DocIndex.vue'
 - [createThemeModule()](../extensions/theme/api.md#createthememodule) 主题切换与同步 · [HTTP](../extensions/theme/http.md)
 - [createSettingsModule()](../extensions/settings/api.md#create-settings-module) 自定义设置 · [HTTP](../extensions/settings/http.md)
 - [createLogsModule()](../extensions/logs/api.md#create-logs-module) 本机日志 · [HTTP](../extensions/logs/http.md)
+- [createDiagnosticsModule()](../extensions/diagnostics/api.md#create-diagnostics-module) 诊断包 · [HTTP](../extensions/diagnostics/http.md)
 - [createCredentialsModule()](../extensions/credentials/api.md#createcredentialsmodule) 凭据存储与迁移 · [HTTP](../extensions/credentials/http.md)
 - [createUpdatesModule()](../extensions/updates/api.md#createupdatesmodule) 检查与下载更新 · [HTTP](../extensions/updates/http.md)
 - [createPushModule()](../extensions/push/api.md#createpushmodule) 即时发送与可靠推送 · [HTTP](../extensions/push/http.md)
@@ -212,6 +213,7 @@ import DocIndex from '../.vitepress/theme/DocIndex.vue'
 - [theme](../extensions/theme/http.md) 读取和切换主题 · current、select
 - [settings](../extensions/settings/http.md) 读写自定义设置 · get、set
 - [logs](../extensions/logs/http.md) 记录和筛选本机日志 · write、list
+- [diagnostics](../extensions/diagnostics/http.md) 导出脱敏诊断包 · export
 - [transfer](../extensions/transfer/http.md) 备份 · export、exportCredentials、preview、cancelImport、import
 
 </section>
