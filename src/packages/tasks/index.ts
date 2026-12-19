@@ -1,5 +1,5 @@
-import type { Json, ModuleRuntime, ProductModule } from '@rain-noyau/extension-contract';
-import { acceptRun, claimRuns, Requests, Runs, RunStatus } from './runs';
+import { InvalidDraft, type Json, type ModuleRuntime, type ProductModule } from '@rain-noyau/extension-contract';
+import { acceptRun, Attempts, claimRun, Requests, runDetail, Runs, RunStatus } from './runs';
 import { Plans, planOperations, restoredPlanTime, restorePlans, watchPlans, systemClock, type TaskClock } from './plans';
 
 export type { TaskClock } from './plans';
@@ -11,6 +11,9 @@ export function taskHistoryFields(tags: readonly string[]) {
       enabled: tags, catchUp: tags, input: tags, lastRunId: tags, lastScheduledAt: tags,
     },
     'tasks:run': { name: tags, status: tags },
+    'tasks:attempt': {
+      runId: tags, attempt: tags, startedAt: tags, endedAt: tags, status: tags, progress: tags, error: tags,
+    },
     'tasks:request': { runId: tags, group: tags, input: tags, position: tags, started: tags },
   };
 }
@@ -30,11 +33,14 @@ export function every(milliseconds: number): TaskTrigger {
   };
 }
 
+export type TaskProgress = { stage: string; [field: string]: Json };
+
 export interface TaskContext {
   readonly id: string;
   readonly input: Json;
   readonly signal: AbortSignal;
   readonly call: ModuleRuntime['call'];
+  report(progress: TaskProgress): Promise<void>;
 }
 
 export interface TaskDefinition {
@@ -46,19 +52,38 @@ export interface TaskDefinition {
   run(context: TaskContext): void | Promise<void>;
 }
 
-async function execute(task: TaskDefinition, id: string, input: Json, { signal, transaction, call, shutdownSignal }: ModuleRuntime) {
-  let status = RunStatus.Pending;
+async function execute({ task, id, input, attemptId }: NonNullable<ReturnType<typeof claimRun>>,
+  { signal, transaction, call, shutdownSignal }: ModuleRuntime, clock: TaskClock) {
+  if (signal.aborted) {
+    await transaction(use => {
+      use(Runs).update({ $ref: id }, { status: RunStatus.Pending });
+      use(Attempts).remove({ $ref: attemptId });
+    });
+    return;
+  }
+  let status = RunStatus.Unconfirmed;
+  let error: string | null = null;
+  let active = true;
+  async function report(value: TaskProgress) {
+    if (!active) throw new Error('本次任务执行已结束');
+    const progress = structuredClone(value);
+    if (typeof progress?.stage !== 'string' || !progress.stage.trim()) throw new InvalidDraft('需要非空的任务阶段');
+    await transaction(use => { use(Attempts).update({ $ref: attemptId }, { progress }); });
+  }
   try {
-    if (signal.aborted) return;
-    await task.run({ id, input, signal: shutdownSignal ?? signal, call });
+    await task.run({ id, input, signal: shutdownSignal ?? signal, call, report });
     status = RunStatus.Completed;
-  } catch (error) {
-    status = signal.aborted ? RunStatus.Running : RunStatus.Unconfirmed;
-    throw error;
+  } catch (cause) {
+    error = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : '任务执行异常';
+    throw cause;
   } finally {
-    if (status !== RunStatus.Running) {
-      await transaction(use => use(Runs).update({ $ref: id, status: RunStatus.Running }, { status }));
-    }
+    active = false;
+    const endedAt = clock.now();
+    const interrupted = signal.aborted && status === RunStatus.Unconfirmed;
+    await transaction(use => {
+      if (!interrupted) use(Runs).update({ $ref: id, status: RunStatus.Running }, { status });
+      use(Attempts).update({ $ref: attemptId }, { status, endedAt, error });
+    });
   }
 }
 
@@ -67,13 +92,12 @@ async function runPending(definitions: ReadonlyMap<string, TaskDefinition>, runt
   const active = new Set<Promise<void>>();
   try {
     for await (const _ of watchPlans(definitions, runtime, clock)) {
-      const claimed = await runtime.transaction(use => signal.aborted ? [] : claimRuns(use, definitions));
-      for (const { task, id, input } of claimed) {
-        const work = execute(task, id, input, runtime).catch(error => {
-          if (error !== signal.reason) console.error('后台任务执行失败', task.name, id, error);
-        }).finally(() => { active.delete(work); });
-        active.add(work);
-      }
+      const run = await runtime.transaction(use => signal.aborted ? undefined : claimRun(use, definitions, clock.now()));
+      if (!run) continue;
+      const work = execute(run, runtime, clock).catch(error => {
+        if (error !== signal.reason) console.error('后台任务执行失败', run.task.name, run.id, error);
+      }).finally(() => { active.delete(work); });
+      active.add(work);
     }
   } finally {
     await Promise.allSettled(active);
@@ -93,6 +117,7 @@ async function schedule(definitions: ReadonlyMap<string, TaskDefinition>, runtim
     await runtime.transaction(use => {
       const runs = use(Runs);
       for (const record of runs.get({ status: RunStatus.Running })) {
+        use(Attempts).update({ runId: record.$ref, status: RunStatus.Running }, { status: RunStatus.Unconfirmed });
         const retry = definitions.get(record.name)?.safeToRetry === true;
         runs.update({ $ref: record.$ref }, { status: retry ? RunStatus.Pending : RunStatus.Unconfirmed });
       }
@@ -136,7 +161,7 @@ export function createTasksModule(tasks: readonly TaskDefinition[], { clock = sy
   const plans = planOperations(definitions, clock);
   return {
     id: 'tasks',
-    models: [Runs, Requests, Plans],
+    models: [Runs, Requests, Attempts, Plans],
     previewRestore({ model, fields }) {
       if (model === 'tasks:plan') {
         restoredPlanTime(fields, clock.now());
@@ -148,13 +173,15 @@ export function createTasksModule(tasks: readonly TaskDefinition[], { clock = sy
     afterRestore(use) {
       const runs = use(Runs);
       for (const [from, status] of restoredStatus) runs.update({ status: from }, { status });
+      use(Attempts).update({ status: RunStatus.Running }, { status: RunStatus.Unconfirmed });
     },
     scheduleRestoredPlans(use) {
       restorePlans(use, clock.now());
     },
-    management: Object.keys(plans),
+    management: [...Object.keys(plans), 'detail'],
     operations: {
       ...plans,
+      detail: runDetail,
       list(_, use) {
         return use(Runs).get({}).map(({ $ref, name, status }) => ({ id: $ref, name, status }));
       },

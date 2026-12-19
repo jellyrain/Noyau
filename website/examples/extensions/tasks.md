@@ -170,6 +170,41 @@ node --test tests/plan-restore.test.cjs
 
 复制到自己的项目时，把 `../../packages/` 下的 `extension-contract`、`tasks`、`push` 和 `transfer` 换成对应的 `@rain-noyau` 包名，按产品需要替换更新检查逻辑。页面可通过[模块操作](../../extensions/tasks/api.md#plans)或 [HTTP 端点](../../extensions/tasks/http.md#plans)管理计划。
 
+## 查看一次检查执行到了哪一步 {#progress}
+
+按[准备示例](../notes.md#准备示例)构建仓库后，在仓库根目录运行以下命令。
+
+```sh
+node src/examples/plans/index.cjs
+```
+
+打开终端打印的本机地址，用默认范围点击「立即运行」。复制页面返回的任务标识。等「检查记录」出现结果后，在页面控制台执行以下代码，在弹窗里粘贴标识。
+
+```js
+async function detail(id) {
+  const response = await fetch('/api/modules/tasks/detail', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id }),
+  })
+  if (!response.ok) throw new Error(await response.text())
+  return (await response.json()).data
+}
+const check = await detail(prompt('任务标识'))
+console.table(check.attempts)
+console.log(check.attempts.at(-1)?.progress)
+```
+
+首次正常完成时，表中只有一行，`attempt` 为 `1`，`status` 为 `completed`。用仓库自带的版本文件检查正式版，最后的进度为 `{ stage: '已保存检查结果', completed: 1, result: '发现新版本 2' }`。停服后重新启动，再用同一个标识查询，仍能读到这次检查。
+
+进度由[示例的产品入口](#在自己的产品中接入)报告。任务在读取版本前先调用 `await report({ stage: '读取版本', completed: 0 })`。检查完成时，先等待保存成功，再报告本次检查的版本数和结果。
+
+```js
+await call('checks', 'save', { runId: id, checkedAt: clock?.now() ?? Date.now(), result, releases })
+await report({ stage: '已保存检查结果', completed: releases.length, result })
+```
+
+页面可查询详情是因为示例在 `managementAccess.tasks` 中设置了 `detail: 'local'`。如果只允许查看列表，直接请求详情会返回 HTTP 403。遇到 `unconfirmed` 时，按任务标识核对「检查记录」。即使任务中途抛错，已经保存的检查结果仍然有效。
+
 ## 让中断的任务安全重试
 
 如果记录已保存，而进程在任务完成状态写入前退出，接管端会将该标识列为 `unconfirmed`。要让接管端自动重试，先把上例中 `journal.operations.save` 改为按标识保存一次，再为任务声明 `safeToRetry: true`。

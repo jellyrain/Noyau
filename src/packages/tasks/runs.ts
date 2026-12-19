@@ -10,6 +10,10 @@ export enum RunStatus {
 }
 
 export const Runs = defineModel('run', { name: '', status: RunStatus.Pending });
+export const Attempts = defineModel('attempt', {
+  runId: '', attempt: 0, startedAt: 0, endedAt: nullable(0), status: RunStatus.Running,
+  progress: nullable(json({})), error: nullable(''),
+}, { unique: [['runId', 'attempt']] });
 export const Requests = defineModel('request', {
   runId: '', group: '', input: nullable(json({})), position: 0, started: false,
 }, { unique: [['runId']] });
@@ -21,22 +25,38 @@ function pendingRuns(use: UseModel) {
     .sort((a, b) => (a.request?.position ?? 0) - (b.request?.position ?? 0));
 }
 
-export function claimRuns(use: UseModel, definitions: ReadonlyMap<string, TaskDefinition>) {
+export function runDetail(input: unknown, use: UseModel) {
+  if (!input || typeof input !== 'object' || !('id' in input) || typeof input.id !== 'string') {
+    throw new InvalidDraft('需要任务标识');
+  }
+  const [run] = use(Runs).get({ $ref: input.id });
+  if (!run) throw new InvalidDraft('任务不存在');
+  const attempts = use(Attempts).get({ runId: run.$ref }, { orderBy: { attempt: 'asc' } })
+    .map(({ $ref, runId, startedAt, endedAt, ...record }) => ({
+      ...record, startedAt, endedAt, durationMs: endedAt === null || endedAt < startedAt ? null : endedAt - startedAt,
+    }));
+  return { id: run.$ref, name: run.name, status: run.status, attempts };
+}
+
+export function claimRun(use: UseModel, definitions: ReadonlyMap<string, TaskDefinition>, startedAt: number) {
   const runs = use(Runs);
   const requests = use(Requests);
+  const attempts = use(Attempts);
   const busy = new Set(runs.get({ status: RunStatus.Running })
     .map(run => requests.get({ runId: run.$ref })[0]?.group ?? ''));
-  const claimed = [];
   for (const record of pendingRuns(use)) {
     const task = definitions.get(record.name);
     const group = record.request?.group ?? '';
     if (!task || busy.has(group)) continue;
-    busy.add(group);
     if (record.request) requests.update({ runId: record.$ref }, { started: true });
     runs.update({ $ref: record.$ref }, { status: RunStatus.Running });
-    claimed.push({ task, id: record.$ref, input: record.request?.input ?? null });
+    const runId = record.$ref;
+    const [last] = attempts.get({ runId }, { orderBy: { attempt: 'desc' }, limit: 1 });
+    const attempt = attempts.create({
+      runId, attempt: (last?.attempt ?? 0) + 1, startedAt, endedAt: null, progress: null, error: null,
+    });
+    return { task, id: runId, input: record.request?.input ?? null, attemptId: attempt.$ref };
   }
-  return claimed;
 }
 
 export function taskGroup(task: TaskDefinition, input: Json) {

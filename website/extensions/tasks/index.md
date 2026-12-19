@@ -32,6 +32,12 @@ pnpm add --save-exact @rain-noyau/tasks@0.7.1
 
 同名同组的等待请求可以通过 [merge](./api.md#merge) 合并。已开始的任务不再合并。只有确保按同一任务标识重复执行也能得到正确结果时才开启 `safeToRetry`，默认关闭。
 
+## 按任务标识核对进度 {#progress}
+
+在任务的 `run` 里调用 `await report({ stage: '已检查', completed: 30 })`。用 [tasks.detail](./api.md#tasks-detail) 传入任务标识，就能查看每次执行的起止时间、耗时、最后进度和异常。详情默认仅供后台调用。要让本机页面也能查询，请设置 `managementAccess.tasks.detail` 为 `'local'`。
+
+如果任务结果待确认，先用任务标识核对已保存的业务记录。任务抛错前已成功提交的修改仍然有效。[运行检查更新示例](../../examples/extensions/tasks.md#progress)
+
 ## 换端与恢复 {#restore}
 
 接管原目录会延续待执行的工作。通过 [Transfer](../transfer/index.md) 恢复历史时，旧任务不会重新执行，启用的计划从下一个未来时刻开始。
