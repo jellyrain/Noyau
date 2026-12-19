@@ -5,7 +5,9 @@ const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
-const { openProduct, defineModel, createTransferModule, createNotesProduct } = require('./fixtures/transfer-product.cjs');
+const {
+  openProduct, defineModel, createTransferModule, createNotesProduct, tasks, push,
+} = require('./fixtures/transfer-product.cjs');
 
 function fixture(t, addressTags = ['设置'], options = {}) {
   const root = mkdtempSync(join(tmpdir(), 'noyau-transfer-'));
@@ -226,8 +228,8 @@ test('分别核对产品、导出格式、资料版本、完整性和转换步�
 
 async function historyFixture(t, planTime) {
   const { file, open, startLast, closeLast } = fixture(t);
-  const { createTasksModule, taskHistoryFields } = require('../src/packages/tasks');
-  const { createPushModule, pushHistoryFields, registerPush } = require('../src/packages/push');
+  const { createTasksModule, taskHistoryFields } = tasks;
+  const { createPushModule, pushHistoryFields, registerPush } = push;
   const clock = require('./fixtures/plan-clock.cjs').planClock('2026-06-01T00:30Z');
   const tags = ['历史'];
   const name = '检查';
