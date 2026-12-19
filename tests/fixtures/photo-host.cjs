@@ -21,6 +21,7 @@ async function main(directory, content, file, passphrase) {
   let call, read, close, show;
   if (process.versions.electron) {
     const { app, dialog } = require('electron');
+    app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
     dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
     const window = await require('../../src/packages/desktop').runDesktop(product, directory);
     call = args => window.webContents.executeJavaScript('(' + request + ')(' + JSON.stringify(args) + ')');

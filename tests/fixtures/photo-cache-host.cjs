@@ -5,6 +5,7 @@ const { createPhotoTransferProduct } = require('../../src/examples/photos/transf
 const { withPhotoCache } = require('../../src/examples/photos/cache.cjs');
 
 async function main(directory, file) {
+  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
   dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
   const product = file ? createPhotoTransferProduct(file) : createPhotoProduct();
   const window = await runDesktop(withPhotoCache(product), directory);
