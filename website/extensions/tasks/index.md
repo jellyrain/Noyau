@@ -38,6 +38,14 @@ pnpm add --save-exact @rain-noyau/tasks@0.7.1
 
 如果任务结果待确认，先用任务标识核对已保存的业务记录。任务抛错前已成功提交的修改仍然有效。[运行检查更新示例](../../examples/extensions/tasks.md#progress)
 
+## 取消正在运行的任务 {#cancel}
+
+要让用户在本机页面取消检查，设置 `managementAccess.tasks.cancel` 为 `'local'`，再用任务标识调用 [tasks.cancel](./api.md#tasks-cancel)。如果希望每次检查超过 30 秒就自动请求停止，在任务声明里加上 `timeoutMs: 30_000`。
+
+在开始下一步工作前调用 `signal.throwIfAborted()`。收到通知后，任务可以先收尾。同组下一项会等本次执行结束。已保存的进度和已登记的待发消息仍然有效。
+
+在详情的最后一次执行中查找 `stopRequest`。有停止请求且状态仍为 `running` 时，可以显示「正在停止」。确认中止后显示 `stopped`。如果超时后任务仍成功完成，状态为 `completed`，详情里保留超时记录。[试用取消和超时示例](../../examples/extensions/tasks.md#cancel)
+
 ## 换端与恢复 {#restore}
 
 接管原目录会延续待执行的工作。通过 [Transfer](../transfer/index.md) 恢复历史时，旧任务不会重新执行，启用的计划从下一个未来时刻开始。
