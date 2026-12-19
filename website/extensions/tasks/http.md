@@ -14,6 +14,12 @@
 
 成功时返回 HTTP 200 和 `{ data, version }`。`data` 包含 `id`、`name`、`status` 和按执行顺序排列的 [attempts](./api.md#tasks-detail)。没有执行经过时，`attempts` 为空数组。
 
+## POST /api/modules/tasks/cancel
+
+使用 `Content-Type: application/json` 提交 `{ "id": "tasks:run/…" }`，把 `id` 换成正在运行的任务标识。须单独授予 `managementAccess.tasks.cancel` 权限。未获授权返回 HTTP 403。标识缺失、无效或任务不存在时返回 HTTP 400。
+
+成功时返回 HTTP 200 和 `{ data, version }`。`data` 为 `true` 表示已记录本次取消请求，为 `false` 表示任务未在运行或已有停止请求。通过 [tasks.detail](./api.md#tasks-detail) 核对实际结束时间和最终状态。
+
 ## POST /api/modules/tasks/planHistory
 
 用 `Content-Type: application/json` 提交 `{ "id": "tasks:plan/…", "at": 1780534800000 }`。请将示意标识换成实际的计划标识。`at` 是要查询的计划时间，示例对应上海时间 2026 年 6 月 4 日上午 9 点。

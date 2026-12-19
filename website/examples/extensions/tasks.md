@@ -246,9 +246,71 @@ await report({ stage: '已保存检查结果', completed: releases.length, resul
 
 页面可查询详情是因为示例在 `managementAccess.tasks` 中设置了 `detail: 'local'`。如果只允许查看列表，直接请求详情会返回 HTTP 403。遇到 `unconfirmed` 时，按任务标识核对「检查记录」。即使任务中途抛错，已经保存的检查结果仍然有效。
 
+## 取消检查并核对超时后的结果 {#cancel}
+
+沿用本页开头的 `journal` 模块，把 `product.cjs` 中从 `const tasks` 开始的内容替换为以下代码。每次检查先保存一条记录。普通检查可以在等待下一步时中止。传入「收尾」时，用两秒钟模拟一项已经开始、必须等它完成的工作。
+
+```js [product.cjs]
+const { setTimeout: delay } = require('node:timers/promises')
+const tasks = createTasksModule([{
+  name: '检查',
+  timeoutMs: 1500,
+  async run({ id, input, signal, call, report }) {
+    await call('journal', 'save', { text: '已检查第一项', trigger: id })
+    await report({ stage: '已保存', completed: 1 })
+    if (input === '收尾') await delay(2000)
+    else await delay(5000, undefined, { signal })
+  },
+}])
+
+module.exports = {
+  page: join(__dirname, 'ui'),
+  modules: [journal, tasks],
+  managementAccess: { tasks: { run: 'local', cancel: 'local', detail: 'local' } },
+}
+```
+
+重新运行 `node server.cjs`。在本机页面控制台执行下面的代码。第一次在进度保存后请求取消，第二次等待超时，第三次让任务在超时后完成收尾。
+
+```js
+async function task(operation, input) {
+  const response = await fetch('/api/modules/tasks/' + operation, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  if (!response.ok) throw new Error(await response.text())
+  return (await response.json()).data
+}
+
+async function checkStop(input) {
+  const id = await task('run', { name: '检查', input })
+  let requested = false
+  while (true) {
+    const { status, attempts } = await task('detail', { id })
+    const current = attempts.at(-1)
+    if (status !== 'pending' && status !== 'running') {
+      return { id, status, request: current?.stopRequest?.reason, durationMs: current?.durationMs }
+    }
+    if (input === '取消' && current?.progress && !requested) {
+      requested = await task('cancel', { id })
+    }
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+}
+console.table([await checkStop('取消'), await checkStop('超时'), await checkStop('收尾')])
+```
+
+| 检查 | `request` | 最终 `status` |
+| --- | --- | --- |
+| 取消 | `cancel` | `stopped` |
+| 超时 | `timeout` | `stopped` |
+| 收尾 | `timeout` | `completed` |
+
+第三次检查在约 1.5 秒时收到停止请求，约 2 秒后才完成。用[前面的查询](#查询运行记录)查看 `journal`，三个标识都有一条「已检查第一项」记录。如果在停止请求保存后强退，接管端会保留最后进度和请求原因，把任务结果记为 `unconfirmed`，即使声明了 `safeToRetry` 也不会自动重跑。
+
 ## 让中断的任务安全重试
 
-如果记录已保存，而进程在任务完成状态写入前退出，接管端会将该标识列为 `unconfirmed`。要让接管端自动重试，先把上例中 `journal.operations.save` 改为按标识保存一次，再为任务声明 `safeToRetry: true`。
+如果记录已保存，而进程在任务完成状态写入前退出，接管端默认会将该标识列为 `unconfirmed`。要让接管端自动重试没有停止请求的任务，先把本页开头的 `journal.operations.save` 改为按标识保存一次，再为任务声明 `safeToRetry: true`。
 
 ```js
 journal.operations.save = (draft, use) => {

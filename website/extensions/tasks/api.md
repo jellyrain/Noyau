@@ -18,6 +18,7 @@ interface TaskDefinition {
   group?: string | ((input: Json) => string)
   merge?(waiting: Json, incoming: Json): Json | undefined
   safeToRetry?: boolean
+  timeoutMs?: number
   trigger?: TaskTrigger
   run(context: TaskContext): void | Promise<void>
 }
@@ -40,7 +41,8 @@ interface TaskContext {
 - 只使用执行计划或手动运行时，可以省略 `trigger`。提供 `trigger` 时，宿主在持有目录且就绪后调用一次，用于同步订阅触发条件。条件满足时调用 `submit()`，返回的 Promise 在待执行记录提交后兑现，值为此次触发的任务标识。自定义触发器应在 `signal` 中止时取消订阅。退出后提交新触发会被拒绝。
 - `run` 接收已持久保存的 `id` 和最终受理的请求内容 `input`。未指定内容时，`input` 为 `null`。用 `call()` 调用产品入口已注册的模块操作，默认输入为 `null`，返回操作结果。任务应等待它发起的业务操作完成。函数正常返回后，框架提交该标识的完成记录。
 - `safeToRetry` 默认为 `false`。设为 `true` 表示产品能用原标识重复调用 `run`，且业务结果正确。产品可把标识和副作用一起保存，也可以按标识保存进度，重试时从下一项继续。
-- 收到退出信号时，长任务应收尾并结束访问。业务尚未完成时可以调用 `signal.throwIfAborted()` 报告中断。在途写入可以提交，退出后发起的新业务调用会被拒绝。目录在任务收尾、在途操作完成且资料文件关闭后释放。
+- `timeoutMs` 为正的安全整数毫秒数，省略时不限时。无效值会抛出 `RangeError`。每次执行从 `startedAt` 开始计时，不含等待时间。到期后记录[停止请求](#tasks-cancel)，通过 `signal` 通知任务。
+- 收到取消、超时或宿主退出信号时，长任务应收尾并结束访问。业务尚未完成时可以调用 `signal.throwIfAborted()` 报告中断。宿主退出时，在途写入可以提交，新业务调用会被拒绝。目录在任务收尾、在途操作完成且资料文件关闭后释放。
 
 默认使用系统时钟。测试执行计划和任务起止时间时可传入 `options.clock`。`now()` 返回自 Unix 纪元起的毫秒数。`schedule(at, wake)` 在绝对时刻 `at` 到达时唤醒调度器一次，返回取消本次唤醒的函数。如果安排时已经到点，应尽快调用 `wake()`。时钟前进跨过到期时刻时，也应唤醒调度器。`every()` 继续使用运行端的定时器。
 
@@ -171,12 +173,13 @@ callOperation('tasks', 'sourcePlans', { id })
 function taskHistoryFields(
   tags: readonly string[],
 ): Record<
-  'tasks:plan' | 'tasks:planRevision' | 'tasks:planHistory' | 'tasks:run' | 'tasks:request' | 'tasks:attempt',
+  'tasks:plan' | 'tasks:planRevision' | 'tasks:planHistory' |
+  'tasks:run' | 'tasks:request' | 'tasks:attempt' | 'tasks:stopRequest',
   Record<string, readonly string[]>
 >
 ```
 
-从 `@rain-noyau/tasks` 导入。传入一组导出标记，返回可展开到 [Transfer 的 `fields`](../transfer/api.md#create-transfer-module) 中的字段声明。命中任一标记时，一并导出计划设置与输入、排期变更、触发和跳过的历史、请求内容和分组，以及每次执行的时间、状态、最后进度和异常。请在请求内容里使用凭据引用，避免存放密钥。检查结果等业务数据由产品另外标记。
+从 `@rain-noyau/tasks` 导入。传入一组导出标记，返回可展开到 [Transfer 的 `fields`](../transfer/api.md#create-transfer-module) 中的字段声明。命中任一标记时，一并导出计划设置与输入、排期变更、触发和跳过的历史、请求内容和分组，以及每次执行的时间、状态、停止请求、最后进度和异常。请在请求内容里使用凭据引用，避免存放密钥。检查结果等业务数据由产品另外标记。
 
 导入空目录和整份替换都按恢复时刻重新计算 `nextAt`，只保留严格晚于恢复时刻的安排。暂停的计划仍暂停。导入的 `pending` 变为 `skipped`，`running` 变为 `unconfirmed`，其他历史状态保留。即使声明了 `safeToRetry`，也不会自动执行导入的旧任务。[对照原目录接管和备份恢复](./index.md#restore)
 
@@ -201,13 +204,30 @@ callOperation('tasks', 'list', null)
 | --- | --- |
 | `pending` | 触发已保存，等待运行。接管端登记同名任务后用原标识执行。 |
 | `running` | 已领取此次触发，尚未写入完成记录。 |
+| `stopped` | 任务响应取消或超时请求，已停止执行。 |
 | `completed` | 产品函数成功结束，框架已保存完成记录。 |
 | `skipped` | 从备份恢复的等待任务已跳过，保留原标识供核对。 |
 | `unconfirmed` | 任务结果待确认。产品可按标识核对已经保存的业务资料。 |
 
-任务在宿主正常运行期间抛错时，框架将该标识记为 `unconfirmed`。如果宿主已发出退出信号，任务抛错（例如调用 `signal.throwIfAborted()`）会保留 `running`，留给接管端处理。
+任务在宿主正常运行期间因取消或超时中止时记为 `stopped`，其他异常记为 `unconfirmed`。如果宿主已发出退出信号，任务因宿主退出而抛错会保留 `running`，留给接管端处理。
 
-接管端启动调度时，`pending` 进入执行队列。对于遗留的 `running`，只有同名任务声明了 `safeToRetry: true` 才会用原标识重新执行，其余记录转为 `unconfirmed`。接管时跳过 `completed`、`skipped` 和 `unconfirmed` 的记录。
+接管端启动调度时，`pending` 进入执行队列。对于遗留的 `running`，只有最后一次执行没有停止请求、且同名任务声明了 `safeToRetry: true`，才会用原标识重新执行。其余记录转为 `unconfirmed`。接管时跳过 `stopped`、`completed`、`skipped` 和 `unconfirmed` 的记录。
+
+## tasks.cancel {#tasks-cancel}
+
+```ts
+callOperation('tasks', 'cancel', { id })
+// Promise<{ data: boolean, version: string }>
+```
+
+`id` 是 [tasks.run](#plans) 返回的任务标识。页面须在 `managementAccess.tasks.cancel` [单独授权](../../guide/management.md)。后台使用 `await call('tasks', 'cancel', { id })` 直接取得布尔值。
+
+- 返回 `true` 表示已保存本次停止请求。框架随后通过本次执行的 `signal` 通知任务。
+- 返回 `false` 表示任务未在运行或已有停止请求。同一次执行中，取消和超时只记录先保存的一次。任务标识无效或任务不存在时，调用会被拒绝。
+
+停止请求不会强制结束任务，也不会撤销已保存的业务记录和待发消息。任务仍在运行时，同组下一项继续等待。收到通知后，可在安全的位置调用 `signal.throwIfAborted()`，或让支持该信号的异步操作抛出以 `signal.reason` 为原因的 `AbortError`，结束后记为 `stopped`。
+
+如果任务已完成工作，正常返回并成功写入完成记录后显示 `completed`。超时后也遵循同一规则。回执丢失时，用 [tasks.detail](#tasks-detail) 核对本次执行的停止请求和最终状态。[试用取消和超时示例](../../examples/extensions/tasks.md#cancel)
 
 ## tasks.detail {#tasks-detail}
 
@@ -217,7 +237,8 @@ type TaskAttempt = {
   startedAt: number
   endedAt: number | null
   durationMs: number | null
-  status: 'running' | 'completed' | 'unconfirmed'
+  status: 'running' | 'stopped' | 'completed' | 'unconfirmed'
+  stopRequest?: { reason: 'cancel' | 'timeout', requestedAt: number }
   progress: TaskProgress | null
   error: string | null
 }
@@ -236,7 +257,8 @@ callOperation('tasks', 'detail', { id })
 | `attempt` | 同一任务标识下的执行序号，从 1 开始 |
 | `startedAt`、`endedAt` | 开始和结束时的 Unix 毫秒时间戳，结束时间未知时为 `null` |
 | `durationMs` | 结束时间减开始时间，单位为毫秒。未记录结束时间或时钟回拨使结果为负时为 `null` |
-| `status` | 本次执行正在运行、已完成或结果待确认 |
+| `status` | 本次执行正在运行、已停止、已完成或结果待确认 |
+| `stopRequest` | 首次停止请求的原因和 Unix 毫秒时间戳。`cancel` 表示手动取消，`timeout` 表示超时。没有请求时省略此字段 |
 | `progress` | 本次执行最后一次成功保存的[进度](#report)，未报告时为 `null` |
 | `error` | 记录到的异常消息，没有已知异常时为 `null` |
 

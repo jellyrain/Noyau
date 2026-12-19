@@ -48,7 +48,7 @@ async function storageFullError(error: unknown) {
   }
 }
 
-type SessionOptions = MigrationOptions & { selectImportFile?(): Promise<string | null> };
+type SessionOptions = MigrationOptions & Pick<ActionContext, 'host'> & { selectImportFile?(): Promise<string | null> };
 
 export function openProduct(product: HostProduct, directory: string, options: SessionOptions = {}) {
   if (!options.upgradeId && !options.upgrading) mkdirSync(directory, { recursive: true });
@@ -69,7 +69,7 @@ export function openProduct(product: HostProduct, directory: string, options: Se
 }
 
 function openSession(product: HostProduct, directory: string, lock: DirectoryLock, options: SessionOptions) {
-  const { selectImportFile } = options;
+  const { host, selectImportFile } = options;
   const maxDraftBytes = product.maxDraftBytes ?? 1024 * 1024;
   if (!Number.isSafeInteger(maxDraftBytes) || maxDraftBytes < 1) throw new RangeError('maxDraftBytes 须为正整数');
   const paused = pausePortableWork(directory, lock, options.portable);
@@ -201,7 +201,7 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
     let settled: Promise<void> | undefined;
     let failure: { error: unknown } | undefined;
     const context: ActionContext = {
-      directory, page: product.page, verificationPage: product.verificationPage, canUpdateInPlace,
+      host, directory, page: product.page, verificationPage: product.verificationPage, canUpdateInPlace,
       signal: shutdown.signal,
       transaction(run) {
         if (!active) return Promise.reject(new Error('模块操作已经结束'));

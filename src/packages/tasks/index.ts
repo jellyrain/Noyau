@@ -1,5 +1,5 @@
 import { InvalidDraft, type Json, type ModuleRuntime, type ProductModule } from '@rain-noyau/extension-contract';
-import { acceptRun, Attempts, claimRun, Requests, runDetail, Runs, RunStatus } from './runs';
+import { acceptRun, Attempts, cancelRun, claimRun, Requests, requestStop, runDetail, Runs, RunStatus, StopRequests } from './runs';
 import { Plans, planOperations, restoredPlanTime, restorePlans, watchPlans, systemClock, type TaskClock } from './plans';
 import { PlanHistory, PlanRevisions } from './plan-history';
 
@@ -20,6 +20,7 @@ export function taskHistoryFields(tags: readonly string[]) {
     'tasks:attempt': {
       runId: tags, attempt: tags, startedAt: tags, endedAt: tags, status: tags, progress: tags, error: tags,
     },
+    'tasks:stopRequest': { attemptId: tags, reason: tags, requestedAt: tags },
     'tasks:request': { runId: tags, group: tags, input: tags, position: tags, started: tags },
   };
 }
@@ -54,12 +55,13 @@ export interface TaskDefinition {
   group?: string | ((input: Json) => string);
   merge?(waiting: Json, incoming: Json): Json | undefined;
   safeToRetry?: boolean;
+  timeoutMs?: number;
   trigger?: TaskTrigger;
   run(context: TaskContext): void | Promise<void>;
 }
 
-async function execute({ task, id, input, attemptId }: NonNullable<ReturnType<typeof claimRun>>,
-  { signal, transaction, call: invoke, shutdownSignal }: ModuleRuntime, clock: TaskClock) {
+async function execute({ task, id, input, attemptId, startedAt }: NonNullable<ReturnType<typeof claimRun>>,
+  { signal, transaction, call: invoke, shutdownSignal }: ModuleRuntime, clock: TaskClock, controllers: Map<string, AbortController>) {
   if (signal.aborted) {
     await transaction(use => {
       use(Runs).update({ $ref: id }, { status: RunStatus.Pending });
@@ -68,8 +70,22 @@ async function execute({ task, id, input, attemptId }: NonNullable<ReturnType<ty
     return;
   }
   let status = RunStatus.Unconfirmed;
+  const controller = new AbortController();
+  controllers.set(attemptId, controller);
+  const taskSignal = AbortSignal.any([shutdownSignal ?? signal, controller.signal]);
   let error: string | null = null;
   let active = true;
+  let cancelTimeout: (() => void) | undefined;
+  function scheduleTimeout(deadline: number) {
+    cancelTimeout = clock.schedule(deadline, () => {
+      if (!active || taskSignal.aborted) return;
+      const now = clock.now();
+      if (now < deadline) return scheduleTimeout(deadline);
+      void transaction(use => requestStop(use, attemptId, 'timeout', now)).then(saved => {
+        if (saved && active) controller.abort();
+      }).catch(error => console.error('任务超时请求未保存', task.name, id, error));
+    });
+  }
   async function report(value: TaskProgress) {
     if (!active) throw new Error('本次任务执行已结束');
     const progress = structuredClone(value);
@@ -78,13 +94,22 @@ async function execute({ task, id, input, attemptId }: NonNullable<ReturnType<ty
   }
   try {
     const call: TaskContext['call'] = (module, operation, input) => invoke(module, operation, input, id);
-    await task.run({ id, input, signal: shutdownSignal ?? signal, call, report });
+    if (task.timeoutMs !== undefined) scheduleTimeout(startedAt + task.timeoutMs);
+    await task.run({ id, input, signal: taskSignal, call, report });
     status = RunStatus.Completed;
   } catch (cause) {
+    const stop = controller.signal;
+    if (stop.aborted && (cause === stop.reason ||
+      (cause instanceof Error && cause.name === 'AbortError' && cause.cause === stop.reason))) {
+      status = RunStatus.Stopped;
+      return;
+    }
     error = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : '任务执行异常';
     throw cause;
   } finally {
+    controllers.delete(attemptId);
     active = false;
+    cancelTimeout?.();
     const endedAt = clock.now();
     const interrupted = signal.aborted && status === RunStatus.Unconfirmed;
     await transaction(use => {
@@ -94,14 +119,15 @@ async function execute({ task, id, input, attemptId }: NonNullable<ReturnType<ty
   }
 }
 
-async function runPending(definitions: ReadonlyMap<string, TaskDefinition>, runtime: ModuleRuntime, clock: TaskClock) {
+async function runPending(definitions: ReadonlyMap<string, TaskDefinition>, runtime: ModuleRuntime, clock: TaskClock,
+  controllers: Map<string, AbortController>) {
   const { signal } = runtime;
   const active = new Set<Promise<void>>();
   try {
     for await (const _ of watchPlans(definitions, runtime, clock)) {
       const run = await runtime.transaction(use => signal.aborted ? undefined : claimRun(use, definitions, clock.now()));
       if (!run) continue;
-      const work = execute(run, runtime, clock).catch(error => {
+      const work = execute(run, runtime, clock, controllers).catch(error => {
         if (error !== signal.reason) console.error('后台任务执行失败', run.task.name, run.id, error);
       }).finally(() => { active.delete(work); });
       active.add(work);
@@ -111,7 +137,8 @@ async function runPending(definitions: ReadonlyMap<string, TaskDefinition>, runt
   }
 }
 
-async function schedule(definitions: ReadonlyMap<string, TaskDefinition>, runtime: ModuleRuntime, clock: TaskClock) {
+async function schedule(definitions: ReadonlyMap<string, TaskDefinition>, runtime: ModuleRuntime, clock: TaskClock,
+  controllers: Map<string, AbortController>) {
   const { signal } = runtime;
   const submissions = new Set<Promise<string>>();
   function submit(task: TaskDefinition, subscription: AbortSignal) {
@@ -124,8 +151,10 @@ async function schedule(definitions: ReadonlyMap<string, TaskDefinition>, runtim
     await runtime.transaction(use => {
       const runs = use(Runs);
       for (const record of runs.get({ status: RunStatus.Running })) {
+        const [last] = use(Attempts).get({ runId: record.$ref }, { orderBy: { attempt: 'desc' }, limit: 1 });
+        const stopRequested = last && use(StopRequests).count({ attemptId: last.$ref }) > 0;
         use(Attempts).update({ runId: record.$ref, status: RunStatus.Running }, { status: RunStatus.Unconfirmed });
-        const retry = definitions.get(record.name)?.safeToRetry === true;
+        const retry = !stopRequested && definitions.get(record.name)?.safeToRetry === true;
         runs.update({ $ref: record.$ref }, { status: retry ? RunStatus.Pending : RunStatus.Unconfirmed });
       }
     });
@@ -141,7 +170,7 @@ async function schedule(definitions: ReadonlyMap<string, TaskDefinition>, runtim
         console.error('无法订阅任务触发条件', task.name, error);
       }
     }
-    await runPending(definitions, runtime, clock);
+    await runPending(definitions, runtime, clock, controllers);
   } finally {
     await Promise.allSettled(submissions);
   }
@@ -155,20 +184,24 @@ const restoredStatus = new Map<string, RunStatus>([
 export function createTasksModule(tasks: readonly TaskDefinition[], { clock = systemClock }: { clock?: TaskClock } = {}): ProductModule {
   const definitions = new Map<string, TaskDefinition>();
   for (const definition of tasks) {
-    const { name, group, merge, safeToRetry, trigger, run } = definition;
+    const { name, group, merge, safeToRetry, timeoutMs, trigger, run } = definition;
     if (!name.trim() || definitions.has(name)) throw new Error('无效或重复的任务名称：' + name);
     if ((trigger !== undefined && typeof trigger !== 'function') || typeof run !== 'function') throw new Error('无效的任务函数或触发条件：' + name);
     if (group !== undefined && typeof group !== 'function' && (typeof group !== 'string' || !group.trim())) {
       throw new Error('无效的任务分组：' + name);
     }
     if (merge !== undefined && typeof merge !== 'function') throw new Error('无效的任务合并规则：' + name);
-    definitions.set(name, { name, group, merge, safeToRetry, trigger, run });
+    if (timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1)) {
+      throw new RangeError('任务超时时间须为正的安全整数毫秒数：' + name);
+    }
+    definitions.set(name, { name, group, merge, safeToRetry, timeoutMs, trigger, run });
   }
 
   const plans = planOperations(definitions, clock);
+  const controllers = new Map<string, AbortController>();
   return {
     id: 'tasks',
-    models: [Runs, Requests, Attempts, Plans, PlanRevisions, PlanHistory],
+    models: [Runs, Requests, Attempts, StopRequests, Plans, PlanRevisions, PlanHistory],
     previewRestore({ model, fields }) {
       if (model === 'tasks:plan') {
         restoredPlanTime(fields, clock.now());
@@ -185,7 +218,15 @@ export function createTasksModule(tasks: readonly TaskDefinition[], { clock = sy
     scheduleRestoredPlans(use) {
       restorePlans(use, clock.now());
     },
-    management: [...Object.keys(plans), 'detail'],
+    management: [...Object.keys(plans), 'detail', 'cancel'],
+    actions: {
+      async cancel(input, { transaction }) {
+        const attemptId = await transaction(use => cancelRun(input, use, clock.now()));
+        if (!attemptId) return false;
+        controllers.get(attemptId)?.abort();
+        return true;
+      },
+    },
     operations: {
       ...plans,
       detail: runDetail,
@@ -193,6 +234,6 @@ export function createTasksModule(tasks: readonly TaskDefinition[], { clock = sy
         return use(Runs).get({}).map(({ $ref, name, status }) => ({ id: $ref, name, status }));
       },
     },
-    background: runtime => schedule(definitions, runtime, clock),
+    background: runtime => schedule(definitions, runtime, clock, controllers),
   };
 }

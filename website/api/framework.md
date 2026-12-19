@@ -149,6 +149,7 @@ import DocIndex from '../.vitepress/theme/DocIndex.vue'
 - [TaskContext.report()](../extensions/tasks/api.md#report) 报告业务阶段和进度
 - [tasks.detail](../extensions/tasks/api.md#tasks-detail) 按任务标识查询每次执行的经过
 - [tasks.sourcePlans](../extensions/tasks/api.md#source-plans) 核对同一任务的来源计划
+- [tasks.cancel](../extensions/tasks/api.md#tasks-cancel) 请求正在运行的任务停止
 - [taskHistoryFields()](../extensions/tasks/api.md#task-history-fields) 备份任务记录
 - [transfer.export](../extensions/transfer/api.md#export) 导出备份
 - [transfer.preview](../extensions/transfer/api.md#preview) 预览导入影响
