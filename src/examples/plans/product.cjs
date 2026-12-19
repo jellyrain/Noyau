@@ -86,7 +86,8 @@ exports.createPlansProduct = function (clock, { channel = inbox, readRelease = l
       return waiting === incoming ? waiting : '全量';
     },
     safeToRetry: true,
-    async run({ id, input, call, signal }) {
+    async run({ id, input, call, signal, report }) {
+      await report({ stage: '读取版本', completed: 0 });
       const { latest, preview } = await readRelease(input, signal);
       const releases = [];
       if (input !== '预览') releases.push({ track: '正式版', version: latest });
@@ -96,6 +97,7 @@ exports.createPlansProduct = function (clock, { channel = inbox, readRelease = l
         return (track === '正式版' ? '发现新版本 ' : '发现预览版 ') + version;
       }).join('，');
       await call('checks', 'save', { runId: id, checkedAt: clock?.now() ?? Date.now(), result, releases });
+      await report({ stage: '已保存检查结果', completed: releases.length, result });
     },
   }], { clock });
   return {
@@ -111,7 +113,7 @@ exports.createPlansProduct = function (clock, { channel = inbox, readRelease = l
       ...(backupFile && { transfer: { export: 'local', preview: 'local', cancelImport: 'local', import: 'local' } }),
       tasks: {
         listPlans: 'local', createPlan: 'local', updatePlan: 'local', deletePlan: 'local',
-        pausePlan: 'local', enablePlan: 'local', run: 'local',
+        pausePlan: 'local', enablePlan: 'local', run: 'local', detail: 'local',
       },
     },
   };

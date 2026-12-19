@@ -89,6 +89,7 @@ type RestoreEffect = 'skipTask' | 'skipMessage' | 'reschedulePlan' | { credentia
 interface ModelSnapshot {
   selectedFile?: string | null
   previewRestore?(record: SnapshotRecord): RestoreEffect | undefined
+  validateReplacement?(records: Iterable<SnapshotRecord>): void
   previewReplacement?(file: string, version: string): {
     token: string, models: Record<string, number>, files: string[]
   }
@@ -110,6 +111,8 @@ interface ModelSnapshot {
 `read()` 按批次迭代所声明模型的记录，每条包含字段及原始引用。`restoreIntoEmpty()` 检查资料目录为空，返回一个逐条写入的函数。写入时保留原始引用，各组业务唯一键字段均须提供，其他省略的字段用模型默认值补齐。缺少键字段或发生键冲突时抛出 `InvalidDraft`。模块操作成功后一起提交，操作抛错时一起回滚。操作结束后，快照接口随事务失效。
 
 同时注册附件模块和 Transfer 时，核心为 Transfer 提供 `withAttachments(records)`。它接收已按标记筛选的快照记录，依次返回这些记录和校验、去重后的原件记录。业务模块只需[声明引用字段及其导出标记](../extensions/transfer/index.md#attachments)。
+
+核心为获准预览的 Transfer 操作提供 `validateReplacement(records)`。[跨资料版本转换](../extensions/transfer/api.md#conversion)后，传入待导入的全部记录和附件原件。该方法在独立内存数据库中按当前模型校验记录及附件，成功返回 `undefined`，资料错误抛出 `InvalidDraft`。预览不会执行恢复回调或影响当前集合。
 
 启用预览后，核心为 Transfer 的对应管理操作分别提供预览、取消和确认方法。桌面端的 `selectedFile` 是宿主选中的文件，取消时为 `null`。独立 Server 省略该字段。`previewReplacement` 关联选定的文件和版本，返回一次性标识、目标模型计数及将移除的其他文件和目录名。`cancelReplacement` 使标识失效。`confirmReplacement` 核对目标资料版本并取回文件和预览时的版本。页面通过 [Transfer 模块操作](../extensions/transfer/api.md#preview) 调用，不会得到宿主文件路径。
 

@@ -19,12 +19,13 @@ async function main() {
   const tasks = createTasksModule([{
     name: 'process-items', safeToRetry: true,
     trigger(submit) { ready.resolve(submit); },
-    async run({ id, signal, call }) {
+    async run({ id, signal, call, report }) {
       calls.push(id);
       const last = await call('progress', 'last', id);
       for (let i = last + 1; i <= 100; i++) {
         await call('progress', 'save', { task: id, last: i });
         items.push(i);
+        if (i % 20 === 0) await report({ stage: '处理', completed: i, total: 100 });
         if (phase === 'start' && i === 60) {
           checkpoint.resolve();
           await once(signal, 'abort');
@@ -33,14 +34,17 @@ async function main() {
       }
     },
   }]);
-  const { read, close } = await openTaskHost({ page, modules: [progress, tasks] }, directory);
+  const { read, call, close } = await openTaskHost({
+    page, modules: [progress, tasks], managementAccess: { tasks: { detail: 'local' } },
+  }, directory);
   const submit = await ready.promise;
   if (phase === 'start') {
     await submit();
     await checkpoint.promise;
   }
   const records = phase === 'start' ? await read('tasks') : await waitForSettledTasks(read);
-  console.log(JSON.stringify({ records, calls, items }));
+  const detail = await call('tasks', 'detail', { id: records[0].id });
+  console.log(JSON.stringify({ records, calls, items, detail }));
   await close();
 }
 

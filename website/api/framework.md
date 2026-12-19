@@ -146,6 +146,8 @@ import DocIndex from '../.vitepress/theme/DocIndex.vue'
 
 - [every()](../extensions/tasks/api.md#every) 按间隔触发任务
 - [tasks.list](../extensions/tasks/api.md#tasks-list) 查询执行结果
+- [TaskContext.report()](../extensions/tasks/api.md#report) 报告业务阶段和进度
+- [tasks.detail](../extensions/tasks/api.md#tasks-detail) 按任务标识查询每次执行的经过
 - [taskHistoryFields()](../extensions/tasks/api.md#task-history-fields) 备份任务记录
 - [transfer.export](../extensions/transfer/api.md#export) 导出备份
 - [transfer.preview](../extensions/transfer/api.md#preview) 预览导入影响

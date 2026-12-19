@@ -46,6 +46,8 @@ test('重复检查同一版本只更新进度，首次发现时向两个目标�
   try {
     const first = await call('tasks', 'run', { name, input: '日常' });
     await waitForSettledTasks(call, t.signal);
+    const { attempts } = await call('tasks', 'detail', { id: first });
+    assert.deepEqual(attempts[0].progress, { stage: '已保存检查结果', completed: 1, result: '发现新版本 2' });
     clock.set('2026-06-01T00:40Z');
     const later = await call('tasks', 'run', { name, input: '日常' });
     assert.notEqual(later, first);
