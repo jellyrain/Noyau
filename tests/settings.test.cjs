@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { randomBytes } = require('node:crypto');
 const { cp, link, mkdir, mkdtemp, readdir, rm, symlink, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const { join } = require('node:path');
@@ -6,6 +7,9 @@ const test = require('node:test');
 const { openProduct } = require('../src/packages/core');
 const { serve } = require('../src/packages/server');
 const { createCredentialsModule } = require('../src/packages/credentials');
+const { createPushModule } = require('../src/packages/push');
+const { createTasksModule } = require('../src/packages/tasks');
+const { createThemeModule } = require('../src/packages/theme');
 const { electron, runHostFixture } = require('./fixtures/run-host.cjs');
 const { settingsProduct, localSettingsProduct } = require('./fixtures/settings-product.cjs');
 
@@ -33,6 +37,314 @@ test('随资料设置尚未保存时返回产品声明的默认值', async t => 
   try {
     assert.equal(await call(session, 'get', { key: 'sort' }), 'updated');
   } finally { await session.close(); }
+});
+
+test('接管时迁移旧版排序，重开后沿用迁移结果，新资料只读默认值', async t => {
+  const root = await directory(t);
+  const data = join(root, 'first');
+  const first = openProduct(settingsProduct(), data, { host: 'desktop' });
+  try {
+    await call(first, 'set', { key: 'sort', value: 'title' });
+    assert.equal(await call(first, 'get', { key: 'sort' }), 'title');
+  } finally { await first.close(); }
+  const product = () => settingsProduct({
+    sort: {
+      scope: 'data', type: 'string', default: 'recent', version: 2,
+      migrate: (value, from) => from + '-' + value,
+    },
+  });
+  for (const host of ['server', 'desktop']) {
+    const next = openProduct(product(), data, { host });
+    try { assert.equal(await call(next, 'get', { key: 'sort' }), '1-title'); }
+    finally { await next.close(); }
+  }
+  const other = openProduct(product(), join(root, 'second'));
+  try {
+    assert.equal(await call(other, 'get', { key: 'sort' }), 'recent');
+    assert.equal(await call(other, 'set', { key: 'sort', value: 'name' }), 'name');
+    assert.equal(await call(other, 'get', { key: 'sort' }), 'name');
+  } finally { await other.close(); }
+});
+
+test('启动前和接管后只迁移一次本机代理、窗口宽度和监听端口', async t => {
+  const root = await directory(t);
+  const local = { product: 'reader', directory: join(root, 'local') };
+  const data = join(root, 'first');
+  const desktop = openProduct(localSettingsProduct(local.directory), data, { host: 'desktop' });
+  try {
+    await call(desktop, 'set', { key: 'width', value: 800 });
+    await call(desktop, 'set', { key: 'proxy', value: 'system' });
+  } finally { await desktop.close(); }
+  const server = openProduct(localSettingsProduct(local.directory), data, { host: 'server' });
+  try { await call(server, 'set', { key: 'port', value: 3211 }); }
+  finally { await server.close(); }
+  const product = () => settingsProduct({
+    proxy: { scope: 'local', type: 'boolean', default: false, version: 2, migrate: value => value === 'system' },
+    width: { scope: 'desktop', type: 'number', default: 700, version: 2, migrate: n => n + 20 },
+    port: { scope: 'server', type: 'number', default: 3000, version: 2, migrate: n => n + 1 },
+  }, local);
+  const second = join(root, 'second');
+  const { modules: [settings], page } = product();
+  const context = { host: 'server', directory: second, page };
+  assert.equal(settings.readLocal('port', context), 3212);
+  assert.throws(() => settings.readLocal('width', context), /运行端/);
+  for (const host of ['desktop', 'server']) {
+    const next = openProduct(product(), second, { host });
+    try {
+      assert.equal(await call(next, 'get', { key: 'proxy' }), true);
+      if (host === 'desktop') assert.equal(await call(next, 'get', { key: 'width' }), 820);
+      else assert.equal(await call(next, 'get', { key: 'port' }), 3212);
+      await call(next, 'set', { key: 'proxy', value: true });
+    } finally { await next.close(); }
+  }
+  assert.equal(settings.readLocal('width', { ...context, host: 'desktop' }), 820);
+  assert.equal(settings.readLocal('proxy', context), true);
+});
+
+test('迁移结果无效或转换抛错时指出具体设置，旧版仍能读回有效值', async t => {
+  const root = await directory(t);
+  const local = { product: 'reader', directory: join(root, 'local') };
+  const data = join(root, 'data');
+  const account = { scope: 'data', type: 'credentialRef', refs: ['first', 'second'], default: 'first' };
+  const old = () => settingsProduct({ account, proxy: { scope: 'local', type: 'string', default: 'direct' },
+    port: { scope: 'server', type: 'number', default: 3000 } }, local);
+  const first = openProduct(old(), data, { host: 'server' });
+  const values = { sort: 'title', account: 'second', proxy: 'system', port: 3211 };
+  try {
+    for (const [key, value] of Object.entries(values)) await call(first, 'set', { key, value });
+  } finally { await first.close(); }
+  const next = settingsProduct({
+    sort: { scope: 'data', type: 'number', default: 0, version: 2, migrate: () => 'not-number' },
+    account: { ...account, version: 2, migrate: () => 'private-token' },
+    proxy: { scope: 'local', type: 'string', default: 'direct', version: 2, migrate() { throw new Error('private-token'); } },
+    port: { scope: 'server', type: 'number', default: 3000, version: 2,
+      migrate: () => 70000, validate: n => n > 65535 ? '端口超出范围' : undefined },
+  }, local);
+  const context = { host: 'server', directory: data, page: next.page };
+  assert.throws(() => next.modules[0].readLocal('port', context), /port.*端口超出范围/);
+  const invalid = openProduct(next, data, { host: 'server' });
+  try {
+    for (const [key, reason] of Object.entries({ sort: /类型/, account: /凭据引用/, port: /端口超出范围/, proxy: /迁移/ })) {
+      const response = await request(invalid, 'get', { key });
+      assert.equal(response.status, 400);
+      const message = await response.text();
+      assert.match(message, reason);
+      assert.ok(message.includes(key));
+      assert.doesNotMatch(message, /private-token/);
+    }
+  } finally { await invalid.close(); }
+  const broken = openProduct(settingsProduct({
+    sort: {
+      scope: 'data', type: 'string', default: 'updated', version: 2, migrate: value => value,
+      validate(value) { if (value === 'title') throw new Error('private-token'); },
+    },
+  }), data);
+  try {
+    const response = await request(broken, 'get', { key: 'sort' });
+    assert.equal(response.status, 400);
+    const message = await response.text();
+    assert.match(message, /校验.*sort/);
+    assert.doesNotMatch(message, /private-token/);
+  } finally { await broken.close(); }
+  const back = openProduct(old(), data, { host: 'server' });
+  try {
+    for (const [key, value] of Object.entries(values)) assert.equal(await call(back, 'get', { key }), value);
+  } finally { await back.close(); }
+});
+
+test('缺少迁移规则或旧版重新打开时提示版本，旧声明无法覆盖已经迁移的偏好', async t => {
+  const root = await directory(t);
+  const local = { product: 'reader', directory: join(root, 'local') };
+  const data = join(root, 'data');
+  const open = options => openProduct(settingsProduct({
+    sort: { scope: 'data', type: 'string', default: 'updated', ...options },
+    proxy: { scope: 'local', type: 'string', default: 'direct', ...options },
+  }, local), data);
+  const keys = ['sort', 'proxy'];
+  const original = open({ version: 2 });
+  try {
+    for (const key of keys) await call(original, 'set', { key, value: 'old' });
+  } finally { await original.close(); }
+  const missing = open({ version: 4 });
+  try {
+    for (const key of keys) {
+      const denied = await request(missing, 'get', { key });
+      assert.equal(denied.status, 400);
+      assert.match(await denied.text(), /缺少.*迁移.*2.*4/);
+    }
+  } finally { await missing.close(); }
+  const current = { version: 4, migrate: (value, from) => value + '-' + from };
+  const updated = open(current);
+  try {
+    for (const key of keys) assert.equal(await call(updated, 'get', { key }), 'old-2');
+  } finally { await updated.close(); }
+  const stale = open({ version: 2 });
+  try {
+    for (const key of keys) {
+      for (const operation of ['get', 'set']) {
+        const denied = await request(stale, operation, { key, value: 'stale' });
+        assert.equal(denied.status, 400);
+        assert.match(await denied.text(), /版本.*4.*2/);
+      }
+    }
+  } finally { await stale.close(); }
+  const next = open(current);
+  try {
+    for (const key of keys) assert.equal(await call(next, 'get', { key }), 'old-2');
+  } finally { await next.close(); }
+});
+
+test('拒绝异步的迁移和校验，保留原值', async t => {
+  const root = await directory(t);
+  const first = openProduct(settingsProduct(), root);
+  try { await call(first, 'set', { key: 'sort', value: 'title' }); }
+  finally { await first.close(); }
+  for (const rule of [
+    { async migrate() { throw new Error('异步转换失败'); } },
+    { validate(value) { if (value === 'title') return Promise.reject(new Error('异步校验失败')); } },
+  ]) {
+    const session = openProduct(settingsProduct({
+      sort: { scope: 'data', type: 'string', default: 'updated', version: 2, migrate: value => value, ...rule },
+    }), root);
+    try {
+      const response = await request(session, 'get', { key: 'sort' });
+      assert.equal(response.status, 400);
+      assert.match(await response.text(), /同步.*sort/);
+    } finally { await session.close(); }
+  }
+  const back = openProduct(settingsProduct(), root);
+  try { assert.equal(await call(back, 'get', { key: 'sort' }), 'title'); }
+  finally { await back.close(); }
+});
+
+test('同一范围内包含较新版本时拒绝整次重置，不丢失其他设置', async t => {
+  const root = await directory(t);
+  const local = { product: 'reader', directory: join(root, 'local') };
+  const data = join(root, 'data');
+  function open(version) {
+    const product = settingsProduct({
+      pageSize: { scope: 'data', type: 'number', default: 10, version },
+      proxy: { scope: 'local', type: 'string', default: 'direct' },
+      timeout: { scope: 'local', type: 'number', default: 300, version },
+    }, local);
+    product.managementAccess.settings.resetData = 'local';
+    product.managementAccess.settings.resetLocal = 'local';
+    return openProduct(product, data);
+  }
+  const values = { sort: 'title', pageSize: 50, proxy: 'system', timeout: 600 };
+  const first = open(2);
+  try {
+    for (const [key, value] of Object.entries(values)) await call(first, 'set', { key, value });
+  } finally { await first.close(); }
+  const old = open(1);
+  try {
+    for (const op of ['resetData', 'resetLocal']) assert.equal((await request(old, op, null)).status, 400);
+  } finally { await old.close(); }
+  const back = open(2);
+  try {
+    for (const [key, value] of Object.entries(values)) assert.equal(await call(back, 'get', { key }), value);
+  } finally { await back.close(); }
+});
+
+test('重置随资料设置只移除已声明的偏好，保留凭据、执行计划、主题选择和推送目标', async t => {
+  const root = await directory(t);
+  const data = join(root, 'data');
+  const old = { scope: 'data', type: 'boolean', default: true };
+  const first = openProduct(settingsProduct({ old }), data);
+  try { await call(first, 'set', { key: 'old', value: false }); }
+  finally { await first.close(); }
+  const key = randomBytes(32);
+  const credentials = createCredentialsModule({ local: { directory: join(root, 'vault'), key: () => key } });
+  const product = settingsProduct({
+    account: { scope: 'data', type: 'credentialRef', refs: ['personal', 'work'], default: 'personal' },
+  });
+  product.modules.push(credentials, createThemeModule({ themes: ['light', 'dark'], defaultTheme: 'light' }),
+    createTasksModule([{ name: '检查', run() {} }]),
+    createPushModule([{ id: 'inbox', availability: () => ({ available: true }), send() {} }], { managed: true }));
+  product.managementAccess.settings.resetData = 'local';
+  product.managementAccess.credentials = { set: 'local' };
+  product.managementAccess.tasks = { createPlan: 'local', listPlans: 'local' };
+  product.managementAccess.push = { configure: 'local', channels: 'local' };
+  const session = openProduct(product, data);
+  async function operation(path, input = null) {
+    const response = await session.handle(new Request('noyau://product/api/modules/' + path, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
+    }), 'local');
+    assert.equal(response.status, 200, path);
+    return (await response.json()).data;
+  }
+  try {
+    await operation('credentials/set', { ref: 'work', value: 'private-token' });
+    await operation('theme/select', 'dark');
+    const plan = await operation('tasks/createPlan', { name: '检查', kind: 'daily', time: '09:00', timeZone: 'UTC' });
+    await operation('push/configure', { channel: 'inbox', target: '值班组' });
+    await call(session, 'set', { key: 'account', value: 'work' });
+    await call(session, 'set', { key: 'sort', value: 'title' });
+    assert.equal(await call(session, 'resetData', null), 2);
+    assert.equal(await call(session, 'resetData', null), 0);
+    assert.equal(await call(session, 'get', { key: 'account' }), 'personal');
+    assert.equal(await call(session, 'get', { key: 'sort' }), 'updated');
+    assert.equal((await credentials.resolve('work')).value, 'private-token');
+    assert.equal(await operation('theme/current'), 'dark');
+    assert.deepEqual(await operation('tasks/listPlans'), [plan]);
+    assert.equal((await operation('push/channels'))[0].target, '值班组');
+  } finally { await session.close(); }
+  const next = openProduct(settingsProduct({ old, sort: { scope: 'data', type: 'string', default: 'created' } }), data);
+  try {
+    assert.equal(await call(next, 'get', { key: 'old' }), false);
+    assert.equal(await call(next, 'get', { key: 'sort' }), 'created');
+  } finally { await next.close(); }
+});
+
+test('四种重置分别授权，两端只能重置适用范围，访客不能借用读写权限', async t => {
+  const root = await directory(t);
+  const local = join(root, 'local');
+  const data = join(root, 'data');
+  function open(host, access) {
+    const entry = localSettingsProduct(local);
+    entry.managementAccess.settings = { get: 'guest', set: 'guest', ...access };
+    return openProduct(entry, data, { host });
+  }
+  const first = open('server');
+  try {
+    for (const [key, value] of Object.entries({ sort: 'title', proxy: 'system', port: 3211 })) {
+      await call(first, 'set', { key, value });
+    }
+    for (const op of ['resetData', 'resetLocal', 'resetServer', 'resetDesktop']) {
+      assert.equal((await request(first, op, null)).status, 403);
+    }
+  } finally { await first.close(); }
+  const grants = { resetData: 'local', resetLocal: 'local', resetDesktop: 'local', resetServer: 'local' };
+  const desktop = open('desktop', grants);
+  try {
+    await call(desktop, 'set', { key: 'width', value: 800 });
+    for (const op of Object.keys(grants)) assert.equal((await request(desktop, op, null, 'guest')).status, 403);
+    assert.equal((await request(desktop, 'resetServer', { host: 'server' })).status, 400);
+    assert.equal(await call(desktop, 'get', { key: 'proxy' }), 'system');
+    assert.equal(await call(desktop, 'resetLocal', null), 1);
+    assert.equal(await call(desktop, 'get', { key: 'proxy' }), 'direct');
+    assert.equal(await call(desktop, 'get', { key: 'sort' }), 'title');
+    assert.equal(await call(desktop, 'get', { key: 'width' }), 800);
+    await call(desktop, 'set', { key: 'proxy', value: 'shared' });
+  } finally { await desktop.close(); }
+  const server = open('server', grants);
+  try {
+    assert.equal((await request(server, 'resetDesktop', { host: 'desktop' })).status, 400);
+    assert.equal(await call(server, 'resetData', null), 1);
+    assert.equal(await call(server, 'get', { key: 'sort' }), 'updated');
+    assert.equal(await call(server, 'get', { key: 'port' }), 3211);
+    assert.equal(await call(server, 'resetServer', null), 1);
+    assert.equal(await call(server, 'get', { key: 'port' }), 3210);
+    assert.equal(await call(server, 'get', { key: 'proxy' }), 'shared');
+  } finally { await server.close(); }
+  const next = open('desktop', { resetDesktop: 'local' });
+  try {
+    assert.equal((await request(next, 'resetLocal', null)).status, 403);
+    assert.equal(await call(next, 'get', { key: 'width' }), 800);
+    assert.equal(await call(next, 'resetDesktop', null), 1);
+    assert.equal(await call(next, 'get', { key: 'width' }), 760);
+    assert.equal(await call(next, 'get', { key: 'proxy' }), 'shared');
+  } finally { await next.close(); }
 });
 
 test('同时打开两份资料时共用本机代理，列表排序各自保留', async t => {
@@ -72,7 +384,7 @@ test('多个进程分别打开不同资料并发保存本机设置，重开后�
   } finally { await next.close(); }
 });
 
-test('本机代理按机器、系统用户和产品隔离，接管与复制资料只带走排序', async t => {
+test('本机代理的读写与重置按机器、系统用户和产品隔离，复制资料只带走排序', async t => {
   const root = await directory(t);
   const first = join(root, 'first');
   const copy = join(root, 'copy');
@@ -83,9 +395,12 @@ test('本机代理按机器、系统用户和产品隔离，接管与复制资�
   t.mock.method(os, 'hostname', () => machine);
   t.mock.method(os, 'userInfo', () => ({ ...user, username }));
   function open(data, product = 'reader') {
-    return openProduct(settingsProduct({
+    const entry = settingsProduct({
       proxy: { scope: 'local', type: 'string', default: 'direct' },
-    }, { product, directory: local }), data);
+    }, { product, directory: local });
+    entry.managementAccess.settings.resetLocal = 'local';
+    entry.managementAccess.settings.resetData = 'local';
+    return openProduct(entry, data);
   }
   const original = open(first);
   try {
@@ -107,11 +422,24 @@ test('本机代理按机器、系统用户和产品隔离，接管与复制资�
   try {
     assert.equal(await call(moved, 'get', { key: 'sort' }), 'title');
     assert.equal(await call(moved, 'get', { key: 'proxy' }), 'other-proxy');
+    assert.equal(await call(moved, 'resetData', null), 1);
+    assert.equal(await call(moved, 'get', { key: 'sort' }), 'updated');
+    assert.equal(await call(moved, 'resetLocal', null), 1);
+    assert.equal(await call(moved, 'get', { key: 'proxy' }), 'direct');
   } finally { await moved.close(); }
   machine = 'home';
+  for (const [name, product] of [['bob', 'reader'], ['alice', 'writer']]) {
+    username = name;
+    const next = open(first, product);
+    try {
+      assert.equal(await call(next, 'get', { key: 'proxy' }), 'other-proxy');
+      assert.equal(await call(next, 'resetLocal', null), 1);
+    } finally { await next.close(); }
+  }
   const back = open(first);
   try {
     assert.equal(await call(back, 'get', { key: 'proxy' }), 'home-proxy');
+    assert.equal(await call(back, 'get', { key: 'sort' }), 'title');
   } finally { await back.close(); }
 });
 
@@ -238,6 +566,15 @@ test('注册时拒绝无效的设置名称、范围、默认值和校验声明',
   assert.throws(() => settingsProduct({ order: { ...normal, default: 3 } }), /类型/);
   assert.throws(() => settingsProduct({ order: { ...normal, validate: true } }), /校验/);
   assert.throws(() => settingsProduct({ order: { ...normal, validate: () => '排序无效' } }), /排序无效/);
+});
+
+test('拒绝无效的设置版本和迁移规则', () => {
+  const sort = { scope: 'data', type: 'string', default: 'updated' };
+  for (const version of [null, '2', 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => settingsProduct({ sort: { ...sort, version } }), /版本.*sort/);
+  }
+  assert.throws(() => settingsProduct({ sort: { ...sort, version: 2, migrate: true } }), /迁移.*sort/);
+  assert.throws(() => settingsProduct({ sort: { ...sort, migrate: value => value } }), /迁移.*sort/);
 });
 
 test('声明本机设置时须提供有效的产品标识和本机目录', () => {
