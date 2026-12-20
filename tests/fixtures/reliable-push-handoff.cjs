@@ -25,7 +25,7 @@ async function main() {
       return { status: 'accepted', receipt: '42' };
     },
   }], { reliable: true });
-  const host = await openTaskHost({ page, modules: [updates, push] }, directory);
+  const host = await openTaskHost({ page, modules: [updates, push], managementAccess: { push: { detail: 'local' } } }, directory);
   try {
     if (phase === 'pending' || phase === 'sending') {
       const [record] = await host.call('updates', 'save', { episode: 6, reminders: [reminder] });
@@ -38,7 +38,8 @@ async function main() {
       await delay(10);
       [record] = await host.read('push');
     }
-    console.log(JSON.stringify({ record, received }));
+    const detail = await host.call('push', 'detail', { id: record.id });
+    console.log(JSON.stringify({ record, received, detail }));
   } finally {
     await host.close();
   }

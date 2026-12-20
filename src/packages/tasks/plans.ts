@@ -1,7 +1,8 @@
 import type { TaskDefinition } from './index';
 import { defineModel, InvalidDraft, json, nullable, type Json, type ModuleRuntime, type ProductModule, type Saved, type UseModel } from '@rain-noyau/extension-contract';
 import { acceptRun, taskGroup } from './runs';
-import { occurrence, readSchedule, scheduleFields } from './calendar';
+import { occurrence, readSchedule, scheduleFields, scheduleView } from './calendar';
+import { PlanHistory, readPlanHistory, recordChange, recordTrigger } from './plan-history';
 
 export interface TaskClock {
   now(): number;
@@ -20,15 +21,21 @@ export const Plans = defineModel('plan', {
   name: '', input: nullable(json({})), ...scheduleFields, enabled: true, catchUp: 'latest', nextAt: 0, lastRunId: '', lastScheduledAt: 0,
 });
 
-function view(record: Saved<typeof Plans.defaults>) {
-  const { $ref, input, nextAt, lastRunId, time, timeZone, weekdays, startAt, intervalMs, ...plan } = record;
-  const result = {
-    ...plan, ...(input !== null && { input }), id: $ref, nextAt: plan.enabled ? nextAt : null,
-    lastRunId: lastRunId || null, lastScheduledAt: lastRunId ? plan.lastScheduledAt : null,
+type Plan = Saved<typeof Plans.defaults>;
+
+function view(record: Plan) {
+  const { $ref, enabled, input, nextAt, lastRunId, lastScheduledAt } = record;
+  return {
+    ...scheduleView($ref, record), ...(input !== null && { input }), nextAt: enabled ? nextAt : null,
+    lastRunId: lastRunId || null, lastScheduledAt: lastRunId ? lastScheduledAt : null,
   };
-  if (plan.kind === 'interval') return { ...result, startAt, intervalMs };
-  if (plan.kind === 'weekly') return { ...result, time, timeZone, weekdays: weekdays.map(Number) };
-  return { ...result, time, timeZone };
+}
+
+function changePlan(use: UseModel, plan: Plan, now: number, changes: Partial<Omit<Plan, '$ref'>>) {
+  use(Plans).update({ $ref: plan.$ref }, changes);
+  const updated = { ...plan, ...changes };
+  recordChange(use, updated, now);
+  return view(updated);
 }
 
 function requestInput(task: TaskDefinition | undefined, input: unknown, fallback: Json = null) {
@@ -62,6 +69,16 @@ function findPlan(input: unknown, use: UseModel) {
 
 export function planOperations(definitions: ReadonlyMap<string, TaskDefinition>, clock: TaskClock): ProductModule['operations'] {
   return {
+    planHistory(input, use) {
+      return readPlanHistory(input, use, clock.now());
+    },
+    sourcePlans(input, use) {
+      if (!input || typeof input !== 'object' || !('id' in input) || typeof input.id !== 'string' || !input.id.trim()) {
+        throw new InvalidDraft('需要任务标识');
+      }
+      return use(PlanHistory).get({ runId: input.id }, { orderBy: { scheduledAt: 'asc' } })
+        .map(({ planId, scheduledAt }) => ({ id: planId, at: scheduledAt }));
+    },
     run(input, use) {
       const task = definitions.get(taskName(input, definitions))!;
       return acceptRun(use, task, (input as { input?: Json }).input);
@@ -72,48 +89,55 @@ export function planOperations(definitions: ReadonlyMap<string, TaskDefinition>,
     createPlan(input, use) {
       const name = taskName(input, definitions);
       const schedule = readSchedule(input);
-      const nextAt = occurrence(schedule, clock.now());
+      const now = clock.now();
+      const nextAt = occurrence(schedule, now);
       const enabled = input && typeof input === 'object' && 'enabled' in input ? input.enabled : true;
       if (typeof enabled !== 'boolean') throw new InvalidDraft('启用状态须为布尔值');
-      return view(use(Plans).create({
+      const plan = use(Plans).create({
         name, ...schedule, input: requestInput(definitions.get(name), input), enabled, nextAt, catchUp: catchUpPolicy(input),
-      }));
+      });
+      recordChange(use, plan, now);
+      return view(plan);
     },
     updatePlan(input, use) {
       const plan = findPlan(input, use);
       const schedule = readSchedule(input);
-      const changes = {
+      const now = clock.now();
+      return changePlan(use, plan, now, {
         ...schedule, input: requestInput(definitions.get(plan.name), input, plan.input),
-        nextAt: occurrence(schedule, clock.now()), catchUp: catchUpPolicy(input, plan.catchUp),
-      };
-      use(Plans).update({ $ref: plan.$ref }, changes);
-      return view({ ...plan, ...changes });
+        nextAt: occurrence(schedule, now), catchUp: catchUpPolicy(input, plan.catchUp),
+      });
     },
     pausePlan(input, use) {
       const plan = findPlan(input, use);
-      use(Plans).update({ $ref: plan.$ref }, { enabled: false });
-      return view({ ...plan, enabled: false });
+      return changePlan(use, plan, clock.now(), { enabled: false });
     },
     enablePlan(input, use) {
       const plan = findPlan(input, use);
       if (plan.enabled) return view(plan);
-      const changes = { enabled: true, nextAt: occurrence(plan, clock.now()) };
-      use(Plans).update({ $ref: plan.$ref }, changes);
-      return view({ ...plan, ...changes });
+      const now = clock.now();
+      return changePlan(use, plan, now, { enabled: true, nextAt: occurrence(plan, now) });
     },
     deletePlan(input, use) {
       const plan = findPlan(input, use);
+      recordChange(use, plan, clock.now(), true);
       return use(Plans).remove({ $ref: plan.$ref }) === 1;
     },
   };
 }
 
+export function restoredPlanTime(plan: Record<string, Json>, now: number) {
+  const weekdays = Array.isArray(plan.weekdays) ? plan.weekdays.map(Number) : [];
+  const schedule = readSchedule({ ...plan, weekdays });
+  catchUpPolicy(plan);
+  return occurrence(schedule, now);
+}
+
 export function restorePlans(use: UseModel, now: number) {
   const plans = use(Plans);
   for (const plan of plans.get({})) {
-    const schedule = readSchedule({ ...plan, weekdays: plan.weekdays.map(Number) });
-    catchUpPolicy(plan);
-    plans.update({ $ref: plan.$ref }, { nextAt: occurrence(schedule, now) });
+    plans.update({ $ref: plan.$ref }, { nextAt: restoredPlanTime(plan, now) });
+    recordChange(use, plan, now);
   }
 }
 
@@ -131,9 +155,9 @@ function advancePlans(use: UseModel, definitions: ReadonlyMap<string, TaskDefini
       const onTime = lastScheduledAt === now ||
         (scheduledAt <= nextAt && lastScheduledAt === nextAt && now - nextAt < timerToleranceMs);
       nextAt = occurrence(plan, now);
-      const run = plan.catchUp === 'latest' || onTime
-        ? { lastRunId: acceptRun(use, task, plan.input), lastScheduledAt } : {};
-      plans.update({ $ref: plan.$ref }, { nextAt, ...run });
+      const lastRunId = plan.catchUp === 'latest' || onTime ? acceptRun(use, task, plan.input) : null;
+      recordTrigger(use, plan, lastScheduledAt, now, onTime, lastRunId);
+      plans.update({ $ref: plan.$ref }, { nextAt, ...(lastRunId && { lastRunId, lastScheduledAt }) });
     }
     earliest = Math.min(earliest, nextAt);
   }

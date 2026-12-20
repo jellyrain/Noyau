@@ -35,8 +35,8 @@ async function setup(t) {
     const key = randomBytes(32);
     return { directory: join(root, name + '-vault'), key: () => key };
   }
-  function open(name, grants = access, vault = local(name), external, confirmImport = false) {
-    const product = migrationProduct(file, vault, address, external, grants, confirmImport);
+  function open(name, grants = access, vault = local(name), external, transfer) {
+    const product = migrationProduct(file, vault, address, external, grants, transfer);
     const session = openProduct(product, join(root, name));
     sessions.push(session);
     return async (path, input = null, entry = 'local') => {
@@ -228,7 +228,7 @@ test('预览只区分可迁移凭据和引用，取消、口令错误或本机�
   await source('credentials/set', { ref: 'spare', value: 'private-hidden' });
   await source('transfer/exportCredentials', selection);
   const grants = { preview: 'local', cancelImport: 'local', import: 'local' };
-  const target = open('target', grants, undefined, undefined, true);
+  const target = open('target', grants, undefined, undefined, { confirmImport: true });
   await target('credentials/set', { ref: 'bot', value: 'private-old' });
   const send = () => target('push/send', { channel: 'example', target: '群', message: '检查授权' });
   const preview = () => target('transfer/preview', { passphrase });
@@ -257,6 +257,34 @@ test('预览只区分可迁移凭据和引用，取消、口令错误或本机�
   assert.deepEqual(received, ['Bearer private-old', 'Bearer private-old', 'Bearer private-later', 'Bearer private-new']);
 });
 
+test('跨版本恢复加密包只转换凭据引用，确认后使用迁移的本机凭据', async t => {
+  const { open, received } = await setup(t);
+  const source = open('source');
+  await source('credentials/set', { ref: 'bot', value: 'private-new' });
+  await source('transfer/exportCredentials', selection);
+  const step = {
+    required: { 'credentials:credential': ['ref'] },
+    convert(records) {
+      assert.doesNotMatch(JSON.stringify(records), /private-new/);
+      return records;
+    },
+  };
+  const target = open('target', { preview: 'local', import: 'local' }, undefined, undefined, {
+    confirmImport: true, dataVersion: 2, conversion: { steps: { 1: step }, previewFields: {} },
+  });
+  await target('credentials/set', { ref: 'bot', value: 'private-old' });
+  const preview = await target('transfer/preview', { passphrase });
+  assert.deepEqual(preview.credentials, { included: ['bot'], referencesOnly: [] });
+  assert.doesNotMatch(JSON.stringify(preview), /private/);
+  const send = () => target('push/send', { channel: 'example', target: '群', message: '检查授权' });
+  await assert.rejects(target('transfer/import', { token: preview.token, passphrase: '错误' }), /口令/);
+  await send();
+  const { token } = await target('transfer/preview', { passphrase });
+  assert.equal(await target('transfer/import', { token, passphrase }), 1);
+  await send();
+  assert.deepEqual(received, ['Bearer private-old', 'Bearer private-new']);
+});
+
 test('加密包含非法凭据引用或孤立代理项时，预览与直接导入都拒绝且不暴露内容', async t => {
   const { open, root, file } = await setup(t);
   const { createTransferModule } = require('../src/packages/transfer');
@@ -269,7 +297,7 @@ test('加密包含非法凭据引用或孤立代理项时，预览与直接导�
       createTransferModule({ product: 'notify', credentials: true, file, defaultTags: [], fields: {} }),
     ],
   }, join(root, 'source'), 0);
-  const preview = open('preview', { preview: 'local' }, undefined, undefined, true);
+  const preview = open('preview', { preview: 'local' }, undefined, undefined, { confirmImport: true });
   const direct = open('direct', { import: 'local' });
   try {
     for (entry of [

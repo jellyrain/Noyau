@@ -218,6 +218,145 @@ if (preview) {
 [查看预览和口令参数](../../extensions/transfer/api.md#preview) · [在最小笔记中导出并读回附件](../features.md#transfer)
 
 
+## 确认恢复旧版已读进度 {#conversion}
+
+旧版从 0 开始记录章节序号，新版从 1 开始显示已读章数。试着只导出「已读」，然后在已有收藏的新版产品中预览这个包。你可以取消、确认整份替换，或模拟预览后又保存了一条收藏。
+
+在装好 Transfer 的[记事页项目](../notepad.md)中，新建以下文件，保留原有 `ui` 目录。脚本启动两个只供本机访问的独立 Server，用临时目录隔开两份示例资料，结束时清理临时目录。
+
+```js [preview.cjs]
+const { mkdtemp, rm } = require('node:fs/promises')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
+const { createInterface } = require('node:readline/promises')
+const { serve } = require('@rain-noyau/server')
+const { defineModel, InvalidDraft } = require('@rain-noyau/extension-contract')
+const { createTransferModule } = require('@rain-noyau/transfer')
+
+const conversion = {
+  steps: {
+    1: {
+      required: { 'library:reading': ['title', 'chapter'] },
+      convert(records) {
+        return records.map(row => {
+          if (row.model !== 'library:reading') return row
+          const { title, chapter } = row.fields
+          if (!Number.isSafeInteger(chapter) || chapter < 0) {
+            throw new InvalidDraft('章节序号应为非负整数')
+          }
+          return { ...row, fields: { title, progress: chapter + 1 } }
+        })
+      },
+    },
+  },
+  previewFields: {
+    'library:reading': ['title', 'progress'],
+    'library:favorite': ['title'],
+  },
+}
+
+function product(file, dataVersion) {
+  const old = dataVersion === 1
+  const Reading = defineModel('reading', old ? { title: '', chapter: 0 } : { title: '', progress: 0 })
+  const Favorite = defineModel('favorite', { title: '' })
+  const library = {
+    id: 'library',
+    models: [Reading, Favorite],
+    operations: {
+      read(input, use) { return use(Reading).create(input) },
+      star(input, use) { return use(Favorite).create(input) },
+      favorites(_, use) { return use(Favorite).get({}).map(row => row.title) },
+      progress(_, use) { return use(Reading).get({}).map(row => row.progress) },
+    },
+  }
+  const transfer = createTransferModule({
+    product: 'books', file, dataVersion, defaultTags: ['已读'],
+    confirmImport: true, conversion: old ? undefined : conversion,
+    fields: {
+      'library:reading': { title: ['已读', '目录'], [old ? 'chapter' : 'progress']: ['已读'] },
+      'library:favorite': { title: ['收藏'] },
+    },
+  })
+  return {
+    page: join(__dirname, 'ui'), modules: [library, transfer],
+    managementAccess: { transfer: { preview: 'local', cancelImport: 'local', import: 'local' } },
+  }
+}
+
+async function call(server, path, input = null) {
+  const response = await fetch(server.url + '/api/modules/' + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  })
+  if (!response.ok) throw Object.assign(new Error(await response.text()), { status: response.status })
+  return (await response.json()).data
+}
+
+async function restore(target, terminal) {
+  let simulateChange = process.argv.includes('--change')
+  while (true) {
+    const { token, conversion } = await call(target, 'transfer/preview')
+    console.log('将恢复', conversion.incoming.map(row => row.fields))
+    console.log('将移除', conversion.removed.map(row => row.fields.title))
+    const choice = await terminal.question('整份替换？输入 yes 确认，其他输入取消：')
+    if (choice !== 'yes') {
+      await call(target, 'transfer/cancelImport', { token })
+      return
+    }
+    if (simulateChange) {
+      await call(target, 'library/star', { title: '太阳' })
+      simulateChange = false
+    }
+    try {
+      await call(target, 'transfer/import', { token })
+      return
+    } catch (error) {
+      if (error.status !== 409) throw error
+      console.log(error.message)
+    }
+  }
+}
+
+async function main() {
+  const root = await mkdtemp(join(tmpdir(), 'books-'))
+  const file = join(root, 'books.jsonl')
+  const terminal = createInterface({ input: process.stdin, output: process.stdout })
+  let source, target
+  try {
+    source = await serve(product(file, 1), join(root, 'old'), 0)
+    target = await serve(product(file, 2), join(root, 'new'), 0)
+    await call(source, 'library/read', { title: '星空', chapter: 6 })
+    await call(source, 'transfer/export', ['已读'])
+    await call(target, 'library/star', { title: '月亮' })
+    await restore(target, terminal)
+    console.log('已读章数', await call(target, 'library/progress'))
+    console.log('现有收藏', await call(target, 'library/favorites'))
+  } finally {
+    terminal.close()
+    await source?.close()
+    await target?.close()
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
+main().catch(console.error)
+```
+
+运行 `node preview.cjs`。核对进度和收藏后输入 `yes`，预期输出如下。
+
+```text
+将恢复 [ { title: '星空', progress: 7 } ]
+将移除 [ '月亮' ]
+整份替换？输入 yes 确认，其他输入取消：yes
+已读章数 [ 7 ]
+现有收藏 []
+```
+
+重新运行，直接按回车取消。已读章数仍是 `[]`，收藏仍有「月亮」。
+
+再运行 `node preview.cjs --change`。第一次输入 `yes` 后，示例在提交确认前新增「太阳」。运行端返回 409，提示「目标资料已变化，请重新预览并确认」。示例重新预览，这次将移除两条收藏。按回车可以保留两条收藏，只有再次输入 `yes` 才会整份替换。实际页面应同时展示[预览结果](../../extensions/transfer/api.md#preview)中的附件、其他文件、凭据引用、跳过的工作和重新安排的计划。
+
+把导出时的 `['已读']` 改为 `['目录']` 再运行。旧包里只有书名，预览会提示「资料版本 v1 缺少必需字段：library:reading.chapter」。产品只能用包中实际导出的字段转换。若需要直接升级整份原资料目录，请参阅[资料迁移](../../guide/migration.md)。
+
 ## 按条件导出和确认替换
 
 下面的 TypeScript 片段可以分别接入产品入口和前端项目。字段标记由运行端决定，选择哪些标记和凭据则由用户决定。
@@ -286,6 +425,12 @@ type Contents = {
   attachments: number
 }
 type Preview = {
+  conversion?: {
+    from: number
+    to: number
+    incoming: import('@rain-noyau/extension-contract').SnapshotRecord[]
+    removed: import('@rain-noyau/extension-contract').SnapshotRecord[]
+  }
   token: string
   encrypted: boolean
   credentials: { included: string[], referencesOnly: string[] }

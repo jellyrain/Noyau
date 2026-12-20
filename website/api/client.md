@@ -20,9 +20,29 @@ function callOperation<Result extends Json = Json>(
 
 参阅 [system 内置模块](./system-access.md) 查看本机设置和访客验证的操作名。
 
+## watchOperation() {#watch-operation}
+
+从 `@rain-noyau/extension-contract/client` 导入。在产品页面[订阅读取操作](./product-entry.md#声明可订阅的读取操作)，桌面 App 与独立 Server 使用同一种调用方式。
+
+```ts
+function watchOperation<Result extends Json = Json>(
+  module: string, operation: string, signal: AbortSignal, input?: Json
+): AsyncGenerator<Result>
+```
+
+- `module` 是模块标识，`operation` 是模块列入 `observable` 的读取操作名。订阅与查询使用相同的访问权限。
+- `signal` 来自 `AbortController`。调用 `abort()` 会中止等待并结束迭代。切换查询条件时，先停止旧订阅，再用新的控制器订阅。
+- `input` 是操作列入 `observableInputs` 后可以接收的 JSON 参数，省略时为 `null`。参数会编码到请求 URL 中，请勿传入敏感信息。
+
+用 `for await...of` 依次取得查询的 `data`。首次返回当前值，之后在模块有已提交的变化时重新读取。即使筛选后的结果恰好相同，也可能再次返回。每次都用完整结果更新页面。
+
+网络中断、请求超时或收到 5xx 响应时自动重试，恢复后直接读取最新状态。客户端不会补发断线期间的每次变化。收到 4xx 响应时迭代抛出 [OperationError](#operation-error)，请核对参数或访问权限后再订阅。
+
+[示例 · 同时订阅任务进度和推送状态](../examples/update-reminders.md#subscribe)
+
 ## OperationError {#operation-error}
 
-从 `@rain-noyau/extension-contract/client` 导入。`callOperation()` 收到失败的 HTTP 响应时抛出此错误。
+从 `@rain-noyau/extension-contract/client` 导入。`callOperation()` 收到失败的 HTTP 响应或 `watchOperation()` 收到 4xx 响应时抛出此错误。
 
 | 属性 | 类型 | 含义 |
 | --- | --- | --- |

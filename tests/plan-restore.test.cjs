@@ -12,6 +12,39 @@ const { planClock } = require('./fixtures/plan-clock.cjs');
 const { request, waitForSettledTasks } = require('./fixtures/task-host.cjs');
 const { serve } = require('../src/packages/server');
 
+test('只恢复计划时对过去显示无法判断，从恢复起记录暂停的安排', async t => {
+  const { openTaskHost } = require('./fixtures/task-host.cjs');
+  const root = mkdtempSync(join(tmpdir(), 'noyau-plan-only-'));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+  const clock = planClock('2026-06-01T00:30Z');
+  const tags = ['计划'];
+  const product = createPlansProduct(clock);
+  product.modules.push(createTransferModule({
+    product: 'plans', file: join(root, 'plans.jsonl'), defaultTags: tags,
+    fields: { 'tasks:plan': taskHistoryFields(tags)['tasks:plan'] },
+  }));
+  const source = await openTaskHost(product, join(root, 'source'));
+  let plan;
+  try {
+    plan = await source.call('tasks', 'createPlan', {
+      name: '检查更新', kind: 'daily', time: '09:00', timeZone: 'Asia/Shanghai', enabled: false,
+    });
+    clock.set('2026-06-01T02:00Z');
+    await source.call('transfer', 'export');
+  } finally { await source.close(); }
+  const target = await openTaskHost(product, join(root, 'target'));
+  try {
+    await target.call('transfer', 'import');
+    clock.set('2026-06-02T02:00Z');
+    const history = at => target.call('tasks', 'planHistory', { id: plan.id, at: Date.parse(at) });
+    assert.deepEqual(await history('2026-06-01T01:00Z'), {
+      plan: null, due: null, scheduledAt: null, acceptedAt: null, runId: null, status: 'unknown', reason: 'noHistory',
+    });
+    assert.equal((await history('2026-06-02T01:00Z')).reason, 'paused');
+    assert.deepEqual(await target.read('tasks'), []);
+  } finally { await target.close(); }
+});
+
 test('原目录接管沿用任务标识并补跑，恢复同一备份保留历史，跳过旧工作，从未来开始', { timeout: 10000 }, async t => {
   const root = mkdtempSync(join(tmpdir(), 'noyau-plan-restore-'));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
@@ -92,6 +125,12 @@ test('原目录接管沿用任务标识并补跑，恢复同一备份保留历�
     const plans = await call('tasks', 'listPlans');
     assert.deepEqual(plans.find(row => row.enabled), { ...plan, nextAt: Date.parse('2026-06-05T01:00Z') });
     assert.equal(plans.find(row => !row.enabled).nextAt, null);
+    const history = (id, at) => call('tasks', 'planHistory', { id, at });
+    const beforeBackup = await history(plan.id, plan.lastScheduledAt);
+    assert.equal(beforeBackup.runId, completed.id);
+    assert.equal(beforeBackup.status, 'onTime');
+    assert.equal((await history(plans.find(row => !row.enabled).id, plan.lastScheduledAt)).reason, 'paused');
+    assert.equal((await history(plan.id, resumed.lastScheduledAt)).status, 'unknown');
     t.diagnostic('接管与恢复对照 ' + JSON.stringify({ original, restored, plans }));
     await server.close();
     server = await serve(product, directory, 0);

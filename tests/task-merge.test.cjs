@@ -39,7 +39,7 @@ function open(t, tasks) {
   session = openProduct({
     page, modules: [checks, createTasksModule(tasks, { clock })],
     managementAccess: { tasks: { run: 'local', createPlan: 'local', updatePlan: 'local', listPlans: 'local',
-      pausePlan: 'local', deletePlan: 'local' } },
+      pausePlan: 'local', deletePlan: 'local', planHistory: 'local', sourcePlans: 'local' } },
   }, directory);
   async function call(module, operation = 'list', input = null, expected = 200) {
     const response = await session.handle(new Request('http://product/api/modules/' + module + '/' + operation, {
@@ -126,6 +126,16 @@ test('就绪时两条到期计划并入已有手动检查，共用最早的任�
   assert.deepEqual(plans.map(row => row.nextAt), Array(2).fill(Date.parse('2026-06-02T01:00Z')));
   assert.deepEqual(await waitForSettledTasks(call, t.signal), [{ name, id, status: 'completed' }]);
   assert.deepEqual(await call('checks'), [[id, '丁、丙、甲']]);
+  for (const plan of [first, second]) {
+    await call('tasks', 'deletePlan', { id: plan.id });
+    const history = await call('tasks', 'planHistory', { id: plan.id, at: plan.nextAt });
+    assert.equal(history.runId, id);
+    assert.equal(history.plan.id, plan.id);
+  }
+  assert.deepEqual(new Set(await call('tasks', 'sourcePlans', { id })), new Set([
+    { id: first.id, at: first.nextAt }, { id: second.id, at: second.nextAt },
+  ]));
+  assert.deepEqual(await call('tasks'), [{ name, id, status: 'completed' }]);
 });
 
 test('等待和执行期间分别强退再换端，安全重试沿用原内容，新触发只并入等待任务', { timeout: 150000 }, async t => {

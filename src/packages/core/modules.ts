@@ -1,7 +1,7 @@
 import type { ManagementAccess, Model, ModuleAction, Operation, ProductEntry, ProductModule } from '@rain-noyau/extension-contract';
 import { ModuleObservation } from './observation';
 
-const moduleId = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
+export const moduleId = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 
 export type RegisteredOperation = { transaction: Operation } | { action: ModuleAction };
 
@@ -59,6 +59,10 @@ export function registerModules({ modules, managementAccess = {} }: ProductEntry
       const operation = operations.get(name);
       if (!operation || !('transaction' in operation)) throw new Error('未注册的可订阅操作：' + module.id + '/' + name);
     }
+    const inputs = new Set(module.observableInputs);
+    for (const name of inputs) {
+      if (!observable.has(name)) throw new Error('未声明为可订阅操作：' + module.id + '/' + name);
+    }
     registry.set(module.id, {
       id: module.id, operations, models, snapshotModels: new Set(module.snapshotModels),
       management,
@@ -72,7 +76,7 @@ export function registerModules({ modules, managementAccess = {} }: ProductEntry
       prepareCredentials: module.id === 'credentials' ? module.prepareCredentials : undefined,
       exportCredentials: module.id === 'credentials' ? module.exportCredentials : undefined,
       registerPush: module.id === 'push' ? module.registerPush : undefined,
-      observation: observable.size ? new ModuleObservation(observable) : undefined,
+      observation: observable.size ? new ModuleObservation(observable, inputs) : undefined,
     });
   }
   for (const module of modules) {
