@@ -40,7 +40,7 @@ node server.cjs
 在运行 Server 的终端按 `Ctrl+C`，等命令提示符重新出现。在同一个项目目录中安装桌面端并启动。
 
 ```sh
-pnpm add --save-exact @rain-noyau/desktop@0.7.1
+pnpm add --save-exact @rain-noyau/desktop@0.8.0
 pnpm add -D --save-exact electron@45.5.0
 pnpm exec install-electron
 pnpm exec electron desktop.cjs

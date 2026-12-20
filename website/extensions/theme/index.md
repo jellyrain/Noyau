@@ -7,7 +7,7 @@
 ## 安装 {#安装}
 
 ```sh
-pnpm add --save-exact @rain-noyau/theme@0.7.1
+pnpm add --save-exact @rain-noyau/theme@0.8.0
 ```
 
 ## 注册模块 {#接入自己的产品}

@@ -25,7 +25,7 @@ node src/examples/photos/run.cjs
 在产品项目根目录安装与宿主版本一致的扩展包。
 
 ```sh
-pnpm add --save-exact @rain-noyau/attachments@0.7.1
+pnpm add --save-exact @rain-noyau/attachments@0.8.0
 ```
 
 在共享产品入口中注册附件扩展。以下示例为新模型声明 `photo` 字段。已有资料需要先[安排迁移](../../api/session.md#migration)，为历史记录填入有效引用，或使用可空字段并显式写入 `null`。

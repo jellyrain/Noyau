@@ -7,7 +7,7 @@
 沿用记事页的 `server.cjs` 和 `desktop.cjs`。在产品根目录安装与宿主版本一致的主题包，再安装用于构建示例页面的 Vite。[记事页](../notepad.md)
 
 ```sh
-pnpm add --save-exact @rain-noyau/theme@0.7.1
+pnpm add --save-exact @rain-noyau/theme@0.8.0
 pnpm add -D vite
 ```
 

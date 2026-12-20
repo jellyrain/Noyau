@@ -151,7 +151,7 @@ tar -xzf 1.0.0/hello-1.0.0-server-ubuntu-x64.tar.gz
 
 ### 在运行中下载，再安排停服 {#online}
 
-想让用户在停服前就拿到新版，请在生成两个版本前完成下面的改动。在项目目录执行 `pnpm add --save-exact @rain-noyau/updates@0.7.1`。在 `release.cjs` 读取 `version` 后，加入下面的代码。
+想让用户在停服前就拿到新版，请在生成两个版本前完成下面的改动。在项目目录执行 `pnpm add --save-exact @rain-noyau/updates@0.8.0`。在 `release.cjs` 读取 `version` 后，加入下面的代码。
 
 ```js
 const { homedir } = require('node:os')
