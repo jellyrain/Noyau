@@ -30,7 +30,7 @@ node src/examples/desktop-push/index.cjs
 在产品目录安装与运行端版本一致的包。
 
 ```sh
-pnpm add --save-exact @rain-noyau/push@0.7.1 @rain-noyau/push-desktop@0.7.1
+pnpm add --save-exact @rain-noyau/push@0.8.0 @rain-noyau/push-desktop@0.8.0
 ```
 
 在共享产品入口中创建一个渠道实例。把它放进 `createPushModule()` 的渠道数组，同时赋给产品入口的 `notifications`。桌面宿主用它关联本次打开的主窗口，独立 Server 无需装载 Electron。

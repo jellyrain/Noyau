@@ -9,7 +9,7 @@
 只使用模型读写的产品可以跳过这一步。需要记录日志时，在产品根目录安装提供 `/logs` 入口的 `@rain-noyau/core`，版本与运行端保持一致。
 
 ```sh
-pnpm add --save-exact @rain-noyau/core
+pnpm add --save-exact @rain-noyau/core@0.8.0
 ```
 
 将下面的 `logs` 和 `scan` 加到[产品入口](../../guide/product-entry.md)的 `modules` 中。每次运行端启动后台工作，`scan` 都会写入一条事件。

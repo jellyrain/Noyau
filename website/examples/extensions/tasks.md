@@ -9,7 +9,7 @@
 在[记事页](../notepad.md)的项目根目录安装 Tasks。记事页已经安装了用来声明模型的 `extension-contract`。
 
 ```sh
-pnpm add --save-exact @rain-noyau/tasks@0.7.1
+pnpm add --save-exact @rain-noyau/tasks@0.8.0
 ```
 
 将 `product.cjs` 改为以下内容。`journal` 模块负责保存和读取记录。任务调用同一个保存操作，把本次触发的标识写入记录。

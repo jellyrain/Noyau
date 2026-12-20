@@ -7,7 +7,7 @@
 ## 安装 {#安装}
 
 ```sh
-pnpm add --save-exact @rain-noyau/transfer@0.7.1 @rain-noyau/extension-contract@0.7.1
+pnpm add --save-exact @rain-noyau/transfer@0.8.0 @rain-noyau/extension-contract@0.8.0
 ```
 
 ## 注册模块 {#接入自己的产品}

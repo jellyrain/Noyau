@@ -7,7 +7,7 @@
 ## 安装运行端和客户端
 
 ```sh
-pnpm add --save-exact @rain-noyau/server@0.7.1 @rain-noyau/extension-contract@0.7.1
+pnpm add --save-exact @rain-noyau/server@0.8.0 @rain-noyau/extension-contract@0.8.0
 ```
 
 `server` 负责提供页面和业务接口。前端从 `@rain-noyau/extension-contract/client` 导入 [`callOperation()`](../api/client.md#call-operation)，通过模块标识和操作名发起请求。

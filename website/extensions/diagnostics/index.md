@@ -7,7 +7,7 @@
 在产品根目录安装与运行端版本一致的核心包和[后台任务](../tasks/index.md)。已经注册任务的产品只需把 `diagnostics` 加到 `modules` 中。
 
 ```sh
-pnpm add --save-exact @rain-noyau/core @rain-noyau/tasks
+pnpm add --save-exact @rain-noyau/core@0.8.0 @rain-noyau/tasks@0.8.0
 ```
 
 ```js [product.cjs]

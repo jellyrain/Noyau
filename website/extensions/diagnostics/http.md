@@ -12,7 +12,7 @@
 ```json
 {
   "data": { "file": "diagnostics-bc790c4a-b9d7-4c49-9a5f-6c172e3b1b16.json" },
-  "version": "0.1.0"
+  "version": "0.8.0"
 }
 ```
 

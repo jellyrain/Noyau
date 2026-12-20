@@ -7,7 +7,7 @@
 ## 安装 {#安装}
 
 ```sh
-pnpm add --save-exact @rain-noyau/push@0.7.1 @rain-noyau/push-qq-onebot@0.7.1
+pnpm add --save-exact @rain-noyau/push@0.8.0 @rain-noyau/push-qq-onebot@0.8.0
 ```
 
 ## 注册渠道 {#接入自己的产品}
