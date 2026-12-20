@@ -7,7 +7,7 @@
 在产品目录中将 `@rain-noyau/core` 加入运行依赖，版本与两端保持一致。使用包含 `/settings` 入口的版本。只需要原有读写功能时，可以跳过这一步。
 
 ```sh
-pnpm add --save-exact @rain-noyau/core
+pnpm add --save-exact @rain-noyau/core@0.8.0
 ```
 
 从 `@rain-noyau/core/settings` 导入 `createSettingsModule`，将返回值放入[产品入口](../../guide/product-entry.md)的 `modules`。

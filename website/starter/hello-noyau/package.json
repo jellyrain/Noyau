@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "dependencies": {
-    "@rain-noyau/extension-contract": "0.7.1",
-    "@rain-noyau/server": "0.7.1"
+    "@rain-noyau/extension-contract": "0.8.0",
+    "@rain-noyau/server": "0.8.0"
   }
 }

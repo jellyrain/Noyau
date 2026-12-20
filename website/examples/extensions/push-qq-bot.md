@@ -40,7 +40,7 @@ node src/examples/qq-bot/index.cjs
 在产品目录安装与运行端版本一致的扩展包。
 
 ```sh
-pnpm add --save-exact @rain-noyau/push@0.7.1 @rain-noyau/push-qq-bot@0.7.1 @rain-noyau/credentials@0.7.1
+pnpm add --save-exact @rain-noyau/push@0.8.0 @rain-noyau/push-qq-bot@0.8.0 @rain-noyau/credentials@0.8.0
 ```
 
 在共享产品入口列出允许使用的应用标识和凭据引用。把示例标识 `10001` 换成产品的 AppID，在运行端的[凭据来源](../../extensions/credentials/index.md)中为引用 `notice` 提供 AppSecret。以下示例从宿主已经提供的 `QQ_APP_SECRET` 读取密钥。密钥只在后台使用。

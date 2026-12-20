@@ -95,7 +95,7 @@ console.log(await response.json())
     "name": "record-uptime",
     "status": "completed"
   }],
-  "version": "0.7.1"
+  "version": "0.8.0"
 }
 ```
 
@@ -119,7 +119,7 @@ console.log(await response.json())
 
 ```json
 {
-  "version": "0.7.1",
+  "version": "0.8.0",
   "data": {
     "id": "push:delivery/44d89cb3-e57f-43a7-87a6-0d1b1cc18a32",
     "channel": "inbox",

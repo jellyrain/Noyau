@@ -14,7 +14,7 @@
   "data": [
     { "time": 1789558800000, "module": "scan", "level": "warn", "message": "检查超时" }
   ],
-  "version": "0.1.0"
+  "version": "0.8.0"
 }
 ```
 
