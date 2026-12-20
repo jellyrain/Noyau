@@ -44,6 +44,7 @@ interface ProductModule {
   actions?: Readonly<Record<string, ModuleAction>>
   management?: readonly string[]
   observable?: readonly string[]
+  observableInputs?: readonly string[]
   background?(runtime: ModuleRuntime): Promise<void>
   snapshotModels?: readonly string[]
   allowEmptyImport?: boolean
@@ -52,22 +53,23 @@ interface ProductModule {
   previewCredentials?(entries: unknown): string[]
   prepareCredentials?(entries: unknown, use: UseModel): Promise<CredentialRestore>
   exportCredentials?(refs: string[], use: UseModel): Promise<CredentialEntry[]>
-  previewRestore?(record: SnapshotRecord): RestoreEffect | undefined
+  previewRestore?(record: SnapshotRecord, converted?: boolean): RestoreEffect | undefined
   afterRestore?(use: UseModel): void | Promise<void>
   scheduleRestoredPlans?(use: UseModel): undefined
-  registerPush?(input: Json, use: UseModel): Json
+  registerPush?(input: Json, use: UseModel, runId?: string): Json
 }
 ```
 
 | 字段 | 说明 |
 | --- | --- |
-| `id` | 产品内唯一的模块标识，例如 `notes` 或 `@example/notes`。使用小写字母、数字、点、下划线和连字符，各名称部分以字母或数字开头。`system` 保留给内置模块。 |
+| `id` | 产品内唯一的模块标识，可用 `name` 或 `@scope/name` 格式。使用小写字母、数字、点、下划线和连字符，各名称部分以字母或数字开头。`system` 保留给内置模块。 |
 | `requires` | 当前模块依赖的模块标识。启动时检查这些模块是否已注册。 |
 | `models` | 当前模块可读写的模型，省略时为空。参阅[模型与集合](./models.md)。 |
 | `operations` | 操作名到处理函数的映射。每次调用作为一个事务执行，没有普通操作时传 `{}`。 |
 | `actions` | 需要[分步提交](./module-runtime.md#module-actions)的操作。操作名不能与 `operations` 中的名称重复。 |
 | `management` | 列出 `operations` 或 `actions` 中需要逐项授权的管理操作名。未列入的操作沿用普通业务操作的访问规则。 |
 | `observable` | 可供页面[订阅](#声明可订阅的读取操作)的读取操作名。 |
+| `observableInputs` | 订阅时可传入 JSON 参数的操作名，须同时列入 `observable`。 |
 | `background` | 宿主就绪后启动的[后台运行函数](./module-runtime.md#module-background)。 |
 | `snapshotModels` | 需要通过[快照接口](./module-runtime.md#snapshot-models)访问的模型标识，用于跨模块导入导出等场景。 |
 | `allowEmptyImport` | 仅供 `transfer` 模块保留[普通包导入空目录](../extensions/transfer/api.md#import)的原访问范围。未启用预览和凭据迁移时由扩展设为 `true`。整份替换仍检查 `transfer.import` 权限。 |
@@ -77,9 +79,9 @@ interface ProductModule {
 | `prepareCredentials` | 接收同一格式的 `entries` 和凭据模块的集合入口 `use`，校验目标密钥并登记引用，异步返回待提交的加密条目及目标文件。 |
 | `exportCredentials` | 根据所选引用 `refs` 和本模块的 `use` 核对导出范围，异步返回对应的明文凭据条目，仅用于[加密迁移](./module-runtime.md#credential-transfer)。 |
 | `previewRestore` | 按本模块的[恢复规则](./module-runtime.md#after-restore)说明一条快照记录的影响，无需访问资料目录。 |
-| `afterRestore` | [备份恢复时整理本模块的记录](./module-runtime.md#after-restore)，例如跳过旧的提醒。 |
+| `afterRestore` | [备份恢复时整理本模块的记录](./module-runtime.md#after-restore)。 |
 | `scheduleRestoredPlans` | 仅供 `tasks` 模块在[整理结束后](./module-runtime.md#after-restore)同步排定下次执行时间。 |
-| `registerPush` | 由 `push` 模块接收待发消息的登记参数，通过自己的 `use` 写入并返回记录。业务模块调用 [registerPush(use, input)](../extensions/push/api.md#register-push)，无需实现该方法。 |
+| `registerPush` | 由 `push` 模块接收登记参数，通过自己的 `use` 写入并返回记录。任务调用业务操作时，宿主另传任务标识 `runId`。业务模块仍调用 [registerPush(use, input)](../extensions/push/api.md#register-push)。 |
 
 首次编写业务模块时，通常只需 `id`、`models` 和 `operations`。操作名以字母或数字开头，后续可用字母、数字、点、下划线和连字符。
 
@@ -91,7 +93,7 @@ interface ProductModule {
 type ManagementAccess = 'background' | 'local' | 'guest'
 ```
 
-例如 `managementAccess: { app: { check: 'local', reset: 'background' } }` 分别授权 `app` 模块在 `management` 中列出的两个操作。范围按操作独立生效。
+用 `managementAccess[模块标识][操作名]` 为 `management` 中列出的操作逐项授权。
 
 | 范围 | [后台调用](./module-runtime.md#module-background) | 桌面 App 和 Server 本机入口 | 获准访问的局域网访客 |
 | --- | --- | --- | --- |
@@ -101,7 +103,7 @@ type ManagementAccess = 'background' | 'local' | 'guest'
 
 模块标记了未注册的操作、产品授权了未标记的操作或范围值无效时，启动失败，错误消息包含模块标识和操作名。使用可选扩展时，请在注册扩展时一并提供它的授权。
 
-`'guest'` 沿用当前的[局域网访问设置](./system-access.md)，不会开启共享或跳过临时 key 校验。局域网访问管理仍限独立 Server 本机入口。普通业务操作和普通导出的权限不变。[手动检查示例](../guide/product-entry.md#management)
+`'guest'` 沿用当前的[局域网访问设置](./system-access.md)，不会开启共享或跳过临时 key 校验。局域网访问管理仍限独立 Server 本机入口。普通业务操作和普通导出的权限不变。[手动检查示例](../examples/management.md)
 
 ## Operation {#operation}
 
@@ -125,7 +127,9 @@ type Operation = (
 
 ## 声明可订阅的读取操作
 
-`ProductModule.observable?: readonly string[]` 列出本模块可供页面订阅的操作名。每个名称须已在 `operations` 中注册。选择只读取本模块已保存模型的操作，核心会用 `null` 调用它。模型写入提交或整份替换后，正在等待的订阅可以取得当前结果。[订阅 HTTP 请求](./http/modules.md#observe)
+`ProductModule.observable` 列出本模块可供页面订阅的操作名。每个名称须已在 `operations` 中注册。选择只读取本模块已保存模型的操作，核心默认用 `null` 调用它。模型写入提交或整份替换后，正在等待的订阅可以取得当前结果。
+
+如需按标识订阅一条记录，把该读取操作同时列入 `observableInputs`。例如 Tasks 声明 `observable: ['list', 'detail']` 和 `observableInputs: ['detail']`，允许页面在订阅详情时传入 `{ id }`。读取操作仍需校验输入，宿主会先按 `management` 的声明检查访问权限。[客户端方法](./client.md#watch-operation) · [订阅 HTTP 请求](./http/modules.md#observe)
 
 ## 相关 API
 

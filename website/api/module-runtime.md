@@ -8,12 +8,22 @@
 
 ```ts
 type ActionContext = Pick<ModuleRuntime, 'directory' | 'signal' | 'transaction'> & {
+  readonly host?: 'desktop' | 'server'
+  readonly page?: string
+  readonly verificationPage?: string
+  readDiagnostics?(input: unknown): Promise<Record<string, Json>>
   canUpdateInPlace?(product: string, version: string): boolean
 }
 type ModuleAction = (input: unknown, context: ActionContext) => Json | void | Promise<Json | void>
 ```
 
 `actions` 是操作名到 `ModuleAction` 的映射，与同模块的 `operations` 共用名称空间。页面通过 POST 调用，后台任务通过 `call()` 调用。可订阅的读取方法应注册在 `operations` 中。
+
+`context.host` 由宿主指定。桌面 App 提供 `'desktop'`，独立 Server 提供 `'server'`。没有提供时为 `undefined`，此时[自定义设置](../extensions/settings/api.md)拒绝读写只适用于某个运行端的项。
+
+`context.page` 和 `context.verificationPage` 分别对应产品入口声明的产品页面和验证前端目录。写入[本机日志](../extensions/logs/index.md)等私有文件时，应避开这些目录。
+
+宿主只向 [diagnostics.export](../extensions/diagnostics/api.md#export) 提供 `context.readDiagnostics(query)`。传入一次计划或任务的查询参数，异步返回脱敏的 `plans`、`task` 和 `messages`。其他操作无法通过该方法读取跨模块历史。
 
 `context.canUpdateInPlace?.(product, version)` 询问运行端能否通过原入口升级指定产品的当前版本。宿主未提供此方法时，按不支持处理。[独立 Server 的更新能力](../extensions/updates/api.md#模块操作)
 
@@ -28,7 +38,7 @@ interface ModuleRuntime {
   readonly shutdownSignal?: AbortSignal
   changes(): AsyncIterable<void>
   transaction<T>(run: (use: UseModel) => T | Promise<T>): Promise<T>
-  call(module: string, operation: string, input?: Json): Promise<Json | void>
+  call(module: string, operation: string, input?: Json, runId?: string): Promise<Json | void>
 }
 
 interface ProductModule {
@@ -45,20 +55,11 @@ interface ProductModule {
 | `shutdownSignal` | 仅在资料目录关闭时中止。将 `runtime.shutdownSignal ?? runtime.signal` 传给需要在整份恢复前等到回执的在途请求。 |
 | `changes()` | 无参数，返回异步可迭代对象。首次迭代立即继续，随后在本模块写入提交或整份替换后继续，关闭时结束。多次提交可能合并为一次通知，收到通知后应重新读取当前资料。 |
 | `transaction(run)` | 在本模块的模型上执行一次事务。回调接收 [use](./models.md#use-model)，Promise 在提交后兑现为回调结果。 |
-| `call(module, operation, input?)` | 调用已注册的模块操作，默认输入为 `null`，返回操作结果。可调用[仅限后台的管理操作](./product-entry.md#management-access)。请在事务外调用。 |
+| `call(module, operation, input?, runId?)` | 调用已注册的模块操作，默认输入为 `null`，返回操作结果。可调用[仅限后台的管理操作](./product-entry.md#management-access)。请在事务外调用。确认整份恢复后，新的调用会被拒绝。在途工作仍可用 `transaction` 保存结果。 |
 
-例如，在后台将最新进度同步到本机状态栏时，可以在 `background` 函数内遍历变更。假设 `Progress` 是本模块注册的进度模型，下面的示例先将结果打印到控制台。
+第四个参数 `runId` 供 `tasks` 模块传递[可靠推送的来源](../extensions/push/api.md#source)，其他模块传入时宿主会忽略它。产品任务直接使用收到的三参数 `call`。如需包装 `tasks` 模块的 `runtime.call`，请转发全部参数以保留来源。
 
-```js
-async function background(runtime) {
-  for await (const _ of runtime.changes()) {
-    const progress = await runtime.transaction(use => use(Progress).get({}))
-    console.log(progress)
-  }
-}
-```
-
-启动后先看到当前进度，再次保存后可看到新进度。循环内部提交的写入也会触发下一次通知，仅在需要时写回。
+循环内部提交的写入也会触发下一次通知。[示例 · 在后台监听进度](../examples/runtime.md#watch)
 
 页面与后台共用同一个事务队列。`operations` 中的整个方法作为一次事务排队。`actions` 中的每次 `transaction` 单独排队，等待外部服务期间其他操作仍可读写。
 
@@ -78,48 +79,7 @@ function createCacheCleanup(models: readonly Model[]): Operation
 - 返回值是可注册到 `operations` 的操作。页面调用这个操作时无需传参，成功时 `data` 为删除的记录总数。列表为空或缓存已清空时返回 `0`。
 - 一次清理在同一个事务中完成。如果某个模型没有注册到本模块，操作失败，此次删除全部回滚。清理范围由产品入口固定，资料目录中的其他文件也会保留。
 
-::: details 示例 · 清理并重新生成笔记摘要
-笔记列表可以缓存正文的前 40 个字符。下面的模块在第一次读取摘要时生成缓存，清理后再次读取会从保存的正文生成相同的摘要。产品使用这项功能只需接入核心和模型契约。
-
-```js [notes.cjs]
-const { createCacheCleanup } = require('@rain-noyau/core')
-const { defineModel } = require('@rain-noyau/extension-contract')
-
-const Note = defineModel('note', { body: '' })
-const Preview = defineModel('preview', { note: '', text: '' })
-
-module.exports = {
-  id: 'notes',
-  models: [Note, Preview],
-  operations: {
-    create(body, use) {
-      return use(Note).create({ body }).$ref
-    },
-    preview(ref, use) {
-      const previews = use(Preview)
-      const [cached] = previews.get({ note: ref })
-      if (cached) return cached.text
-      const [note] = use(Note).get({ $ref: ref })
-      if (!note) return null
-      return previews.create({ note: ref, text: note.body.slice(0, 40) }).text
-    },
-    clearCache: createCacheCleanup([Preview]),
-  },
-}
-```
-
-将这个模块加入产品入口的 `modules`，在桌面或 Server 页面的前端代码中运行以下示例。
-
-```js
-import { callOperation } from '@rain-noyau/extension-contract/client'
-
-const { data: ref } = await callOperation('notes', 'create', '今天拍了一张照片。')
-console.log((await callOperation('notes', 'preview', ref)).data) // 今天拍了一张照片。
-console.log((await callOperation('notes', 'clearCache')).data)   // 新资料目录返回 1
-console.log((await callOperation('notes', 'preview', ref)).data) // 今天拍了一张照片。
-```
-
-:::
+[示例 · 清理并重新生成笔记摘要](../examples/runtime.md#清理并重新生成笔记摘要)
 
 ## 跨模块快照 · ModelSnapshot {#snapshot-models}
 
@@ -136,12 +96,15 @@ type RestoreEffect = 'skipTask' | 'skipMessage' | 'reschedulePlan' | { credentia
 
 interface ModelSnapshot {
   selectedFile?: string | null
-  previewRestore?(record: SnapshotRecord): RestoreEffect | undefined
+  previewRestore?(record: SnapshotRecord, converted?: boolean): RestoreEffect | undefined
+  validateReplacement?(records: Iterable<SnapshotRecord>): void
   previewReplacement?(file: string, version: string): {
     token: string, models: Record<string, number>, files: string[]
   }
   cancelReplacement?(token: string): void
-  confirmReplacement?(token: string): { file: string, version: string }
+  confirmReplacement?(token: string, recheck?: (file: string, version: string) => void): {
+    file: string, version: string
+  }
   withAttachments?(records: Iterable<SnapshotRecord>): Iterable<SnapshotRecord>
   previewCredentials?(entries: unknown): string[]
   restoreCredentials?(entries: unknown): Promise<void>
@@ -159,7 +122,11 @@ interface ModelSnapshot {
 
 同时注册附件模块和 Transfer 时，核心为 Transfer 提供 `withAttachments(records)`。它接收已按标记筛选的快照记录，依次返回这些记录和校验、去重后的原件记录。业务模块只需[声明引用字段及其导出标记](../extensions/transfer/index.md#attachments)。
 
+核心为获准预览的 Transfer 操作提供 `validateReplacement(records)`。[跨资料版本转换](../extensions/transfer/api.md#conversion)后，传入待导入的全部记录和附件原件。该方法在独立内存数据库中按当前模型校验记录及附件，成功返回 `undefined`，资料错误抛出 `InvalidDraft`。预览不会执行恢复回调或影响当前集合。
+
 启用预览后，核心为 Transfer 的对应管理操作分别提供预览、取消和确认方法。桌面端的 `selectedFile` 是宿主选中的文件，取消时为 `null`。独立 Server 省略该字段。`previewReplacement` 关联选定的文件和版本，返回一次性标识、目标模型计数及将移除的其他文件和目录名。`cancelReplacement` 使标识失效。`confirmReplacement` 核对目标资料版本并取回文件和预览时的版本。页面通过 [Transfer 模块操作](../extensions/transfer/api.md#preview) 调用，不会得到宿主文件路径。
+
+`confirmReplacement(token, recheck?)` 的可选回调在恢复回调结束、提交替换之前同步执行，接收预览时的文件路径和版本。Transfer 用它检查整理记录期间文件是否被替换。回调抛错时，核心丢弃暂存资料。
 
 在用户确认整份替换后可以调用 `replaceAll()`。每次模块操作仅可调用一次。它返回逐条写入新资料的函数，先前取得的集合、已开始读取的快照迭代器和写入函数随即失效。需要继续读取或写入时，请重新取得集合或迭代器。
 
@@ -208,33 +175,16 @@ interface ProductModule {
 
 ```ts
 interface ProductModule {
-  previewRestore?(record: SnapshotRecord): RestoreEffect | undefined
+  previewRestore?(record: SnapshotRecord, converted?: boolean): RestoreEffect | undefined
   afterRestore?(use: UseModel): void | Promise<void>
   scheduleRestoredPlans?(use: UseModel): undefined
 }
 ```
 
-预览时，Transfer 通过 `snapshot.previewRestore(record)` 将快照记录交给声明该模型的模块。模块的 `previewRestore(record)` 同步返回该记录的恢复影响。任务和推送模块用 `skipTask`、`skipMessage` 标出不会重跑的工作，用 `reschedulePlan` 标出要重新排期的计划。凭据模块返回 `{ credentialRef }`，只提供引用。无需提示时返回 `undefined`，省略此方法也有相同效果。预览只读，不执行恢复。
+预览时，Transfer 通过 `snapshot.previewRestore(record, converted)` 将快照记录交给声明该模型的模块。跨资料版本转换后，`converted` 为 `true`，模块可以检查转换结果是否包含运行所需的字段，缺失时抛出 `InvalidDraft`。同版本预览省略该参数。
+
+模块的 `previewRestore` 同步返回该记录的恢复影响。任务和推送模块用 `skipTask`、`skipMessage` 标出不会重跑的工作，用 `reschedulePlan` 标出要重新排期的计划。凭据模块返回 `{ credentialRef }`，只提供引用。无需提示时返回 `undefined`，省略此方法也有相同效果。预览只读，不执行恢复。
 
 通过快照导入空目录或整份替换时，核心会等全部记录写入，再依次调用本次有记录导入的各模块的 `afterRestore`。参数 `use` 只能访问本模块的模型。全部回调和资料校验完成后，若导入了任务模块的记录，核心会在提交前同步调用 `tasks` 模块的 `scheduleRestoredPlans(use)`。它用本模块的集合和此时的时钟统一排定下次执行时间，返回 `undefined`。任一步抛出错误或异步回调返回被拒绝的 Promise 会撤销整次恢复。请只在这里整理资料，避免发起无法撤销的外部请求。
 
-例如，将下面的模块加入产品入口，将 `queue:work` 的 `status` 字段加入导出范围。
-
-```js
-import { defineModel } from '@rain-noyau/extension-contract'
-
-const Work = defineModel('work', { status: 'pending' })
-export const queue = {
-  id: 'queue',
-  models: [Work],
-  operations: {
-    add(_, use) { return use(Work).create({}) },
-    list(_, use) { return use(Work).get({}) },
-  },
-  afterRestore(use) {
-    use(Work).update({ status: 'pending' }, { status: 'skipped' })
-  },
-}
-```
-
-调用 `queue/add` 后导出。另一端接管原目录时，`queue/list` 仍能查到 `pending` 的记录。将导出包恢复到空目录后，同一条记录保留原引用，状态为 `skipped`。
+[示例 · 恢复时跳过旧任务](../examples/runtime.md#restore)

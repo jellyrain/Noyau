@@ -105,9 +105,10 @@ export interface CredentialRestore {
 
 export interface ModelSnapshot {
   selectedFile?: string | null;
-  previewRestore?(record: SnapshotRecord): RestoreEffect | undefined;
+  previewRestore?(record: SnapshotRecord, converted?: boolean): RestoreEffect | undefined;
+  validateReplacement?(records: Iterable<SnapshotRecord>): void;
   previewReplacement?(file: string, version: string): { token: string; models: Record<string, number>; files: string[] };
-  confirmReplacement?(token: string): { file: string; version: string };
+  confirmReplacement?(token: string, recheck?: (file: string, version: string) => void): { file: string; version: string };
   cancelReplacement?(token: string): void;
   withAttachments?(records: Iterable<SnapshotRecord>): Iterable<SnapshotRecord>;
   previewCredentials?(entries: unknown): string[];
@@ -127,10 +128,14 @@ export interface ModuleRuntime {
   readonly shutdownSignal?: AbortSignal;
   changes(): AsyncIterable<void>;
   transaction<T>(run: (use: UseModel) => T | Promise<T>): Promise<T>;
-  call(module: string, operation: string, input?: Json): Promise<Json | void>;
+  call(module: string, operation: string, input?: Json, runId?: string): Promise<Json | void>;
 }
 
 export type ActionContext = Pick<ModuleRuntime, 'directory' | 'signal' | 'transaction'> & {
+  readonly host?: 'desktop' | 'server';
+  readonly page?: string;
+  readonly verificationPage?: string;
+  readDiagnostics?(input: unknown): Promise<Record<string, Json>>;
   canUpdateInPlace?(product: string, version: string): boolean;
 };
 export type ModuleAction = (input: unknown, context: ActionContext) => Json | void | Promise<Json | void>;
@@ -146,14 +151,15 @@ export interface ProductModule {
   previewCredentials?(entries: unknown): string[];
   prepareCredentials?(entries: unknown, use: UseModel): Promise<CredentialRestore>;
   exportCredentials?(refs: string[], use: UseModel): Promise<CredentialEntry[]>;
-  registerPush?(input: Json, use: UseModel): Json;
-  previewRestore?(record: SnapshotRecord): RestoreEffect | undefined;
+  registerPush?(input: Json, use: UseModel, runId?: string): Json;
+  previewRestore?(record: SnapshotRecord, converted?: boolean): RestoreEffect | undefined;
   afterRestore?(use: UseModel): void | Promise<void>;
   scheduleRestoredPlans?(use: UseModel): undefined;
   operations: Readonly<Record<string, Operation>>;
   actions?: Readonly<Record<string, ModuleAction>>;
   management?: readonly string[];
   observable?: readonly string[];
+  observableInputs?: readonly string[];
   background?(runtime: ModuleRuntime): Promise<void>;
 }
 

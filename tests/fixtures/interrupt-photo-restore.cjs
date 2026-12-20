@@ -1,10 +1,27 @@
 const fs = require('node:fs');
 const { join } = require('node:path');
-const { createPhotoTransferProduct } = require('../../src/examples/photos/transfer.cjs');
+const { createPhotoProduct } = require('../../src/examples/photos/index.cjs');
+const { createTransferModule } = require('../../src/packages/transfer');
 const { openTaskHost } = require('./task-host.cjs');
 
-async function main(directory, file, phase) {
-  const product = createPhotoTransferProduct(file, true);
+async function main(directory, file, phase, version) {
+  const product = createPhotoProduct();
+  const tags = ['公开'];
+  product.managementAccess = { transfer: { preview: 'local', import: 'local' } };
+  product.modules.push(createTransferModule({
+    file, product: 'photos', confirmImport: true, dataVersion: Number(version), defaultTags: tags,
+    fields: { 'notes:note': { title: tags, photo: tags, source: tags } },
+    conversion: {
+      steps: { 1: {
+        required: { 'notes:note': ['title', 'photo'] },
+        convert(rows) {
+          for (const row of rows) row.fields.title += '的照片';
+          return rows;
+        },
+      } },
+      previewFields: { 'notes:note': ['title'] },
+    },
+  }));
   function interrupt() {
     fs.writeSync(1, JSON.stringify({ phase }) + '\n');
     process.kill(process.pid, 'SIGKILL');

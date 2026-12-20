@@ -46,6 +46,8 @@ test('重复检查同一版本只更新进度，首次发现时向两个目标�
   try {
     const first = await call('tasks', 'run', { name, input: '日常' });
     await waitForSettledTasks(call, t.signal);
+    const { attempts } = await call('tasks', 'detail', { id: first });
+    assert.deepEqual(attempts[0].progress, { stage: '已保存检查结果', completed: 1, result: '发现新版本 2' });
     clock.set('2026-06-01T00:40Z');
     const later = await call('tasks', 'run', { name, input: '日常' });
     assert.notEqual(later, first);
@@ -101,6 +103,15 @@ test('两条到期计划与手动请求按范围合并为一次全量检查，�
     assert.deepEqual((await call('checks')).map(row => row.runId), [id]);
     const records = await waitForDelivery(call, t.signal);
     assert.equal(records.length, 4);
+    const sources = await call('tasks', 'sourcePlans', { id });
+    assert.deepEqual(sources, plans.map(plan => ({ id: plan.id, at: plan.lastScheduledAt })));
+    const messageIds = await call('push', 'messagesForTask', { runId: id });
+    assert.deepEqual(messageIds.sort(), records.map(record => record.id).sort());
+    for (const message of messageIds) {
+      assert.equal(await call('push', 'sourceTask', { id: message }), id);
+      const detail = await call('push', 'detail', { id: message });
+      assert.equal(detail.attempts[0].result.receipt, detail.record.target + ' 已收');
+    }
     t.diagnostic('停机三天后合并 ' + JSON.stringify({ tasks, plans, events, records }));
   } finally { await server.close(); }
 });

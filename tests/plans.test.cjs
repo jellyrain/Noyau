@@ -51,6 +51,8 @@ test('本机为同一任务创建多条每日计划，按所选时区核对下�
   assert.deepEqual(first, { ...daily, id: first.id, enabled: true, nextAt: Date.parse('2026-06-01T01:00Z'), catchUp: 'latest', lastRunId: null, lastScheduledAt: null });
   assert.equal(second.nextAt, Date.parse('2026-06-01T09:00Z'));
   await call('createPlan', daily, 403, 'guest');
+  await call('planHistory', { id: first.id, at: first.nextAt }, 403, 'guest');
+  await call('planHistory', { id: first.id, at: first.nextAt }, 403, 'local');
   await call('createPlan', { ...daily, timeZone: 'No/Zone' }, 400);
   await call('createPlan', { ...daily, time: '24:00' }, 400);
   await call('createPlan', { ...daily, name: '不存在' }, 400);
@@ -84,6 +86,79 @@ async function completed(call, expected, signal) {
     await delay(5, undefined, { signal });
   }
 }
+
+test('未授予页面历史权限时后台仍能查询，不能把未来的安排当作已经到期', { timeout: 5000 }, async t => {
+  const { directory, page } = directoryFor(t);
+  const clock = planClock('2026-06-01T00:00Z');
+  const result = Promise.withResolvers();
+  const tasks = createTasksModule([{ name: daily.name, run() {} }], { clock });
+  const audit = {
+    id: 'audit', operations: {},
+    async background({ call }) {
+      const { id, nextAt } = await call('tasks', 'createPlan', daily);
+      result.resolve(call('tasks', 'planHistory', { id, at: nextAt }));
+    },
+  };
+  const session = openProduct({ page, modules: [tasks, audit] }, directory);
+  try {
+    session.startBackground();
+    assert.deepEqual(await result.promise, {
+      plan: null, due: null, scheduledAt: null, acceptedAt: null, runId: null, status: 'unknown', reason: 'noHistory',
+    });
+  } finally { await session.close(); }
+});
+
+test('按原时区查准时受理的计划，修改排期后仍能核对任务标识和受理时间', { timeout: 5000 }, async t => {
+  const clock = planClock('2026-06-01T00:00Z');
+  const { call, session } = open(t, clock, { ...access, planHistory: 'local' });
+  session.startBackground();
+  const { id, nextAt: at } = await call('createPlan', { ...daily, input: '日常' });
+  clock.set('2026-06-01T01:00Z');
+  const [run] = await completed(call, 1, t.signal);
+  await call('updatePlan', { id, ...daily, timeZone: 'UTC' });
+  await call('planHistory', { id, at }, 403, 'guest');
+  for (const invalid of [null, { id }, { at }, { id, at: '09:00' }, { id, at: 1e30 }, { id, at: 12.5 }]) {
+    await call('planHistory', invalid, 400);
+  }
+  const history = await call('planHistory', { id, at });
+  assert.deepEqual(history, {
+    plan: { id, ...daily, enabled: true, catchUp: 'latest' },
+    due: true, scheduledAt: at, acceptedAt: at, runId: run.id, status: 'onTime', reason: 'onTime',
+  });
+  assert.deepEqual(await call('list'), [run]);
+});
+
+test('暂停、修改、重新启用和删除后按当时安排查询，未受理的到期时间不推断停机', async t => {
+  const clock = planClock('2026-06-01T00:00Z');
+  const { call } = open(t, clock, { ...access, planHistory: 'local' });
+  const { id } = await call('createPlan', daily);
+  const history = at => call('planHistory', { id, at: Date.parse(at) });
+  const plan = { id, ...daily, enabled: true, catchUp: 'latest' };
+  const empty = { scheduledAt: null, acceptedAt: null, runId: null };
+  clock.set('2026-06-01T02:00Z');
+  assert.deepEqual(await history('2026-06-01T09:00+08:00'), {
+    ...empty, scheduledAt: Date.parse('2026-06-01T01:00Z'), plan, due: true, status: 'unknown', reason: 'unrecorded',
+  });
+  await call('pausePlan', { id });
+  clock.set('2026-06-02T02:00Z');
+  await call('updatePlan', { id, ...daily, timeZone: 'UTC' });
+  clock.set('2026-06-03T00:00Z');
+  await call('enablePlan', { id });
+  clock.set('2026-06-03T11:00Z');
+  await call('deletePlan', { id });
+  assert.deepEqual(await history('2026-06-02T09:00+08:00'), {
+    ...empty, scheduledAt: Date.parse('2026-06-02T01:00Z'), plan: { ...plan, enabled: false },
+    due: false, status: 'skipped', reason: 'paused',
+  });
+  assert.equal((await history('2026-06-02T09:00Z')).plan.enabled, false);
+  assert.deepEqual(await history('2026-06-03T09:00+08:00'), {
+    ...empty, plan: { ...plan, timeZone: 'UTC' }, due: false, status: 'notDue', reason: 'offSchedule',
+  });
+  assert.deepEqual(await history('2026-05-31T09:00+08:00'), {
+    ...empty, plan: null, due: null, status: 'unknown', reason: 'noHistory',
+  });
+  assert.deepEqual(await call('list'), []);
+});
 
 test('手动运行保留计划时间，未就绪时只受理，删除计划后仍以原标识执行', { timeout: 5000 }, async t => {
   const clock = planClock('2026-06-01T00:00Z');
@@ -406,9 +481,17 @@ test('上海每天九点停机三天，UTC 的 Server 接管只补当天一次�
     server = await serve(product, directory, 0);
     assert.deepEqual(await call('list'), [record]);
     assert.deepEqual(await call('listPlans'), plans);
+    const history = (id, at) => request(['tasks', 'planHistory', { id, at: Date.parse(at) }], server.url);
+    const caughtUp = await history(latest.id, '2026-06-04T09:00+08:00');
+    assert.deepEqual(caughtUp, {
+      plan: { id: latest.id, ...daily, enabled: true, catchUp: 'latest' },
+      due: true, scheduledAt: latest.lastScheduledAt, acceptedAt: clock.now(), runId: record.id, status: 'catchUp', reason: 'latest',
+    });
+    assert.equal((await history(latest.id, '2026-06-03T09:00+08:00')).reason, 'superseded');
+    assert.equal((await history(skipped.id, '2026-06-04T09:00+08:00')).reason, 'skip');
     const checks = await request(['checks'], server.url);
     assert.deepEqual(checks.map(row => [row.runId, row.checkedAt]), [[record.id, clock.now()]]);
-    t.diagnostic('停机三天后接管 ' + JSON.stringify({ plans, checks }));
+    t.diagnostic('停机三天后接管 ' + JSON.stringify({ plans, checks, caughtUp }));
     clock.set('2026-06-05T01:00Z');
     assert.equal((await completed(call, 3, t.signal)).length, 3);
   } finally { await server.close(); }
@@ -416,7 +499,7 @@ test('上海每天九点停机三天，UTC 的 Server 接管只补当天一次�
 
 test('唤醒后每周与固定间隔各按自己的补跑方式推进，按时触发允许定时器略有延迟', { timeout: 5000 }, async t => {
   const clock = planClock('2026-05-31T21:30Z');
-  const { session, call } = open(t, clock);
+  const { session, call } = open(t, clock, { ...access, planHistory: 'local' });
   session.startBackground();
   const interval = { name: daily.name, kind: 'interval', startAt: Date.parse('2026-05-31T21:45Z'), intervalMs: 3_600_000 };
   await call('createPlan', { ...interval, catchUp: 'all' }, 400);
@@ -443,4 +526,25 @@ test('唤醒后每周与固定间隔各按自己的补跑方式推进，按时�
   const next = (await call('listPlans')).find(plan => plan.id === hourlySkip.id);
   assert.equal(next.lastScheduledAt, Date.parse('2026-06-11T02:45Z'));
   assert.equal(next.nextAt, Date.parse('2026-06-11T03:45Z'));
+  const history = (plan, at) => call('planHistory', { id: plan.id, at: Date.parse(at) });
+  const skipped = { due: true, status: 'skipped', runId: null, acceptedAt: null };
+  const weeklyPlan = { id: weeklyLatest.id, ...weekly, enabled: true, catchUp: 'latest' };
+  assert.deepEqual(await history(weeklyLatest, '2026-06-02T22:00Z'), {
+    ...skipped, plan: weeklyPlan, scheduledAt: Date.parse('2026-06-02T22:00Z'), reason: 'superseded',
+  });
+  assert.deepEqual(await history(weeklyLatest, '2026-06-03T22:00Z'), {
+    plan: weeklyPlan, due: false, scheduledAt: null, acceptedAt: null, runId: null, status: 'notDue', reason: 'offSchedule',
+  });
+  assert.deepEqual(await history(weeklyLatest, '2026-06-09T22:00Z'), {
+    plan: weeklyPlan, due: true, scheduledAt: Date.parse('2026-06-09T22:00Z'), acceptedAt: Date.parse('2026-06-11T02:17Z'),
+    runId: find(weeklyLatest).lastRunId, status: 'catchUp', reason: 'latest',
+  });
+  const hourlyPlan = { id: hourlySkip.id, ...interval, enabled: true, catchUp: 'skip' };
+  assert.deepEqual(await history(hourlySkip, '2026-06-11T01:45Z'), {
+    ...skipped, plan: hourlyPlan, scheduledAt: Date.parse('2026-06-11T01:45Z'), reason: 'skip',
+  });
+  assert.deepEqual(await history(hourlySkip, '2026-06-11T02:45Z'), {
+    plan: hourlyPlan, due: true, scheduledAt: next.lastScheduledAt, acceptedAt: clock.now(),
+    runId: next.lastRunId, status: 'onTime', reason: 'timerTolerance',
+  });
 });

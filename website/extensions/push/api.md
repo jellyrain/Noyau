@@ -63,7 +63,7 @@ function sendTestPush(input: { channel: string; message: string }): Promise<Push
 
 ## registerPush() {#register-push}
 
-业务模块从 `@rain-noyau/push` 导入。完整示例见[让提醒随业务保存一起生效](./index.md#reliable)。
+业务模块从 `@rain-noyau/push` 导入。完整示例见[让提醒随业务保存一起生效](../../examples/extensions/push.md#reliable)。
 
 ```ts
 type ReliablePushRequest = PushRequest & { dedupKey: string }
@@ -88,9 +88,9 @@ function pushHistoryFields(
 ): Record<string, Record<string, readonly string[]>>
 ```
 
-传入导出标记列表，返回可展开到 `fields` 的字段声明。命中标记时，同时收录即时发送记录和可靠推送历史，包括目标、结果、尝试次数和去重依据。可靠推送只导出正文摘要，已清理的记录恢复后仍不显示。
+传入导出标记列表，返回可展开到 `fields` 的字段声明。命中标记时，同时收录即时发送记录和可靠推送历史，包括目标、结果、尝试次数、逐次投递时间与回执或原因、去重依据和首次登记任务的标识。要在恢复后查看任务和来源计划的详情，还需用 [taskHistoryFields()](../tasks/api.md#task-history-fields) 一起导出任务历史。可靠推送只导出正文摘要，已清理的记录恢复后仍不显示。
 
-导入时，`pending` 转为 `skipped`，其他结果保持原状。所有导入的提醒都停止自动投递，包括支持去重的渠道上仍待确认的记录。接管同一个资料目录时，运行端继续处理待发消息。[恢复示例](./index.md#restore-history)
+导入时，`pending` 转为 `skipped`，其他结果保持原状。所有导入的提醒都停止自动投递，包括支持去重的渠道上仍待确认的记录。接管同一个资料目录时，运行端继续处理待发消息。[恢复示例](../../examples/extensions/push.md#restore-history)
 
 ## PushChannel
 
@@ -135,11 +135,11 @@ interface PushChannel {
 - `validateTarget()` 在保存配置或登记可靠推送前同步检查目标格式。使用凭据引用的渠道还会收到 `credentialRef`，并在每次取用凭据前重新校验，方便核对[应用和凭据引用的组合](../push-qq-bot/api.md)。返回 `undefined` 表示通过，返回错误说明时拒绝保存。实现应只接受产品允许的目标，服务地址和鉴权信息由宿主提供。
 - `testConnection()` 在启用状态和本端可用性检查通过后，单独检查连接并返回结果。没有提供此方法时，测试会提示渠道不支持连接检查。检查和发送返回的原因及回执会展示给用户，请勿包含凭据。
 - `availability()` 在当前运行端检查所需配置和能力。返回 `available: false` 时提供原因。即时发送记录为 `unavailable`，可靠推送保留原目标的 `pending` 记录。检查抛错也按本端不可用处理。
-- `send()` 接收产品指定的目标和消息。目标可以是名称，也可以是渠道认识的 JSON 对象，例如 `{ group: "编辑组" }`。网络渠道可以把 `signal` 与自己的超时信号传给请求，以响应宿主退出。可靠推送的第三个参数 `reminderId` 是该条推送记录的 `id`，所有尝试都使用同一个编号。即时发送时它为 `undefined`。
+- `send()` 接收产品指定的目标和消息。目标可以是名称，也可以是渠道认识的 JSON 对象。网络渠道可以把 `signal` 与自己的超时信号传给请求，以响应宿主退出。可靠推送的第三个参数 `reminderId` 是该条推送记录的 `id`，所有尝试都使用同一个编号。即时发送时它为 `undefined`。
 
 | 渠道观察到的结果 | 应返回的结果 |
 | --- | --- |
-| 服务按渠道约定明确接受 | 将实际收到的确认凭证放入 `receipt`。例如消息服务可返回 `{ status: 'accepted', receipt: '42' }`。若 webhook 明确约定 HTTP 204 即表示接受，可记录 `{ status: 'accepted', receipt: 'HTTP 204' }`。 |
+| 服务按渠道约定明确接受 | 将实际收到的确认凭证放入 `receipt`。仅当服务明确约定某个 HTTP 状态码即表示接受时，才可将该状态码作为回执。 |
 | 服务明确拒绝 | `{ status: 'failed', reason: '目标不存在' }` |
 | 服务明确未受理，稍后可恢复 | `{ status: 'failed', reason: '渠道繁忙', retryable: true }` |
 | 请求发出后断线、超时或只获得异步受理通知 | `{ status: 'unconfirmed', reason: '尚无最终回执' }` |
@@ -148,7 +148,7 @@ interface PushChannel {
 
 ### 可靠推送何时重试 {#retry}
 
-每条可靠推送最多尝试 3 次，包含首次发送和换端后的尝试。运行端在调用渠道前将尝试次数与 `unconfirmed` 一起保存。即使进程在发送途中退出，接管端仍可核对已开始的尝试。
+每条可靠推送自动投递最多尝试 3 次，包含首次发送和换端后的尝试。运行端在调用渠道前将尝试次数与 `unconfirmed` 一起保存。即使进程在发送途中退出，接管端仍可核对已开始的尝试。[手动重试](#manual-retry)会继续累计次数，每次单独发起。
 
 - 可用性检查未通过时，运行端保留原目标，定时重新检查并更新原因。检查不会消耗发送次数。
 - 明确未受理且返回 `retryable: true` 时，记录先回到 `pending`，等待下一次尝试。达到上限后保留 `failed` 和渠道返回的原因。没有标为可恢复的明确拒绝会立即停止重试。
@@ -180,7 +180,83 @@ function listPushRecords(filter?: { channel?: string; target?: PushMessage['targ
 
 `listPushRecords()` 默认返回当前资料目录中的全部可见记录。可以按 `channel`、`target` 或两者一起筛选，即时发送、测试消息和可靠推送都使用相同的筛选规则。可靠推送记录包含 `dedupKey` 和 `attempts`。`pending` 表示等待首次发送或重试，`attempts` 从 `0` 开始累计，渠道暂不可用时可查看 `reason`。可用 `id` 核对同一次发送。渠道还在等待回执时也能查到该条记录，此时状态为 `unconfirmed`。回执丢失或换端后，先重读记录。查询不会触发重发。
 
+用 [watchOperation('push', 'list', signal, filter)](../../api/client.md#watch-operation) 订阅发送状态。`filter` 可省略，筛选规则与 `listPushRecords()` 相同。每次迭代返回当前的 `PushRecord[]`，无需授予投递详情权限。若目标含敏感信息，请省略目标筛选，在页面上筛选结果，避免将目标写入 URL。[订阅与重连示例](../../examples/update-reminders.md#subscribe)
+
+默认情况下，获准访问产品的局域网访客也能查询和订阅列表。要将列表限制为本机可读，请先把 `list` 加入推送模块的 `management`，再设置 `managementAccess.push.list`。已有页面目录 `page` 和推送模块 `push` 时，可以在产品入口中这样声明。
+
+```js
+module.exports = {
+  page,
+  modules: [{ ...push, management: [...push.management, 'list'] }],
+  managementAccess: { push: { list: 'local' } },
+}
+```
+
 后台任务可以通过 `await call('push', 'send', input)` 与 `await call('push', 'list')` 取得相同的记录。产品若声明任务可安全重试，需要确保按原任务标识重跑时也能避免重复产生业务副作用。[后台任务的重试约定](../tasks/api.md)
+
+## getPushDetail() {#detail}
+
+产品页面从 `@rain-noyau/push/client` 导入，类型从 `@rain-noyau/push` 导入。后台调用 `await call('push', 'detail', { id })`。需要在 `createPushModule()` 中启用 `reliable`。
+
+```ts
+type PushAttempt = {
+  attempt: number
+  startedAt: number | null
+  endedAt: number | null
+  result: ChannelResult
+}
+type PushDetail = { record: PushRecord; attempts: PushAttempt[] }
+
+function getPushDetail(input: { id: string }): Promise<PushDetail>
+```
+
+- `id` 是登记时返回的消息编号，也可以从 `listPushRecords()` 中取得。编号不存在、属于即时发送或已清理时，请求会被拒绝。
+- `record` 与同一时刻的列表记录一致。`channel` 和 `target` 是历次发送使用的原渠道和目标。`record.attempts` 为累计次数，`record.result` 为整条消息的当前结果。
+- `attempts` 按发送顺序排列，序号 `attempt` 从 1 开始。时间均为 Unix 毫秒时间戳。`startedAt` 是运行端准备调用渠道时记录的时间，`endedAt` 是本次调用结束的时间。仍在等待回执或在途强退未记录结束时间时，`endedAt` 为 `null`。
+- 每次的 `result` 是[本次渠道结果](#pushchannel)。例如，暂时拒收时本次是 `failed`，整条消息可能仍为 `pending`。后续受理会追加一条带回执的 `accepted`，无法据此判断收件人是否已读。一次断线后又收到明确拒绝时，先前尝试仍有可能已被受理。
+
+缺少凭据等可用性检查失败不会新增尝试。旧资料如果只有累计次数和最后一次明确失败的结果，`attempts` 会保留这次失败的原序号和原因，`startedAt` 和 `endedAt` 都为 `null`。例如旧资料只知道第 3 次失败，重试后可查到第 3、4 次，第 1、2 次没有记录。查询不会触发发送。传入凭据的渠道沿用[回执和原因的隐藏规则](#pushchannel)。
+
+默认仅后台可调用。使用 `managementAccess: { push: { detail: 'local' } }` 允许桌面 App 和独立 Server 本机页面查询。改为 `'guest'` 后，获准访问的局域网访客也可查询。可以查看列表的访客需要另获详情权限。[按消息编号核对重试](../../examples/extensions/push.md#detail)
+
+## retryPush() {#manual-retry}
+
+产品页面从 `@rain-noyau/push/client` 导入。需要启用 `reliable: true`。默认只有后台可调用 `await call('push', 'retry', { id, attempts })`。为本机页面设置 `managementAccess: { push: { retry: 'local' } }`，改为 `'guest'` 后也允许获准访问的局域网访客调用。查看列表或查询详情都不会授予重试权限。
+
+```ts
+type PushRetryResult =
+  | { retried: true; record: PushRecord }
+  | { retried: false; reason: string }
+
+function retryPush(input: { id: string; attempts: number }): Promise<PushRetryResult>
+```
+
+- `id` 是可靠推送的消息编号。运行端沿用原渠道、目标和正文，不能传入替代值。
+- `attempts` 是用户选择失败项时，列表中这条记录的累计尝试次数，必须是正整数。不要传详情中 `attempts` 数组的长度，旧资料可能只保留了部分投递经过。
+- `retried: true` 表示已尝试一次，`record` 为更新后的记录。查看 `record.result` 核对回执或原因。手动发送不会启动下一轮自动投递，即使渠道返回 `retryable: true`。再次明确失败后，可让用户针对新的 `attempts` 决定是否再试。
+- `retried: false` 表示没有发起新发送，`reason` 说明原因。缺少凭据时原失败不变，补齐后由用户再次发起。迟到或重复的请求不会消费下一次失败。输入格式无效时请求会被拒绝。
+
+只有结果为 `failed`、正文仍在且原渠道和目标仍有效的可靠推送才可重试。受管理渠道停用或换目标后，原来的失败项永久失去资格，即使重新启用或切回原目标。旧资料未记录失败时的目标版本，只有从未停用或换过目标的受管理渠道可以重试。
+
+等待自动重试、发送中、已受理、已跳过、发送结果待确认的消息均不能重试。即时发送、已清理的记录和从备份恢复的历史也不能重试。请求中断时先刷新记录，遇到 `unconfirmed` 请先核对渠道的接收记录。[只重试一条失败消息](../../examples/extensions/push.md#manual-retry)
+
+## listTaskPushIds() 与 getPushSourceTask() {#source}
+
+产品页面从 `@rain-noyau/push/client` 导入。需要启用 `reliable: true`。
+
+```ts
+function listTaskPushIds(input: { runId: string }): Promise<string[]>
+function getPushSourceTask(input: { id: string }): Promise<string | null>
+```
+
+| 页面方法 | 后台调用 | 返回值 |
+| --- | --- | --- |
+| `listTaskPushIds({ runId })` | `call('push', 'messagesForTask', { runId })` | 由该任务首次登记且尚未清理的可靠推送编号数组。无关联记录时返回 `[]` |
+| `getPushSourceTask({ id })` | `call('push', 'sourceTask', { id })` | 指定消息首次登记时的任务标识。由页面直接保存或旧资料没有记载时返回 `null` |
+
+`runId` 是任务标识，`id` 是可靠推送的消息编号。任务通过 `call` 调用业务操作，在事务内调用 [registerPush()](#register-push) 即可自动记录来源。分步提交时每笔保存分别生效。撤销一笔保存会同时撤销对应的关联。重复登记沿用原记录，首次来源缺失时也不会补写。即时发送、编号不存在或已清理的消息无法反查，请求会被拒绝。
+
+两项操作默认仅供后台使用。页面在 `managementAccess.push` 中分别设置 `messagesForTask`、`sourceTask`。查询只返回关联标识，查看[逐次回执](#detail)、[任务进度](../tasks/api.md#tasks-detail)和[来源计划](../tasks/api.md#source-plans)需另行授权。[双向排查示例](../../examples/update-reminders.md#trace)
 
 ## clearPushHistory() {#clear-history}
 
@@ -190,6 +266,6 @@ function listPushRecords(filter?: { channel?: string; target?: PushMessage['targ
 function clearPushHistory(): Promise<number>
 ```
 
-无参数，返回这次清理的记录数。保留待发和发送结果待确认的记录。清理可靠推送历史时移除消息正文，保留识别同一次登记所需的信息、正文摘要和原回执。再次登记同一提醒仍会返回原记录，不会将它重新加入列表或再次发送。
+无参数，返回这次清理的记录数，每条可靠推送只计一次。保留待发和发送结果待确认的记录及其逐次投递历史。清理可靠推送历史时移除消息正文、任务关联和逐次投递历史，保留识别同一次登记所需的信息、正文摘要和原回执。再次登记同一提醒仍会返回原记录，不会将它重新加入列表或再次发送。
 
 这是管理操作，默认仅后台可用。要向桌面 App 和独立 Server 本机入口开放，在产品入口声明 `managementAccess: { push: { clearHistory: 'local' } }`。

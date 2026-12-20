@@ -35,8 +35,8 @@ function createQQBotChannel(options: QQBotOptions): QQBotChannel
 
 | `target` | QQ 接口 |
 | --- | --- |
-| `{ appId: '10001', openid: 'Alice' }` | [发送单聊消息](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_users_user_openid_messages.post.html) |
-| `{ appId: '10001', group_openid: 'Team_A' }` | [发送群聊消息](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_messages.post.html) |
+| `{ appId: string, openid: string }` | [发送单聊消息](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_users_user_openid_messages.post.html) |
+| `{ appId: string, group_openid: string }` | [发送群聊消息](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_messages.post.html) |
 
 应用标识也是目标的一部分。更换应用、会话类型或 OpenID，都会跳过原目标尚未发送的提醒。按目标查历史时也要提供应用标识。
 

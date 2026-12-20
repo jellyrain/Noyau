@@ -1,6 +1,6 @@
 {
   "name": "@rain-noyau/desktop",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -21,8 +21,8 @@
     "launcher.c"
   ],
   "dependencies": {
-    "@rain-noyau/core": "workspace:0.7.1",
-    "@rain-noyau/extension-contract": "workspace:0.7.1"
+    "@rain-noyau/core": "workspace:0.8.0",
+    "@rain-noyau/extension-contract": "workspace:0.8.0"
   },
   "peerDependencies": {
     "electron": "45.5.0"

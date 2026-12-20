@@ -18,7 +18,10 @@ const group = { channel: 'bot', target: '群 A', credentialRef: 'bot-key' };
 const inbox = { channel: 'inbox', target: '收件箱' };
 const access = {
   credentials: { set: 'local', remove: 'local' },
-  push: { configure: 'local', setEnabled: 'local', testConnection: 'local', testSend: 'guest', channels: 'local', send: 'local' },
+  push: {
+    configure: 'local', setEnabled: 'local', testConnection: 'local', testSend: 'guest',
+    channels: 'local', send: 'local', detail: 'local', retry: 'local',
+  },
 };
 
 async function fixture(t) {
@@ -115,6 +118,74 @@ function reminder({ channel, target }, message) {
   return { channel, target, message, dedupKey: message };
 }
 
+test('缺少凭据时手动重试保留原失败，重新授权只自动续发原本的待发消息', async t => {
+  const { open, call, enable, waitFor, bot, received } = await fixture(t);
+  const channel = {
+    ...bot,
+    send(input, signal, id, credential) {
+      if (!received.length) {
+        received.push(input);
+        return { status: 'failed', reason: '未受理' };
+      }
+      return bot.send(input, signal, id, credential);
+    },
+  };
+  (await open({ channel })).startBackground();
+  await enable(group);
+  const authorize = () => call('credentials/set', { ref: 'bot-key', value: 'private-token' });
+  await authorize();
+  const [failed] = await call('updates/save', { episode: 6, reminders: [reminder(group, '旧提醒')] });
+  const original = await waitFor(failed.id, 'failed');
+  await call('credentials/remove', { ref: 'bot-key' });
+  const request = { id: failed.id, attempts: 1 };
+  const reply = await call('push/retry', request);
+  assert.equal(reply.retried, false);
+  assert.match(reply.reason, /重新授权/);
+  const [pending] = await call('updates/save', { episode: 7, reminders: [reminder(group, '正常提醒')] });
+  await waitFor(pending.id, 'pending', /重新授权/);
+  await authorize();
+  await waitFor(pending.id, 'accepted');
+  assert.deepEqual((await call('push/detail', { id: failed.id })).record, original);
+  assert.deepEqual(received.map(item => item.message), ['旧提醒', '正常提醒']);
+  const retry = await call('push/retry', request);
+  assert.equal(retry.retried, true);
+  assert.deepEqual(retry.record.result, { status: 'accepted', receipt: 'ok' });
+  assert.deepEqual(received.map(item => item.message), ['旧提醒', '正常提醒', '旧提醒']);
+});
+
+test('受管理渠道停用再启用或换群再切回，接管后也只能重试变更后的失败消息', async t => {
+  const { open, call, enable, waitFor, bot, received } = await fixture(t);
+  const channel = {
+    ...bot, send(input) { received.push(input); return { status: 'failed', reason: '已拒绝' }; },
+  };
+  (await open({ channel })).startBackground();
+  await enable(group);
+  await call('credentials/set', { ref: 'bot-key', value: 'private-token' });
+  async function fail(message) {
+    const [{ id }] = await call('updates/save', { episode: 6, reminders: [reminder(group, message)] });
+    await waitFor(id, 'failed');
+    return { id, attempts: 1 };
+  }
+  const disabled = await fail('停用前');
+  await call('push/setEnabled', { channel: 'bot', enabled: false });
+  await call('push/setEnabled', { channel: 'bot', enabled: true });
+  const changed = await fail('换群前');
+  await call('push/configure', { ...group, target: '群 B' });
+  await call('push/configure', group);
+  const fresh = await fail('切回后');
+  (await open({ channel })).startBackground();
+  for (const request of [disabled, changed]) {
+    assert.equal((await call('push/retry', request)).retried, false);
+    const { record, attempts } = await call('push/detail', { id: request.id });
+    assert.equal(record.result.status, 'failed');
+    assert.equal(attempts.length, 1);
+  }
+  assert.equal((await call('push/retry', fresh)).retried, true);
+  assert.deepEqual(received.map(({ target, message }) => [target, message]), [
+    ['群 A', '停用前'], ['群 A', '换群前'], ['群 A', '切回后'], ['群 A', '切回后'],
+  ]);
+});
+
 for (const source of ['本机托管', '外部来源']) {
   test(source + '凭据缺失时保留待发，其他渠道和任务继续，重新授权后续发原目标', { timeout: 15000 }, async t => {
     const { open, call, enable, received, waitFor } = await fixture(t);
@@ -138,6 +209,7 @@ for (const source of ['本机托管', '外部来源']) {
     current.startBackground();
     const missing = await waitFor(pending.id, 'pending', /重新授权/);
     assert.equal(missing.attempts, 0);
+    assert.deepEqual(await call('push/detail', { id: pending.id }), { record: missing, attempts: [] });
     const task = await (await ready.promise)();
     const history = await waitForSettledTasks(name => call(name + '/list'), AbortSignal.timeout(5000));
     assert.deepEqual(history.map(row => [row.id, row.status]), [[task, 'completed']]);
@@ -149,6 +221,8 @@ for (const source of ['本机托管', '外部来源']) {
       ...pending, attempts: 1, result: { status: 'accepted', receipt: 'ok' },
     });
     assert.deepEqual(received, [{ target: '收件箱', message: '收件' }, { target: '群 A', message: '更新' }]);
+    const detail = await call('push/detail', { id: pending.id });
+    assert.deepEqual(detail.attempts.map(item => item.result), [{ status: 'accepted', receipt: 'ok' }]);
     assert.doesNotMatch(JSON.stringify(await call('push/list')), /private-token/);
   });
 }
@@ -185,14 +259,25 @@ test('渠道检查、连接、即时发送与可靠推送的公开错误和回�
   assert.equal(receipt.result.status, 'accepted');
   const ok = await call('push/testSend', { channel: 'bot', message: '正常' }, 'guest');
   assert.deepEqual(ok.result, { status: 'accepted', receipt: 'ok' });
-  const [lost] = await call('updates/save', { episode: 6, reminders: [reminder(group, '断线')] });
+  const [lost, rejected, accepted] = await call('updates/save', {
+    episode: 6, reminders: ['断线', '拒绝', '接受'].map(text => reminder(group, text)),
+  });
   owner.startBackground();
   const unknown = await waitFor(lost.id, 'unconfirmed', /未取得渠道回执/);
+  const failure = await waitFor(rejected.id, 'failed', /已隐藏/);
+  const success = await waitFor(accepted.id, 'accepted');
   await owner.close();
   await open();
+  await call('push/configure', { ...group, target: '群 B' });
   const history = await call('push/list');
-  assert.deepEqual(new Set(history), new Set([sample, receipt, ok, unknown]));
+  assert.deepEqual(new Set(history), new Set([sample, receipt, ok, unknown, failure, success]));
   assert.doesNotMatch(JSON.stringify(history), /private-token/);
+  for (const record of [unknown, failure, success]) {
+    const detail = await call('push/detail', { id: record.id });
+    assert.equal(detail.record.target, '群 A');
+    assert.deepEqual(detail.attempts.map(item => item.result), [record.result]);
+    assert.doesNotMatch(JSON.stringify(detail), /private-token/);
+  }
 });
 
 test('OneBot 缺凭据时停用、换群只跳过尚未发出的旧消息，接管后不会重发已接受和待确认的消息', async t => {

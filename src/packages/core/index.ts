@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { InvalidDraft, NonEmptyDirectory, operationOutcomeHeader, type ActionContext, type Json, type Model, type Operation } from '@rain-noyau/extension-contract';
 import { openDatabase } from './database';
+import { readDiagnostics } from './diagnostic-history';
 import { lockDirectory, type DirectoryLock } from './directory-lock';
 import { registerModules, type RegisteredModule, type RegisteredOperation } from './modules';
 import { ModuleObservation } from './observation';
@@ -48,7 +49,7 @@ async function storageFullError(error: unknown) {
   }
 }
 
-type SessionOptions = MigrationOptions & { selectImportFile?(): Promise<string | null> };
+type SessionOptions = MigrationOptions & Pick<ActionContext, 'host'> & { selectImportFile?(): Promise<string | null> };
 
 export function openProduct(product: HostProduct, directory: string, options: SessionOptions = {}) {
   if (!options.upgradeId && !options.upgrading) mkdirSync(directory, { recursive: true });
@@ -69,7 +70,7 @@ export function openProduct(product: HostProduct, directory: string, options: Se
 }
 
 function openSession(product: HostProduct, directory: string, lock: DirectoryLock, options: SessionOptions) {
-  const { selectImportFile } = options;
+  const { host, selectImportFile } = options;
   const maxDraftBytes = product.maxDraftBytes ?? 1024 * 1024;
   if (!Number.isSafeInteger(maxDraftBytes) || maxDraftBytes < 1) throw new RangeError('maxDraftBytes 须为正整数');
   const paused = pausePortableWork(directory, lock, options.portable);
@@ -131,15 +132,26 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
             'cross-origin-resource-policy': 'same-origin',
           },
         });
-      }, 'read'));
+      }, { mode: 'read' }));
     }
     if (request.method === 'GET' && observation?.operations.has(name)) {
+      const draft = url.searchParams.get('input');
+      let input: unknown = null;
+      if (draft !== null) {
+        if (!observation.inputs.has(name)) return rejectedOperation(400, '此订阅读取不接受参数');
+        if (Buffer.byteLength(draft) > maxDraftBytes) return rejectedOperation(413, '订阅参数过大');
+        try {
+          input = JSON.parse(draft);
+        } catch {
+          return rejectedOperation(400, '无效的订阅参数');
+        }
+      }
       const since = url.searchParams.get('since');
       const signal = AbortSignal.any([request.signal, shutdown.signal]);
       await observation.wait(since, signal);
       if (signal.aborted) return new Response(null, { status: 503 });
       if (since === observation.revision) return new Response(null, { status: 204 });
-      return enqueue(() => execute(module, operation, null, observation.revision));
+      return enqueue(() => execute(module, operation, input, observation.revision));
     }
     if (request.method !== 'POST') return new Response(null, { status: 405 });
     if (isConfirmation(module, name)) return submit(request, module, operation, 'confirm');
@@ -187,29 +199,41 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
   }
 
   async function invoke<T>(module: RegisteredModule, operation: RegisteredOperation, input: unknown,
-    finish: (value: Json | void) => T, mode: 'read' | 'write' = 'write', selectedFile?: string | null) {
+    finish: (value: Json | void) => T,
+    { mode, selectedFile, runId }: { mode?: 'read' | 'write'; selectedFile?: string | null; runId?: string } = {}) {
     if ('transaction' in operation) {
       const run = operation.transaction;
       return database.transaction(module, async (use, snapshot) => {
         if (selectedFile !== undefined) snapshot.selectedFile = selectedFile;
         return finish(await run(input, use, snapshot));
-      }, mode, operation);
+      }, mode, { operation, runId });
     }
     let active = true;
     let committed = false;
     let settled: Promise<void> | undefined;
     let failure: { error: unknown } | undefined;
     const context: ActionContext = {
-      directory, canUpdateInPlace,
+      host, directory, page: product.page, verificationPage: product.verificationPage, canUpdateInPlace,
       signal: shutdown.signal,
       transaction(run) {
         if (!active) return Promise.reject(new Error('模块操作已经结束'));
-        const result = enqueue(() => database.transaction(module, run));
+        const result = enqueue(() => database.transaction(module, run, 'write', { runId }));
         // 事务按入队顺序结束，等待最后一次即可覆盖本次操作的所有提交。
         settled = result.then(() => { committed = true; }, error => { failure ??= { error }; });
         return result;
       },
     };
+    if (module.id === 'diagnostics' && module.management.has('export') && operation === module.operations.get('export')) {
+      context.readDiagnostics = input => {
+        if (!active) throw new Error('模块操作已经结束');
+        return enqueue(() => readDiagnostics(input, !!registry.get('push')?.registerPush, async (id, name, query) => {
+          const owner = registry.get(id);
+          const read = owner?.operations.get(name);
+          if (!owner || !read || !('transaction' in read)) throw new InvalidDraft('缺少诊断所需的历史查询');
+          return database.transaction(owner, use => read.transaction(query, use), 'read');
+        }));
+      };
+    }
     try {
       let value;
       try {
@@ -230,7 +254,7 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
     try {
       const response = await invoke(module, operation, input, value => {
         return Response.json({ data: value ?? null, version, revision }, { headers: { 'cache-control': 'no-store' } });
-      }, revision === undefined && !migration.awaitingConfirmation ? 'write' : 'read', selectedFile);
+      }, { mode: revision === undefined && !migration.awaitingConfirmation ? 'write' : 'read', selectedFile });
       if (migration.awaitingConfirmation && (!launch || launch.matches(module, operation))) readBack = true;
       return response;
     } catch (error) {
@@ -290,15 +314,16 @@ function openSession(product: HostProduct, directory: string, lock: DirectoryLoc
             if (!active) throw new Error('模块后台运行已结束');
             return enqueue(() => database.transaction(owner, action));
           },
-          async call(id, name, input = null) {
-            if (!active || closed) throw new Error('资料目录已停止受理操作');
+          async call(id, name, input = null, runId) {
+            if (!active || closed || restoring) throw new Error('资料目录已停止受理操作');
             const target = registry.get(id);
             const operation = target?.operations.get(name);
             if (!target || !operation) throw new Error('未注册的模块操作：' + id + '/' + name);
             if (isConfirmation(target, name)) throw new InvalidDraft('请通过授权的页面请求确认整份替换');
             const draft = structuredClone(input);
+            const source = owner.id === 'tasks' ? { runId } : {};
             try {
-              return await schedule(operation, () => invoke(target, operation, draft, value => value));
+              return await schedule(operation, () => invoke(target, operation, draft, value => value, source));
             } catch (error) {
               throw (await storageFullError(error)) ?? error;
             }
